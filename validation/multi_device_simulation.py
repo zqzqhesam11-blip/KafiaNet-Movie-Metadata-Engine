@@ -3314,17 +3314,26 @@ def test_paths_and_ui():
     assert "os.add_dll_directory" in bootstrap
     assert "QT_QPA_PLATFORM_PLUGIN_PATH" in bootstrap
     assert 'importlib.import_module("app_qml")' in bootstrap
-    # QApplication is imported from the expanded QtWidgets import block,
-    # alongside the multi-folder Break Window picker components.
-    assert "from PySide6.QtWidgets import (" in current
-    assert "    QApplication," in current
-    assert "    QFileDialog," in current
-    assert "    QDialog," in current
-    assert "    QFileSystemModel," in current
-    assert "SelectionMode.ExtendedSelection" in current
-    assert "def chooseBreakMediaFolders(self)" in current
-    assert '    @Slot("QVariantList", result=bool)' in current
-    assert "def startBreakCopyBatch(self, source_paths)" in current
+    # Break Window has one native Windows selection entry point:
+    # normal click selects multiple files; Shift-click selects multiple folders.
+    assert "from PySide6.QtWidgets import QApplication, QFileDialog" in current
+    assert "def chooseBreakMediaSelection(self)" in current
+    assert "QFileDialog.getOpenFileNames(" in current
+    assert "def _pick_multiple_folders_native_windows(" in current
+    assert "FOS_PICKFOLDERS" in current
+    assert "FOS_ALLOWMULTISELECT" in current
+    assert "Qt.KeyboardModifier.ShiftModifier" in current
+    assert "def startBreakCopySelection(self, source_paths, selection_kind, folder_name)" in current
+    assert "def chooseBreakMediaFolders(self)" not in current
+    assert "def chooseBreakMediaFile(self)" not in current
+    assert "def chooseBreakMediaFolder(self)" not in current
+    assert "QDialog" not in current
+    assert 'text: "اختيار"' in qml
+    assert "root.selectSources()" in qml
+    assert "startBreakCopySelection(" in qml
+    assert "عدة مجلدات" not in qml
+    assert "مجلد واحد" not in qml
+    assert "اختيار ملف" not in qml
     assert "QTWIDGETS_QAPPLICATION_SMOKE_TEST: PASS" in current
     assert "OEM_DIAGNOSTICS_SETTINGS_UI_SMOKE_TEST: PASS" in current
     assert "pyside_parts < (6, 10, 1)" in current
