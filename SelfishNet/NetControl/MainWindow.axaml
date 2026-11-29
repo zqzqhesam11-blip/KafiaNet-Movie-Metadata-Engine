@@ -176,18 +176,18 @@
         <Border Grid.Row="3" Background="{StaticResource CardBackgroundBrush}"
                 BorderBrush="{StaticResource BorderDefaultBrush}" BorderThickness="1"
                 CornerRadius="8" Padding="12,8" Margin="0,0,0,12">
-            <Grid RowDefinitions="Auto,Auto" RowSpacing="6">
-                <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+            <Grid RowDefinitions="Auto,Auto">
+                <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto">
                     <CheckBox Name="AllowlistModeCheckBox"
                               Content="Block all except allowed IPv4"
-                              VerticalAlignment="Center"
+                              VerticalAlignment="Center" Margin="0,0,10,0"
                               Checked="OnAllowlistModeChanged"
                               Unchecked="OnAllowlistModeChanged"/>
                     <TextBox Grid.Column="1" Name="AllowlistIpInput"
                              Watermark="IPv4 address, e.g. 192.168.1.50"
-                             VerticalAlignment="Center" MinWidth="190"/>
+                             VerticalAlignment="Center" MinWidth="190" Margin="0,0,10,0"/>
                     <Button Grid.Column="2" Classes="primary" Click="OnAddAllowedIpClick"
-                            VerticalAlignment="Center">Allow IP</Button>
+                            VerticalAlignment="Center" Margin="0,0,8,0">Allow IP</Button>
                     <Button Grid.Column="3" Classes="danger" Click="OnRemoveAllowedIpClick"
                             VerticalAlignment="Center">Remove IP</Button>
                 </Grid>
