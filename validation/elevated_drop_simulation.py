@@ -1,5 +1,12 @@
 """Regression checks for the elevated Explorer drag/drop bridge and Break Window."""
+import sys
 from pathlib import Path
+
+# Running a script by path places validation/ at sys.path[0], not the repo root.
+# Add the repository root explicitly so the application package is importable.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from engine.windows_elevated_drop import (
     MSGFLT_ALLOW,
