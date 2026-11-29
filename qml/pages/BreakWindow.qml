@@ -7,9 +7,10 @@ Item {
     objectName: "breakWindowPage"
 
     property string sourcePath: ""
-    property var selectedFolderPaths: []
+    property var selectedPaths: []
+    property string selectionKind: ""
     property string folderName: ""
-    property string statusText: "اختر ملفاً أو مجلداً من مكتبة الشبكة المحلية."
+    property string statusText: "اضغط اختيار لتحديد ملفات متعددة، أو Shift + اختيار لتحديد مجلدات متعددة."
     property var selectedSerials: []
     property var devices: []
     property var operations: []
@@ -65,42 +66,29 @@ Item {
         return pieces.length > 0 ? pieces[pieces.length - 1] : String(path || "")
     }
 
-    function selectFile() {
+    function selectSources() {
         if (!appController)
             return
-        var selected = String(appController.chooseBreakMediaFile() || "")
-        if (selected.length > 0) {
-            root.selectedFolderPaths = []
-            root.sourcePath = selected
-            root.folderName = String(appController.suggestBreakFolderName(selected) || "")
-            root.statusText = "تم اختيار الملف. راجع اسم مجلد الهاتف قبل بدء النسخ."
-        }
-    }
+        var result = appController.chooseBreakMediaSelection()
+        if (!result || !result.paths || result.paths.length === 0)
+            return
 
-    function selectFolder() {
-        if (!appController)
-            return
-        var selected = String(appController.chooseBreakMediaFolder() || "")
-        if (selected.length > 0) {
-            root.selectedFolderPaths = []
-            root.sourcePath = selected
-            root.folderName = String(appController.suggestBreakFolderName(selected) || "")
-            root.statusText = "تم اختيار المجلد. راجع اسم مجلد الهاتف قبل بدء النسخ."
-        }
-    }
+        root.selectedPaths = result.paths
+        root.selectionKind = String(result.kind || "files")
+        var names = []
+        for (var i = 0; i < result.paths.length; ++i)
+            names.push(root.folderLeafName(result.paths[i]))
 
-    function selectMultipleFolders() {
-        if (!appController)
-            return
-        var selected = appController.chooseBreakMediaFolders()
-        if (selected && selected.length > 0) {
-            root.selectedFolderPaths = selected
-            var names = []
-            for (var i = 0; i < selected.length; ++i)
-                names.push(root.folderLeafName(selected[i]))
-            root.sourcePath = selected.length + " مجلد: " + names.join("، ")
+        var itemType = root.selectionKind === "folders" ? "مجلد" : "ملف"
+        root.sourcePath = result.paths.length + " " + itemType + ": " + names.join("، ")
+        if (root.selectionKind === "folders") {
             root.folderName = ""
             root.statusText = "تم تحديد المجلدات. سيُحفظ كل مجلد في الهاتف باسمه الأصلي."
+        } else {
+            root.folderName = result.paths.length === 1
+                ? String(appController.suggestBreakFolderName(result.paths[0]) || "")
+                : "ملفات مختارة"
+            root.statusText = "تم تحديد الملفات. ستُنقل مع أسمائها الأصلية إلى المجلد المحدد أدناه."
         }
     }
 
@@ -255,65 +243,21 @@ Item {
                             spacing: 9
 
                             Button {
-                                id: fileButton
+                                id: chooseSourcesButton
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 42
-                                text: "اختيار ملف"
-                                onClicked: root.selectFile()
+                                Layout.preferredHeight: 44
+                                text: "اختيار"
+                                onClicked: root.selectSources()
                                 background: Rectangle {
                                     radius: 8
-                                    color: fileButton.down ? "#194957" : "#153746"
+                                    color: chooseSourcesButton.down ? "#194957" : "#153746"
                                     border.color: "#2F7185"
                                     border.width: 1
                                 }
                                 contentItem: Text {
-                                    text: fileButton.text
+                                    text: chooseSourcesButton.text
                                     color: "#DDF8FF"
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                            }
-
-                            Button {
-                                id: folderButton
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 42
-                                text: "مجلد واحد"
-                                onClicked: root.selectFolder()
-                                background: Rectangle {
-                                    radius: 8
-                                    color: folderButton.down ? "#194957" : "#153746"
-                                    border.color: "#2F7185"
-                                    border.width: 1
-                                }
-                                contentItem: Text {
-                                    text: folderButton.text
-                                    color: "#DDF8FF"
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                            }
-
-                            Button {
-                                id: multiFolderButton
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 42
-                                text: "عدة مجلدات"
-                                onClicked: root.selectMultipleFolders()
-                                background: Rectangle {
-                                    radius: 8
-                                    color: multiFolderButton.down ? "#194957" : "#153746"
-                                    border.color: "#2F7185"
-                                    border.width: 1
-                                }
-                                contentItem: Text {
-                                    text: multiFolderButton.text
-                                    color: "#DDF8FF"
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     font.bold: true
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
@@ -321,9 +265,10 @@ Item {
                             }
                         }
 
+
                         Text {
                             Layout.fillWidth: true
-                            text: "يمكن اختيار اختصار شبكة أو مسار مشاركة خادم مثل \\\\SERVER\\Movies؛ يعتمد الوصول على صلاحيات حساب Windows."
+                            text: "الملفات: انقر اختيار. المجلدات: اضغط Shift أثناء النقر على اختيار. يمكن التصفح عبر مسارات الشبكة مثل \\\\SERVER\\Movies."
                             color: "#8191A6"
                             font.pixelSize: 10
                             wrapMode: Text.Wrap
@@ -375,7 +320,7 @@ Item {
                         }
 
                         Text {
-                            text: root.selectedFolderPaths.length > 0
+                            text: root.selectionKind === "folders"
                                   ? "سيُنشأ مجلد مستقل لكل اختيار باسمه الأصلي"
                                   : "اسم المجلد الذي سيظهر داخل كافية نت"
                             color: "#9AA9BC"
@@ -386,7 +331,7 @@ Item {
                             id: folderNameField
                             Layout.fillWidth: true
                             Layout.preferredHeight: 43
-                            visible: root.selectedFolderPaths.length === 0
+                            visible: root.selectionKind !== "folders"
                             text: root.folderName
                             placeholderText: "مثال: فيلم 2026 أو الحلقة 03"
                             selectByMouse: true
@@ -421,7 +366,7 @@ Item {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: root.selectedFolderPaths.length > 0
+                                    text: root.selectionKind === "folders"
                                           ? "/sdcard/كافية نت/ (مجلد مستقل لكل اختيار)"
                                           : "/sdcard/كافية نت/" + (root.folderName.trim().length > 0 ? root.folderName.trim() : "اسم المجلد")
                                     color: "#56DDA4"
@@ -479,20 +424,21 @@ Item {
                         Layout.preferredHeight: 44
                         text: "بدء النسخ إلى الهاتف"
                         enabled: Boolean(appController)
-                                 && (root.selectedFolderPaths.length > 0
-                                     || (root.sourcePath.length > 0 && root.folderName.trim().length > 0))
+                                 && root.selectedPaths.length > 0
+                                 && (root.selectionKind === "folders"
+                                     || (root.selectionKind === "files" && root.folderName.trim().length > 0))
                                  && root.selectedAndroidRows().length > 0
                                  && !root.hasSelectedUsb()
                         onClicked: {
                             if (!appController)
                                 return
-                            var started = root.selectedFolderPaths.length > 0
-                                ? appController.startBreakCopyBatch(root.selectedFolderPaths)
-                                : appController.startBreakCopy(root.sourcePath, root.folderName)
+                            var started = appController.startBreakCopySelection(
+                                root.selectedPaths, root.selectionKind, root.folderName
+                            )
                             if (started) {
-                                root.statusText = root.selectedFolderPaths.length > 0
+                                root.statusText = root.selectionKind === "folders"
                                     ? "بدأ نسخ المجلدات المحددة بالتتابع. تابع التقدم في سجل العمليات أدناه."
-                                    : "بدأ النسخ. تابع حالة كل هاتف في سجل العمليات أدناه."
+                                    : "بدأ نسخ الملفات المحددة إلى المجلد الذي اخترته. تابع التقدم أدناه."
                             }
                         }
                         background: Rectangle {
