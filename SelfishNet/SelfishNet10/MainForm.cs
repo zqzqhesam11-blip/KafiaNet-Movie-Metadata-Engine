@@ -310,6 +310,8 @@ namespace SelfishNet
             this.treeGridView1.Nodes[0].Expand();
             cArp.startArpDiscovery();
             SaveSelectedAdapter(nic);
+            PublishServiceConfiguration();
+            RestoreServiceButtonState();
             if (_startHiddenOnLaunch && UnlockHotkeyRegistered)
             {
                 this.BeginInvoke(new MethodInvoker(HideWindowSecurely));
@@ -440,65 +442,56 @@ namespace SelfishNet
 
         private void toolStripButton2_Click(object sender, EventArgs e)
         {
-            if (!this.toolStripButton2.Checked)
+            if (this.toolStripButton2.Checked)
+                return;
+
+            if (this.cArp == null || this.nicNet == null)
             {
-                if (this.cArp == null)
-                {
-                    MessageBox.Show(this, "Select a network adapter first.", "SelfishNet", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-
-                if (this.cArp.routerIP == null || this.cArp.routerMAC == null || this.pcs == null || this.pcs.getRouter() == null)
-                {
-                    MessageBox.Show(this, "The gateway has not been discovered on this adapter yet. Run Network Discovery, then try Start again.",
-                        "Gateway not found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-
-                this.UpdateEngineAccessPolicy();
-                int startResult = this.cArp.startRedirector();
-                if (startResult != 0)
-                {
-                    MessageBox.Show(this, "The ARP packet forwarder could not start. Error code: " + startResult,
-                        "SelfishNet", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
-
-                this.toolStripButton2.Checked = true;
-                this.timer1.Interval = 1000;
-                this.timer1.Start();
-                this.timerSpoof.Interval = 1000;
-                this.timerSpoof.Start();
-                this.toolStripButton2.Enabled = false;
-                this.timerDiscovery.Start();
-                this.ApplyAccessPolicyToKnownDevices();
-                this.UpdateAllowlistStatus();
+                MessageBox.Show(this, "Select a network adapter first.", "SelfishNet", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
+
+            if (this.cArp.routerIP == null || this.cArp.routerMAC == null ||
+                this.pcs == null || this.pcs.getRouter() == null)
+            {
+                MessageBox.Show(this,
+                    "The gateway has not been discovered on this adapter yet. Run Network Discovery, then try Start again.",
+                    "Gateway not found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (IsAllowlistModeEnabled && allowedIpv4.Count == 0)
+            {
+                MessageBox.Show(this, "Add at least one allowed IPv4 address before starting the allowlist.",
+                    "Empty IPv4 allowlist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (!EnsureEngineServiceRunning())
+                return;
+
+            PublishServiceConfiguration(true);
+            this.toolStripButton2.Checked = true;
+            this.toolStripButton2.Enabled = false;
+            this.timer1.Stop();
+            this.timerSpoof.Stop();
+            this.timerDiscovery.Start();
+            UpdateAllowlistStatus();
         }
 
         private void toolStripButton3_Click(object sender, EventArgs e)
         {
             if (this.toolStripButton2.Checked)
             {
-                this.cArp.stopRedirector();
-                this.cArp.completeUnspoof();
+                // The Windows service owns packet capture and ARP cleanup. Turning
+                // enforcement off in its shared config leaves the service installed.
+                PublishServiceConfiguration(false);
                 this.timer1.Stop();
                 this.timerSpoof.Stop();
-                int num = 0;
-                if (0 < this.treeGridView1.Nodes[0].Nodes.Count)
-                {
-                    do
-                    {
-                        this.treeGridView1.Nodes[0].Nodes[num].Cells[3].Value = "";
-                        this.treeGridView1.Nodes[0].Nodes[num].Cells[4].Value = "";
-                        num++;
-                    }
-                    while (num < this.treeGridView1.Nodes[0].Nodes.Count);
-                }
                 this.toolStripButton2.Checked = false;
                 this.toolStripButton2.Enabled = true;
                 this.timerDiscovery.Stop();
-                this.UpdateAllowlistStatus();
+                UpdateAllowlistStatus();
             }
         }
 
@@ -573,18 +566,10 @@ namespace SelfishNet
                         }
                     }
                 }
-                if (e.ColumnIndex == 8 && e.RowIndex >= 2 &&
-                    this.treeGridView1.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0 &&
-                    !IsAllowlistModeEnabled)
+                if ((e.ColumnIndex == 7 || e.ColumnIndex == 8) && e.RowIndex >= 2)
                 {
-                    IPAddress pAddress1 = tools.getIpAddress(this.treeGridView1.Rows[e.RowIndex].Cells[1].Value.ToString());
-                    if (this.treeGridView1.Rows[e.RowIndex].Cells[8].Value.ToString().CompareTo("False") == 0)
-                    {
-                        for (int i = 0; i < 35; i++)
-                        {
-                            this.cArp.UnSpoof(pAddress1, new IPAddress(this.cArp.routerIP));
-                        }
-                    }
+                    // Forwarding and spoof state are applied by the background service.
+                    PublishServiceConfiguration();
                 }
             }
             catch (Exception exception)
