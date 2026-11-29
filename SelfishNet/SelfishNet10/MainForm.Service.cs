@@ -64,7 +64,11 @@ namespace SelfishNet
 
         private void RestoreServiceDeviceState(TreeGridNode node, PC device)
         {
-            if (node == null || device == null || device.isGateway || device.isLocalPc || device.ip == null)
+            if (node == null || (device != null && (device.isGateway || device.isLocalPc)))
+                return;
+
+            string address = node.Cells[1].Value == null ? null : node.Cells[1].Value.ToString();
+            if (string.IsNullOrWhiteSpace(address))
                 return;
 
             try
@@ -75,7 +79,6 @@ namespace SelfishNet
 
                 HashSet<string> blocked = ReadServiceAddressSet(existing, "BlockedIPv4", true);
                 HashSet<string> noSpoof = ReadServiceAddressSet(existing, "NoSpoofIPv4", true);
-                string address = device.ip.ToString();
 
                 _loadingServiceDeviceState = true;
                 node.Cells[7].Value = blocked.Contains(address);
@@ -151,11 +154,12 @@ namespace SelfishNet
                             address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
                             continue;
 
-                        PC device = pcs == null ? null : pcs.getPCFromIP(address.GetAddressBytes());
-                        if (device == null || device.isGateway || device.isLocalPc)
-                            continue;
-
                         string normalized = address.ToString();
+                        string localAddress = new IPAddress(cArp.localIP).ToString();
+                        string gatewayAddress = new IPAddress(cArp.routerIP).ToString();
+                        if (string.Equals(normalized, localAddress, StringComparison.Ordinal) ||
+                            string.Equals(normalized, gatewayAddress, StringComparison.Ordinal))
+                            continue;
                         // Replace settings only for devices currently visible in the grid.
                         blocked.Remove(normalized);
                         noSpoof.Remove(normalized);
@@ -234,6 +238,139 @@ namespace SelfishNet
                     MessageBoxIcon.Error);
                 return false;
             }
+        }
+
+        private bool IsServiceBlockedAddress(string ipv4)
+        {
+            string normalized;
+            if (!TryNormalizeIpv4(ipv4, out normalized))
+                return false;
+
+            try
+            {
+                Dictionary<string, string> values = ReadServiceConfiguration();
+                if (!IsServiceConfigurationForSelectedNetwork(values))
+                    return IsAllowlistModeEnabled && !allowedIpv4.Contains(normalized);
+
+                HashSet<string> blocked = ReadServiceAddressSet(values, "BlockedIPv4", true);
+                if (blocked.Contains(normalized))
+                    return true;
+
+                return IsAllowlistModeEnabled && !allowedIpv4.Contains(normalized);
+            }
+            catch
+            {
+                // An unreadable old service file must not hide a newly discovered client.
+                return IsAllowlistModeEnabled && !allowedIpv4.Contains(normalized);
+            }
+        }
+
+        private void UpdateBlockedDevicesButtonText()
+        {
+            if (showBlockedButton == null)
+                return;
+
+            int count = blockedDevicesForm == null || blockedDevicesForm.IsDisposed
+                ? 0
+                : blockedDevicesForm.DeviceCount;
+            showBlockedButton.Text = "Blocked (" + count + ")";
+        }
+
+        private void ShowBlockedDevicesWindow()
+        {
+            if (blockedDevicesForm == null || blockedDevicesForm.IsDisposed)
+            {
+                blockedDevicesForm = new BlockedDevicesForm(AllowDeviceFromBlockedWindow);
+                blockedDevicesForm.FormClosed += delegate { UpdateBlockedDevicesButtonText(); };
+            }
+
+            RefreshBlockedDevicesWindow();
+            if (!blockedDevicesForm.Visible)
+                blockedDevicesForm.Show(this);
+            else
+                blockedDevicesForm.Activate();
+
+            blockedDevicesForm.BringToFront();
+            UpdateBlockedDevicesButtonText();
+        }
+
+        private void RefreshBlockedDevicesWindow()
+        {
+            if (blockedDevicesForm == null || blockedDevicesForm.IsDisposed)
+                return;
+
+            Dictionary<string, string> values = ReadServiceConfiguration();
+            bool sameNetwork = IsServiceConfigurationForSelectedNetwork(values);
+            if (!sameNetwork)
+                return;
+
+            HashSet<string> blocked = ReadServiceAddressSet(values, "BlockedIPv4", true);
+            string enabled;
+            bool allowlistEnabled = IsAllowlistModeEnabled &&
+                values.TryGetValue("AllowlistEnabled", out enabled) && enabled == "1";
+
+            if (pcs != null)
+            {
+                lock (pcs.pclist.SyncRoot)
+                {
+                    foreach (PC device in pcs.pclist)
+                    {
+                        if (device == null || device.ip == null || device.isGateway || device.isLocalPc)
+                            continue;
+
+                        string ipv4 = device.ip.ToString();
+                        if (blocked.Contains(ipv4) ||
+                            (allowlistEnabled && !allowedIpv4.Contains(ipv4)))
+                            blockedDevicesForm.AddOrUpdateDevice(device, ipv4);
+                    }
+                }
+            }
+
+            foreach (string ipv4 in blocked)
+            {
+                PC device = pcs == null ? null : pcs.getPCFromIP(IPAddress.Parse(ipv4).GetAddressBytes());
+                blockedDevicesForm.AddOrUpdateDevice(device, ipv4);
+            }
+
+            UpdateBlockedDevicesButtonText();
+        }
+
+        private void AllowDeviceFromBlockedWindow(string ipv4)
+        {
+            string normalized;
+            if (!TryNormalizeIpv4(ipv4, out normalized))
+                return;
+
+            PC device = null;
+            if (pcs != null)
+                device = pcs.getPCFromIP(IPAddress.Parse(normalized).GetAddressBytes());
+
+            bool addedToAllowlist = false;
+            if (IsAllowlistModeEnabled && allowedIpv4.Add(normalized))
+            {
+                addedToAllowlist = true;
+                SaveAllowlistSettings();
+                UpdateEngineAccessPolicy();
+            }
+
+            AddOrUpdateAllowedDeviceRow(device, normalized);
+            if (!PublishServiceConfiguration())
+            {
+                RemoveAllowedDeviceRow(normalized);
+                if (addedToAllowlist)
+                {
+                    allowedIpv4.Remove(normalized);
+                    SaveAllowlistSettings();
+                    UpdateEngineAccessPolicy();
+                }
+                return;
+            }
+
+            if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
+                blockedDevicesForm.RemoveDevice(normalized);
+
+            UpdateBlockedDevicesButtonText();
+            UpdateAllowlistStatus();
         }
 
         private void RestoreServiceButtonState()
