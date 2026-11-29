@@ -130,8 +130,6 @@ class ADBEngine(QObject):
         self._bridge_transfer_active = False
         self._current_http_connection = None
         self._shizuku_cleanup_state = {}
-        # Break Window displays numeric progress only from ADB's own transfer report.
-        self._require_native_transfer_progress = False
 
     @staticmethod
     def _result_text(result):
@@ -553,12 +551,6 @@ class ADBEngine(QObject):
         attempt = max(0, min(int(attempt_percent), 100))
         combined = offset + ((100 - offset) * attempt / 100.0)
         return max(offset, min(int(combined), 99))
-
-    @staticmethod
-    def _native_progress_wait_percent(offset_percent):
-        """Return only a confirmed retry checkpoint, or -1 while ADB has no live report."""
-        offset = max(0, min(int(offset_percent), 99))
-        return offset if offset > 0 else -1
 
     @staticmethod
     def _parse_adb_progress_details(line):
@@ -1168,13 +1160,6 @@ class ADBEngine(QObject):
                             int(progress_state["native_transferred_bytes"]),
                         ),
                     )
-                elif self._require_native_transfer_progress:
-                    # Do not treat local adb.exe disk reads as bytes delivered to the phone.
-                    # Keep only a checkpoint measured from ADB's own progress output.
-                    transferred_bytes = min(progress_offset_bytes, total_bytes)
-                    percent = self._native_progress_wait_percent(
-                        progress_offset_percent
-                    )
                 else:
                     transferred_bytes = min(
                         progress_offset_bytes + progress_state["bytes"],
@@ -1437,20 +1422,21 @@ class ADBEngine(QObject):
                         progress_state["speed"] = sum(samples) / len(samples)
                 emit_progress()
 
-            progress_thread = None
-            if not self._require_native_transfer_progress:
-                progress_thread = threading.Thread(
-                    target=monitor_adb_io,
-                    args=(process.pid, io_progress_callback, progress_stop),
-                    daemon=True
-                )
-                progress_thread.start()
+            # Use the same live adb.exe I/O fallback for every copy operation,
+            # including Break Window. Native ADB progress remains authoritative
+            # whenever it is available; this monitor fills the gaps identically
+            # to the established PUBG/game-copy path.
+            progress_thread = threading.Thread(
+                target=monitor_adb_io,
+                args=(process.pid, io_progress_callback, progress_stop),
+                daemon=True
+            )
+            progress_thread.start()
 
             # Drain both pipes while the real adb.exe process is running.
             return_code = process.wait()
             progress_stop.set()
-            if progress_thread is not None:
-                progress_thread.join(timeout=1.0)
+            progress_thread.join(timeout=1.0)
             stdout_reader.join(timeout=2.0)
             stderr_reader.join(timeout=2.0)
 
