@@ -42,7 +42,7 @@ jobs:
           msbuild $solution /m /t:Rebuild /p:Configuration=Release /p:Platform=x86 /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { throw 'Original SelfishNet build failed.' }
 
-          $exe = 'SelfishNet/bin/Release/SelfishNet1.0.exe'
+          $exe = 'SelfishNet/bin/Release/KafiaNetSelfishNet.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
             throw "Expected executable was not produced: $exe"
           }
@@ -138,8 +138,8 @@ jobs:
           }
 
           $requiredFiles = @(
-            'SelfishNet1.0.exe',
-            'SelfishNet1.0.exe.config',
+            'KafiaNetSelfishNet.exe',
+            'KafiaNetSelfishNet.exe.config',
             'PcapNet.dll',
             'npf.sys',
             'KafiaNetStartup.ps1',
@@ -156,7 +156,7 @@ jobs:
           if ($null -eq $task) {
             throw 'The installer did not register the scheduled logon task.'
           }
-          $expectedExe = Join-Path $installRoot 'SelfishNet1.0.exe'
+          $expectedExe = Join-Path $installRoot 'KafiaNetSelfishNet.exe'
           if (-not [string]::Equals($task.Actions[0].Execute, $expectedExe, [StringComparison]::OrdinalIgnoreCase)) {
             throw "Scheduled task points to an unexpected executable: $($task.Actions[0].Execute)"
           }
