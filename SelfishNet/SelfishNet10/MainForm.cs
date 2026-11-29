@@ -603,12 +603,6 @@ namespace SelfishNet
             ShowBlockedDevicesWindow();
         }
 
-        private void hideApplicationButton_Click(object sender, EventArgs e)
-        {
-            // Hiding is an explicit user action; it does not ask for the unlock password.
-            HideWindowSecurely();
-        }
-
         private void toolStripButton1_Click(object sender, EventArgs e)
         {
             cArp.startArpDiscovery();
