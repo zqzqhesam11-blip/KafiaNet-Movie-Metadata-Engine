@@ -8,7 +8,7 @@ Item {
 
     property string sourcePath: ""
     property string folderName: ""
-    property string statusText: "اختر ملف فيلم أو حلقة، أو مجلداً كاملاً من اختصارات الشبكة المحلية."
+    property string statusText: "اختر ملفاً أو مجلداً من مكتبة الشبكة المحلية."
     property var selectedSerials: []
     property var devices: []
     property var operations: []
@@ -39,6 +39,16 @@ Item {
         return false
     }
 
+    function selectedDevicesSummary() {
+        var rows = root.selectedAndroidRows()
+        if (rows.length === 0)
+            return "لم يتم تحديد هاتف Android"
+        var names = []
+        for (var i = 0; i < rows.length; ++i)
+            names.push(String(rows[i].model || rows[i].name || rows[i].serial || "Android"))
+        return rows.length + " هاتف: " + names.join("، ")
+    }
+
     function breakOperationRows() {
         var result = []
         var rows = root.operations || []
@@ -56,7 +66,7 @@ Item {
         if (selected.length > 0) {
             root.sourcePath = selected
             root.folderName = String(appController.suggestBreakFolderName(selected) || "")
-            root.statusText = "تم اختيار الملف. راجع اسم مجلد الهاتف ثم ابدأ النسخ."
+            root.statusText = "تم اختيار الملف. راجع اسم مجلد الهاتف قبل بدء النسخ."
         }
     }
 
@@ -67,7 +77,7 @@ Item {
         if (selected.length > 0) {
             root.sourcePath = selected
             root.folderName = String(appController.suggestBreakFolderName(selected) || "")
-            root.statusText = "تم اختيار المجلد. راجع اسم مجلد الهاتف ثم ابدأ النسخ."
+            root.statusText = "تم اختيار المجلد. راجع اسم مجلد الهاتف قبل بدء النسخ."
         }
     }
 
@@ -84,225 +94,340 @@ Item {
         ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
         ColumnLayout {
+            id: pageContent
             width: pageScroll.availableWidth
             spacing: 14
 
-            Rectangle {
+            // Page heading
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 88
-                radius: 14
-                color: "#101722"
-                border.color: "#26394A"
-                border.width: 1
+                spacing: 13
+
+                Rectangle {
+                    Layout.preferredWidth: 50
+                    Layout.preferredHeight: 50
+                    radius: 13
+                    color: "#132A35"
+                    border.color: "#24596A"
+                    Text {
+                        anchors.centerIn: parent
+                        text: "☕"
+                        font.pixelSize: 25
+                    }
+                }
 
                 ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 5
-
+                    Layout.fillWidth: true
+                    spacing: 3
                     Text {
-                        text: "☕ نافذة الاستراحة"
-                        color: "#00D9FF"
-                        font.pixelSize: 23
+                        text: "نافذة الاستراحة"
+                        color: "#F4F7FB"
+                        font.pixelSize: 22
                         font.bold: true
                     }
                     Text {
                         Layout.fillWidth: true
-                        text: "نسخ فيلم أو حلقة من مجلدات الشبكة المحلية مباشرة إلى الهاتف، خارج عدّاد النسخ العادي."
-                        color: "#9AA9BC"
-                        font.pixelSize: 12
+                        text: "انقل الأفلام والحلقات من خادم الشبكة إلى الهاتف في مجلد مستقل."
+                        color: "#91A1B5"
+                        font.pixelSize: 11
                         wrapMode: Text.Wrap
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 154
+                    Layout.preferredHeight: 42
+                    radius: 10
+                    color: "#10271F"
+                    border.color: "#285642"
+                    RowLayout {
+                        anchors.centerIn: parent
+                        spacing: 7
+                        Text {
+                            text: "✓"
+                            color: "#42D995"
+                            font.pixelSize: 14
+                            font.bold: true
+                        }
+                        Text {
+                            text: "خارج الفاتورة"
+                            color: "#B6EBD5"
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
                     }
                 }
             }
 
-            Rectangle {
+            // Source and destination settings
+            GridLayout {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 190
-                radius: 14
-                color: "#101722"
-                border.color: "#26394A"
-                border.width: 1
+                columns: pageScroll.availableWidth >= 980 ? 2 : 1
+                columnSpacing: 14
+                rowSpacing: 14
 
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 10
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 236
+                    radius: 15
+                    color: "#101722"
+                    border.color: "#26394A"
+                    border.width: 1
 
-                    Text {
-                        text: "1. اختر محتوى الفيلم أو الحلقة"
-                        color: "#EAF0F8"
-                        font.pixelSize: 15
-                        font.bold: true
-                    }
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 17
+                        spacing: 11
 
-                    TextField {
-                        id: sourceField
-                        Layout.fillWidth: true
-                        readOnly: true
-                        text: root.sourcePath
-                        placeholderText: "لم يتم اختيار مصدر بعد"
-                        color: "#DCE5F1"
-                        background: Rectangle {
-                            color: "#0A1018"
-                            radius: 8
-                            border.color: "#2A3A4D"
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 9
+                            Rectangle {
+                                Layout.preferredWidth: 27
+                                Layout.preferredHeight: 27
+                                radius: 8
+                                color: "#173543"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "1"
+                                    color: "#65DDF2"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                }
+                            }
+                            Text {
+                                text: "مصدر الفيلم أو الحلقة"
+                                color: "#EAF0F8"
+                                font.pixelSize: 15
+                                font.bold: true
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: "المصدر"
+                                color: "#71849A"
+                                font.pixelSize: 10
+                            }
+                        }
+
+                        TextField {
+                            id: sourceField
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 43
+                            readOnly: true
+                            text: root.sourcePath
+                            placeholderText: "اختر ملفاً أو مجلداً من الشبكة"
+                            color: "#DCE5F1"
+                            font.pixelSize: 11
+                            selectByMouse: true
+                            background: Rectangle {
+                                radius: 8
+                                color: "#090F17"
+                                border.color: sourceField.activeFocus ? "#3A9AB0" : "#2A3A4D"
+                                border.width: 1
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 9
+
+                            Button {
+                                id: fileButton
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 42
+                                text: "اختيار ملف"
+                                onClicked: root.selectFile()
+                                background: Rectangle {
+                                    radius: 8
+                                    color: fileButton.down ? "#194957" : "#153746"
+                                    border.color: "#2F7185"
+                                    border.width: 1
+                                }
+                                contentItem: Text {
+                                    text: fileButton.text
+                                    color: "#DDF8FF"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+
+                            Button {
+                                id: folderButton
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 42
+                                text: "اختيار مجلد كامل"
+                                onClicked: root.selectFolder()
+                                background: Rectangle {
+                                    radius: 8
+                                    color: folderButton.down ? "#194957" : "#153746"
+                                    border.color: "#2F7185"
+                                    border.width: 1
+                                }
+                                contentItem: Text {
+                                    text: folderButton.text
+                                    color: "#DDF8FF"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "يمكن اختيار اختصار شبكة أو مسار مشاركة خادم مثل \\\\SERVER\\Movies؛ يعتمد الوصول على صلاحيات حساب Windows."
+                            color: "#8191A6"
+                            font.pixelSize: 10
+                            wrapMode: Text.Wrap
                         }
                     }
+                }
 
-                    RowLayout {
-                        Layout.fillWidth: true
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 236
+                    radius: 15
+                    color: "#101722"
+                    border.color: "#26394A"
+                    border.width: 1
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 17
                         spacing: 10
 
-                        Button {
+                        RowLayout {
                             Layout.fillWidth: true
-                            text: "اختيار ملف فيلم / حلقة"
-                            onClicked: root.selectFile()
+                            spacing: 9
+                            Rectangle {
+                                Layout.preferredWidth: 27
+                                Layout.preferredHeight: 27
+                                radius: 8
+                                color: "#173543"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "2"
+                                    color: "#65DDF2"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                }
+                            }
+                            Text {
+                                text: "مجلد الهاتف"
+                                color: "#EAF0F8"
+                                font.pixelSize: 15
+                                font.bold: true
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: "الوجهة"
+                                color: "#71849A"
+                                font.pixelSize: 10
+                            }
                         }
-                        Button {
+
+                        Text {
+                            text: "اسم المجلد الذي سيظهر داخل KafiaNet"
+                            color: "#9AA9BC"
+                            font.pixelSize: 10
+                        }
+
+                        TextField {
+                            id: folderNameField
                             Layout.fillWidth: true
-                            text: "اختيار مجلد كامل"
-                            onClicked: root.selectFolder()
+                            Layout.preferredHeight: 43
+                            text: root.folderName
+                            placeholderText: "مثال: فيلم 2026 أو الحلقة 03"
+                            selectByMouse: true
+                            color: "#FFFFFF"
+                            selectionColor: "#187F70"
+                            selectedTextColor: "#FFFFFF"
+                            font.pixelSize: 12
+                            onTextEdited: root.folderName = text
+                            background: Rectangle {
+                                radius: 8
+                                color: "#090F17"
+                                border.color: folderNameField.activeFocus ? "#35D6B4" : "#2A3A4D"
+                                border.width: 1
+                            }
                         }
-                    }
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: "نافذة اختيار Windows تتيح فتح اختصارات الشبكة ومشاركة الخوادم UNC، ويمكن اختيار ملف واحد أو مجلد كامل مع مجلداته الفرعية."
-                        color: "#77879D"
-                        font.pixelSize: 10
-                        wrapMode: Text.Wrap
-                    }
-                }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 210
-                radius: 14
-                color: "#101722"
-                border.color: "#26394A"
-                border.width: 1
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 9
-
-                    Text {
-                        text: "2. اسم مجلد الهاتف"
-                        color: "#EAF0F8"
-                        font.pixelSize: 15
-                        font.bold: true
-                    }
-
-                    TextField {
-                        id: folderNameField
-                        Layout.fillWidth: true
-                        text: root.folderName
-                        placeholderText: "مثال: مسلسل - الموسم 1 - الحلقة 03"
-                        selectByMouse: true
-                        color: "#FFFFFF"
-                        onTextEdited: root.folderName = text
-                        background: Rectangle {
-                            color: "#0A1018"
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 40
                             radius: 8
-                            border.color: "#2A3A4D"
+                            color: "#0C211B"
+                            border.color: "#285642"
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 11
+                                anchors.rightMargin: 11
+                                spacing: 7
+                                Text {
+                                    text: "مسار الحفظ"
+                                    color: "#83A99A"
+                                    font.pixelSize: 10
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "/sdcard/KafiaNet/" + (root.folderName.trim().length > 0 ? root.folderName.trim() : "اسم المجلد")
+                                    color: "#56DDA4"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    elide: Text.ElideMiddle
+                                    horizontalAlignment: Text.AlignRight
+                                }
+                            }
                         }
-                    }
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: "وجهة الهاتف: /sdcard/KafiaNet/" + (root.folderName.trim().length > 0 ? root.folderName.trim() : "اسم المجلد")
-                        color: "#42D995"
-                        font.pixelSize: 12
-                        font.bold: true
-                        wrapMode: Text.WrapAnywhere
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: "ينشئ التطبيق مجلد KafiaNet تلقائياً عند عدم وجوده. إذا كان مجلد الحلقة أو الفيلم موجوداً، يدمج الملفات داخله دون حذف الملفات الأخرى الموجودة."
-                        color: "#77879D"
-                        font.pixelSize: 10
-                        wrapMode: Text.Wrap
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.selectedDevicesSummary()
+                            color: root.selectedAndroidRows().length > 0 ? "#6BDDAE" : "#E5B86C"
+                            font.pixelSize: 10
+                            wrapMode: Text.Wrap
+                        }
                     }
                 }
             }
 
+            // Start action and status
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 128
-                radius: 14
+                Layout.preferredHeight: 70
+                radius: 13
                 color: "#101722"
                 border.color: "#26394A"
-                border.width: 1
-
-                ColumnLayout {
+                RowLayout {
                     anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 8
+                    anchors.margins: 12
+                    spacing: 12
 
-                    Text {
-                        text: "3. الهاتف المستهدف"
-                        color: "#EAF0F8"
-                        font.pixelSize: 15
-                        font.bold: true
-                    }
-
-                    Text {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        text: {
-                            var rows = root.selectedAndroidRows()
-                            if (rows.length === 0)
-                                return "لا يوجد هاتف Android محدد. استخدم زر الأجهزة أعلى النافذة لتحديد الهاتف."
-                            var names = []
-                            for (var i = 0; i < rows.length; ++i)
-                                names.push(String(rows[i].model || rows[i].name || rows[i].serial))
-                            return "الهواتف المحددة (" + rows.length + "): " + names.join("، ")
+                        spacing: 3
+                        Text {
+                            text: root.statusText
+                            color: "#D4DFEC"
+                            font.pixelSize: 11
+                            wrapMode: Text.Wrap
                         }
-                        color: root.selectedAndroidRows().length > 0 ? "#42D995" : "#E6B86A"
-                        font.pixelSize: 11
-                        wrapMode: Text.Wrap
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: root.hasSelectedUsb()
-                        text: "أزل تحديد الفلاشات؛ نافذة الاستراحة تنسخ إلى هواتف Android فقط."
-                        color: "#F0A36B"
-                        font.pixelSize: 10
-                        wrapMode: Text.Wrap
-                    }
-                }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 126
-                radius: 14
-                color: "#111B28"
-                border.color: "#24513F"
-                border.width: 1
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 10
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.statusText
-                        color: "#D4DFEC"
-                        font.pixelSize: 11
-                        wrapMode: Text.Wrap
+                        Text {
+                            visible: root.hasSelectedUsb()
+                            text: "تنبيه: أزل تحديد الفلاشات؛ هذه العملية مخصصة لهواتف Android."
+                            color: "#F0A36B"
+                            font.pixelSize: 10
+                        }
                     }
 
                     Button {
                         id: startButton
-                        Layout.fillWidth: true
+                        Layout.preferredWidth: 220
                         Layout.preferredHeight: 44
-                        text: "نسخ إلى الهاتف داخل KafiaNet"
+                        text: "بدء النسخ إلى الهاتف"
                         enabled: Boolean(appController)
                                  && root.sourcePath.length > 0
                                  && root.folderName.trim().length > 0
@@ -316,93 +441,164 @@ Item {
                                 root.folderName
                             )
                             if (started)
-                                root.statusText = "بدأ النسخ. تابع التقدم أدناه؛ هذه العملية لا تدخل في عدّاد النسخ الناجح العادي."
+                                root.statusText = "بدأ النسخ. تابع حالة كل هاتف في سجل العمليات أدناه."
+                        }
+                        background: Rectangle {
+                            radius: 9
+                            color: !startButton.enabled ? "#26333D"
+                                  : startButton.down ? "#14775D" : "#17654F"
+                            border.color: !startButton.enabled ? "#3A4854" : "#36A783"
+                            border.width: 1
+                        }
+                        contentItem: Text {
+                            text: startButton.text
+                            color: startButton.enabled ? "#F1FFF8" : "#8A9AA8"
+                            font.pixelSize: 11
+                            font.bold: true
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
                         }
                     }
                 }
             }
 
-            Text {
-                text: "عمليات نافذة الاستراحة"
-                color: "#EAF0F8"
-                font.pixelSize: 15
-                font.bold: true
-            }
-
-            ListView {
-                id: breakOperationsList
+            // Independent progress history for this feature
+            ColumnLayout {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(100, Math.min(260, contentHeight))
-                clip: true
                 spacing: 8
-                model: root.breakOperationRows()
 
-                delegate: Rectangle {
-                    required property var modelData
-                    width: breakOperationsList.width
-                    height: 92
-                    radius: 10
-                    color: "#101722"
-                    border.color: "#28384C"
-                    border.width: 1
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text {
+                        text: "عمليات نافذة الاستراحة"
+                        color: "#EAF0F8"
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
+                    Text {
+                        text: "(" + root.breakOperationRows().length + ")"
+                        color: "#6D8299"
+                        font.pixelSize: 11
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        text: "التقدم والحالة لكل هاتف"
+                        color: "#71849A"
+                        font.pixelSize: 10
+                    }
+                }
 
-                    ColumnLayout {
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.max(
+                        116,
+                        Math.min(230, root.breakOperationRows().length * 88 + 18)
+                    )
+                    radius: 13
+                    color: "#0D141E"
+                    border.color: "#243447"
+                    ListView {
+                        id: breakOperationsList
                         anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 5
+                        anchors.margins: 9
+                        clip: true
+                        spacing: 7
+                        model: root.breakOperationRows()
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Text {
-                                Layout.fillWidth: true
-                                text: String(modelData.game || "مجلد الاستراحة")
-                                      + " — " + String(modelData.model || modelData.serial || "")
-                                color: "#DCE5F1"
-                                font.pixelSize: 11
-                                font.bold: true
-                                elide: Text.ElideMiddle
-                            }
-                            Text {
-                                text: String(modelData.percent || 0) + "%"
-                                color: "#42D995"
-                                font.pixelSize: 11
-                                font.bold: true
-                            }
-                        }
+                        delegate: Rectangle {
+                            required property var modelData
+                            width: breakOperationsList.width
+                            height: 78
+                            radius: 9
+                            color: "#131E2A"
+                            border.color: "#293B4E"
+                            border.width: 1
 
-                        ProgressBar {
-                            Layout.fillWidth: true
-                            from: 0
-                            to: 100
-                            value: Math.max(0, Math.min(100, Number(modelData.percent || 0)))
-                        }
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 9
+                                spacing: 4
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Text {
-                                Layout.fillWidth: true
-                                text: String(modelData.status || modelData.operation || "")
-                                color: modelData.error ? "#F0A36B" : "#91A2B8"
-                                font.pixelSize: 10
-                                elide: Text.ElideRight
-                            }
-                            Button {
-                                visible: !Boolean(modelData.completed)
-                                text: "إلغاء"
-                                onClicked: {
-                                    if (appController)
-                                        appController.cancelDevice(String(modelData.serial || ""))
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: String(modelData.game || "مجلد الاستراحة")
+                                              + "  •  "
+                                              + String(modelData.model || modelData.serial || "")
+                                        color: "#E0E8F2"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Text {
+                                        text: String(modelData.percent || 0) + "%"
+                                        color: "#56DDA4"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                }
+
+                                ProgressBar {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 7
+                                    from: 0
+                                    to: 100
+                                    value: Math.max(0, Math.min(100, Number(modelData.percent || 0)))
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: String(modelData.error || modelData.status || modelData.operation || "")
+                                        color: modelData.error ? "#F0A36B" : "#91A2B8"
+                                        font.pixelSize: 9
+                                        elide: Text.ElideRight
+                                    }
+                                    Button {
+                                        visible: !Boolean(modelData.completed)
+                                        Layout.preferredHeight: 25
+                                        text: "إلغاء"
+                                        onClicked: {
+                                            if (appController)
+                                                appController.cancelDevice(String(modelData.serial || ""))
+                                        }
+                                        background: Rectangle {
+                                            radius: 6
+                                            color: "#38222A"
+                                            border.color: "#74404D"
+                                        }
+                                        contentItem: Text {
+                                            text: "إلغاء"
+                                            color: "#F3C8D0"
+                                            font.pixelSize: 9
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+
+                    Text {
+                        anchors.centerIn: parent
+                        visible: root.breakOperationRows().length === 0
+                        text: "لا توجد عمليات بعد — ستظهر هنا حالة النقل عند بدء النسخ."
+                        color: "#71849A"
+                        font.pixelSize: 11
+                    }
                 }
             }
 
             Text {
                 Layout.fillWidth: true
-                text: "النسخ يستخدم ADB مع --sync: يضيف المحتوى إلى المجلد الموجود، ويتجاوز الملفات الموجودة الأحدث أو المطابقة، ولا يحذف ملفات الهاتف غير الموجودة في المصدر."
-                color: "#73839A"
+                text: "يُنشأ مجلد KafiaNet تلقائياً. يستخدم النقل ADB --sync لدمج الملفات دون حذف ملفات الهاتف الإضافية الموجودة داخل الوجهة."
+                color: "#71849A"
                 font.pixelSize: 10
                 wrapMode: Text.Wrap
             }
