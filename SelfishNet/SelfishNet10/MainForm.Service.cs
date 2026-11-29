@@ -421,6 +421,7 @@ namespace SelfishNet
                 timerDiscovery.Stop();
 
             UpdateAllowlistStatus();
+            UpdateBlockedDevicesButtonText();
         }
     }
 }
