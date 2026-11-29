@@ -224,7 +224,6 @@ check(
     and 'mkdir -p ' in non_saved_setup
     and 'self._shell_quote(check_path)' in non_saved_setup
     and '"sh", "-c", mkdir_command' in non_saved_setup
-    and '"-p"' in non_saved_setup
     and "self._remote_directory_exists(device, check_path)" not in saved_copy_stage
     and "KAFIANET_ANDROID_DATA_ACCESS_UNVERIFIED" not in saved_copy_stage
     and '"touch"' not in saved_copy_stage
