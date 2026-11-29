@@ -26,7 +26,12 @@ namespace SelfishNet
         private TableLayoutPanel mainLayoutPanel;
         private ToolStripButton blockSelectedButton;
         private ToolStripButton showBlockedButton;
-        private ToolStripButton hideApplicationButton;
+        private Panel titleBarPanel;
+        private Label titleBarLabel;
+        private FlowLayoutPanel titleBarButtons;
+        private Button closeWindowButton;
+        private Button minimizeWindowButton;
+        private Button hideWindowButton;
         private BlockedDevicesForm blockedDevicesForm;
 
         private bool IsAllowlistModeEnabled
@@ -47,6 +52,58 @@ namespace SelfishNet
 
         private void InitializeAllowlistControls()
         {
+            titleBarPanel = new Panel();
+            titleBarPanel.Dock = DockStyle.Fill;
+            titleBarPanel.Margin = Padding.Empty;
+            titleBarPanel.Padding = new Padding(8, 0, 4, 0);
+            titleBarPanel.BackColor = SystemColors.ControlDark;
+
+            titleBarLabel = new Label();
+            titleBarLabel.Dock = DockStyle.Fill;
+            titleBarLabel.Text = "KafiaNet SelfishNet v1.1.0";
+            titleBarLabel.TextAlign = ContentAlignment.MiddleLeft;
+            titleBarLabel.ForeColor = SystemColors.ControlText;
+            titleBarLabel.Font = new Font(SystemFonts.DefaultFont, FontStyle.Bold);
+            titleBarLabel.MouseDown += titleBar_MouseDown;
+
+            titleBarButtons = new FlowLayoutPanel();
+            titleBarButtons.Dock = DockStyle.Right;
+            titleBarButtons.Width = 124;
+            titleBarButtons.FlowDirection = FlowDirection.RightToLeft;
+            titleBarButtons.WrapContents = false;
+            titleBarButtons.Margin = Padding.Empty;
+            titleBarButtons.Padding = Padding.Empty;
+
+            closeWindowButton = new Button();
+            closeWindowButton.Text = "×";
+            closeWindowButton.Size = new Size(32, 28);
+            closeWindowButton.Margin = new Padding(1);
+            closeWindowButton.FlatStyle = FlatStyle.Flat;
+            closeWindowButton.Click += closeWindowButton_Click;
+
+            minimizeWindowButton = new Button();
+            minimizeWindowButton.Text = "−";
+            minimizeWindowButton.Size = new Size(32, 28);
+            minimizeWindowButton.Margin = new Padding(1);
+            minimizeWindowButton.FlatStyle = FlatStyle.Flat;
+            minimizeWindowButton.Click += minimizeWindowButton_Click;
+
+            hideWindowButton = new Button();
+            hideWindowButton.Text = "Hide";
+            hideWindowButton.Size = new Size(48, 28);
+            hideWindowButton.Margin = new Padding(1);
+            hideWindowButton.FlatStyle = FlatStyle.Flat;
+            hideWindowButton.Click += hideWindowButton_Click;
+            new ToolTip().SetToolTip(hideWindowButton,
+                "Hide the application. Restore with Ctrl + Alt + Shift + F9 and enter the unlock password.");
+
+            titleBarButtons.Controls.Add(closeWindowButton);
+            titleBarButtons.Controls.Add(minimizeWindowButton);
+            titleBarButtons.Controls.Add(hideWindowButton);
+            titleBarPanel.Controls.Add(titleBarLabel);
+            titleBarPanel.Controls.Add(titleBarButtons);
+            titleBarPanel.MouseDown += titleBar_MouseDown;
+
             allowlistPanel = new Panel();
             allowlistPanel.Dock = DockStyle.Fill;
             allowlistPanel.Margin = Padding.Empty;
@@ -110,25 +167,14 @@ namespace SelfishNet
             showBlockedButton.ToolTipText = "Open the separate list of blocked devices";
             showBlockedButton.Click += showBlockedButton_Click;
 
-            hideApplicationButton = new ToolStripButton("Hide");
-            hideApplicationButton.DisplayStyle = ToolStripItemDisplayStyle.Text;
-            hideApplicationButton.Alignment = ToolStripItemAlignment.Right;
-            hideApplicationButton.ToolTipText =
-                "Hide the application completely. Restore with Ctrl + Alt + Shift + F9 and enter the unlock password.";
-            hideApplicationButton.Click += hideApplicationButton_Click;
-
             this.toolStrip1.Items.Add(new ToolStripSeparator());
             this.toolStrip1.Items.Add(blockSelectedButton);
             this.toolStrip1.Items.Add(showBlockedButton);
-            this.toolStrip1.Items.Add(hideApplicationButton);
 
-            // The Block column is replaced by a separate blocked-devices window.
             this.ColBlock.Visible = false;
             this.ViewMenuBlock.Visible = false;
             this.treeGridView1.DataError += treeGridView1_DataError;
 
-            // Put each docked control in its own row. This prevents the allowlist
-            // panel from covering the top rows of the device grid.
             this.Controls.Remove(this.toolStrip1);
             this.Controls.Remove(this.treeGridView1);
 
@@ -137,8 +183,9 @@ namespace SelfishNet
             mainLayoutPanel.Margin = Padding.Empty;
             mainLayoutPanel.Padding = Padding.Empty;
             mainLayoutPanel.ColumnCount = 1;
-            mainLayoutPanel.RowCount = 3;
+            mainLayoutPanel.RowCount = 4;
             mainLayoutPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 31F));
             mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 39F));
             mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 64F));
             mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
@@ -149,9 +196,10 @@ namespace SelfishNet
             this.treeGridView1.Dock = DockStyle.Fill;
             this.treeGridView1.Margin = Padding.Empty;
 
-            mainLayoutPanel.Controls.Add(this.toolStrip1, 0, 0);
-            mainLayoutPanel.Controls.Add(allowlistPanel, 0, 1);
-            mainLayoutPanel.Controls.Add(this.treeGridView1, 0, 2);
+            mainLayoutPanel.Controls.Add(titleBarPanel, 0, 0);
+            mainLayoutPanel.Controls.Add(this.toolStrip1, 0, 1);
+            mainLayoutPanel.Controls.Add(allowlistPanel, 0, 2);
+            mainLayoutPanel.Controls.Add(this.treeGridView1, 0, 3);
             this.Controls.Add(mainLayoutPanel);
             mainLayoutPanel.BringToFront();
         }
