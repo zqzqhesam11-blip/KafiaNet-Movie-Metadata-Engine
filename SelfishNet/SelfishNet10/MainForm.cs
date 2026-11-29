@@ -156,9 +156,19 @@ namespace SelfishNet
 
         private void RemoveAllowedDeviceRow(string ipv4)
         {
-            TreeGridNode node = FindAllowedDeviceRow(ipv4);
-            if (node != null && node.Parent != null)
-                node.Parent.Nodes.Remove(node);
+            if (treeGridView1 == null || treeGridView1.Nodes.Count == 0)
+                return;
+
+            for (int index = 0; index < treeGridView1.Nodes[0].Nodes.Count; index++)
+            {
+                object value = treeGridView1.Nodes[0].Nodes[index].Cells[1].Value;
+                if (value != null && string.Equals(
+                    value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
+                {
+                    treeGridView1.Nodes[0].Nodes.RemoveAt(index);
+                    return;
+                }
+            }
         }
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
