@@ -5,6 +5,7 @@ on:
     branches:
       - feature/selfishnet-ip-allowlist-20261129
       - feature/selfishnet-secure-shell-installer-20261130
+      - feature/selfishnet-windows-service-20261130
     paths:
       - 'SelfishNet/**'
       - '.github/workflows/build-selfishnet-ip-allowlist.yml'
@@ -45,6 +46,19 @@ jobs:
           $exe = 'SelfishNet/bin/Release/KafiaNetSelfishNet.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
             throw "Expected executable was not produced: $exe"
+          }
+
+          $serviceProject = 'SelfishNet/Service/KafiaNetSelfishNetService.csproj'
+          if (-not (Test-Path -LiteralPath $serviceProject -PathType Leaf)) {
+            throw "Background service project is missing: $serviceProject"
+          }
+
+          msbuild $serviceProject /m /t:Rebuild /p:Configuration=Release /p:Platform=x86 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'KafiaNet SelfishNet Windows service build failed.' }
+
+          $serviceExe = 'SelfishNet/bin/Release/KafiaNetSelfishNetService.exe'
+          if (-not (Test-Path -LiteralPath $serviceExe -PathType Leaf)) {
+            throw "Expected Windows service executable was not produced: $serviceExe"
           }
 
       - name: Download and verify NSIS 3.13 toolchain
@@ -93,9 +107,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $script = Get-Content 'SelfishNet/Installer/KafiaNetStartup.ps1' -Raw
-          $null = [ScriptBlock]::Create($script)
-          Write-Host 'Startup helper syntax validated.'
+          $startupScript = Get-Content 'SelfishNet/Installer/KafiaNetStartup.ps1' -Raw
+          $null = [ScriptBlock]::Create($startupScript)
+          $serviceScript = Get-Content 'SelfishNet/Installer/KafiaNetService.ps1' -Raw
+          $null = [ScriptBlock]::Create($serviceScript)
+          Write-Host 'Startup and service helper syntax validated.'
 
       - name: Build self-contained Windows installer
         shell: pwsh
@@ -106,6 +122,7 @@ jobs:
           New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
           $appDir = Join-Path $repoRoot 'SelfishNet\bin\Release'
           $startupScript = Join-Path $repoRoot 'SelfishNet\Installer\KafiaNetStartup.ps1'
+          $serviceScript = Join-Path $repoRoot 'SelfishNet\Installer\KafiaNetService.ps1'
           $readme = Join-Path $repoRoot 'SelfishNet\README.md'
           $sourceNotes = Join-Path $repoRoot 'SelfishNet\SOURCE-NOTES.md'
           $installer = Join-Path $artifacts 'KafiaNet-SelfishNet-Setup.exe'
@@ -114,7 +131,7 @@ jobs:
             throw 'The verified NSIS compiler path is unavailable.'
           }
 
-          & $compiler "/DAPP_DIR=$appDir" "/DSTARTUP_SCRIPT=$startupScript" "/DREADME_PATH=$readme" "/DSOURCE_NOTES_PATH=$sourceNotes" "/DOUT_FILE=$installer" 'SelfishNet\Installer\KafiaNetSelfishNet.nsi'
+          & $compiler "/DAPP_DIR=$appDir" "/DSTARTUP_SCRIPT=$startupScript" "/DSERVICE_SCRIPT=$serviceScript" "/DREADME_PATH=$readme" "/DSOURCE_NOTES_PATH=$sourceNotes" "/DOUT_FILE=$installer" 'SelfishNet\Installer\KafiaNetSelfishNet.nsi'
           if ($LASTEXITCODE -ne 0) { throw "NSIS compiler failed with exit code $LASTEXITCODE." }
           if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'SelfishNet installer was not produced.' }
 
@@ -140,9 +157,11 @@ jobs:
           $requiredFiles = @(
             'KafiaNetSelfishNet.exe',
             'KafiaNetSelfishNet.exe.config',
+            'KafiaNetSelfishNetService.exe',
             'PcapNet.dll',
             'npf.sys',
             'KafiaNetStartup.ps1',
+            'KafiaNetService.ps1',
             'Uninstall.exe'
           )
           foreach ($name in $requiredFiles) {
@@ -164,6 +183,19 @@ jobs:
             throw "Scheduled task has unexpected arguments: $($task.Actions[0].Arguments)"
           }
 
+          $engineService = Get-Service -Name 'KafiaNetSelfishNetEngine' -ErrorAction SilentlyContinue
+          if ($null -eq $engineService) {
+            throw 'The installer did not register the KafiaNet background engine service.'
+          }
+          $serviceDetails = Get-CimInstance Win32_Service -Filter "Name='KafiaNetSelfishNetEngine'"
+          if ($null -eq $serviceDetails -or $serviceDetails.StartMode -ne 'Auto' -or
+              $serviceDetails.PathName -notlike '*KafiaNetSelfishNetService.exe*') {
+            throw 'The background engine service is not configured for automatic start with the expected executable.'
+          }
+          if ($engineService.Status -ne 'Running') {
+            throw "The background engine service did not start: $($engineService.Status)"
+          }
+
           $uninstall = Start-Process -FilePath (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) {
             throw "Silent uninstall failed with exit code $($uninstall.ExitCode)."
@@ -174,7 +206,10 @@ jobs:
           if (Get-ScheduledTask -TaskName 'KafiaNet SelfishNet' -ErrorAction SilentlyContinue) {
             throw 'The uninstaller left the scheduled startup task behind.'
           }
-          Write-Host 'Installer, required files, scheduled startup task, and uninstall smoke test passed.'
+          if (Get-Service -Name 'KafiaNetSelfishNetEngine' -ErrorAction SilentlyContinue) {
+            throw 'The uninstaller left the KafiaNet background engine service behind.'
+          }
+          Write-Host 'Installer, required files, automatic service, scheduled startup task, and uninstall smoke test passed.'
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
