@@ -1453,7 +1453,7 @@ class AppController(QObject):
     @staticmethod
     def _break_phone_destination(folder_name):
         safe_name = AppController._validate_break_folder_name(folder_name)
-        return "/sdcard/KafiaNet/" + safe_name
+        return "/sdcard/كافية نت/" + safe_name
 
     def _break_dialog_start_directory(self):
         previous = str(self._break_last_source_path or "").strip()
@@ -1534,7 +1534,7 @@ class AppController(QObject):
 
     @Slot(str, str, result=bool)
     def startBreakCopy(self, source_path, folder_name):
-        """Copy one selected media file or folder into /sdcard/KafiaNet/<name>.
+        """Copy one selected media file or folder into /sdcard/كافية نت/<name>.
 
         This operation has its own history kind and is deliberately excluded
         from the ordinary successful-copy counters and billing.
@@ -1614,8 +1614,8 @@ class AppController(QObject):
                 "destination": destination,
                 "break_folder_name": name,
                 "status": "جاري التجهيز",
-                "percent": 0,
-                "operation": "جاري تجهيز الفيلم أو الحلقة داخل KafiaNet",
+                "percent": -1,
+                "operation": "جاري تجهيز الفيلم أو الحلقة داخل كافية نت",
                 "speed": "0 B/s",
                 "eta": "--",
                 "error": "",
@@ -2387,6 +2387,10 @@ class AppController(QObject):
             else ADBEngine()
         )
         operation["engine"] = engine
+        if isinstance(engine, ADBEngine):
+            engine._require_native_transfer_progress = (
+                operation.get("kind") == "break_copy"
+            )
         operation.setdefault(
             "phase",
             "local_usb_copy"
@@ -2436,7 +2440,7 @@ class AppController(QObject):
                 else "جاري إزالة التثبيت" if is_uninstall
                 else "جاري نسخ الملفات من الهاتف" if is_pull
                 else "جاري النسخ إلى الفلاشة" if is_usb_target
-                else "جاري نسخ الفيلم أو الحلقة إلى KafiaNet" if is_break_copy
+                else "جاري نسخ الفيلم أو الحلقة إلى كافية نت" if is_break_copy
                 else "جاري النسخ المباشر إلى eFootball عبر SAF" if is_efootball_saf
                 else "جاري النسخ المباشر عبر ADB"
             ),
@@ -2453,7 +2457,7 @@ class AppController(QObject):
                 if is_pull
                 else "نسخ ملفات جديدة إلى الفلاشة وتخطي الموجود"
                 if is_usb_target
-                else "نسخ فيلم أو حلقة إلى /sdcard/KafiaNet/" + str(operation.get("game") or "")
+                else "نسخ فيلم أو حلقة إلى /sdcard/كافية نت/" + str(operation.get("game") or "")
                 if is_break_copy
                 else "نسخ مباشر إلى مساحة eFootball الخاصة بـ Ziru_27 عبر SAF"
                 if is_efootball_saf
@@ -3231,7 +3235,7 @@ class AppController(QObject):
             else "فشل إزالة التثبيت" if operation["kind"] == "uninstall"
             else "اكتمل النسخ من الهاتف" if operation["kind"] == "pull" and success
             else "فشل النسخ من الهاتف" if operation["kind"] == "pull"
-            else "اكتمل نسخ الاستراحة داخل KafiaNet" if operation["kind"] == "break_copy" and success
+            else "اكتمل نسخ الاستراحة داخل كافية نت" if operation["kind"] == "break_copy" and success
             else "فشل نسخ الاستراحة" if operation["kind"] == "break_copy"
             else "اكتمل النسخ" if success
             else "فشل النسخ"
