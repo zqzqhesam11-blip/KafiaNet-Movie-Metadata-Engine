@@ -71,7 +71,7 @@ check(
 check(
     "native drop events enter the existing validated accumulated-path pipeline",
     "onBreakMediaDropReceived(paths)" in qml_source
-    and "root.acceptDroppedUrls(paths)" in qml_source
+    and "root.acceptDroppedUrls(paths || [])" in qml_source
     and "inspectBreakMediaDropAccumulated" in app_source,
 )
 check(
