@@ -520,6 +520,24 @@ namespace SelfishNet
                 }
             }
 
+            // Also clear devices that were hidden only by allowlist mode but are
+            // no longer blocked after the operator turns that mode off.
+            if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
+            {
+                foreach (string ipv4 in blockedDevicesForm.GetDeviceAddresses())
+                {
+                    if (IsServiceBlockedAddress(ipv4))
+                        continue;
+
+                    blockedDevicesForm.RemoveDevice(ipv4);
+                    if (FindAllowedDeviceRow(ipv4) == null)
+                    {
+                        PC device = pcs.getPCFromIP(IPAddress.Parse(ipv4).GetAddressBytes());
+                        AddOrUpdateAllowedDeviceRow(device, ipv4);
+                    }
+                }
+            }
+
             UpdateBlockedDevicesButtonText();
         }
 
