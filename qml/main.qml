@@ -813,8 +813,8 @@ ApplicationWindow {
                         // =================================================
 
                         Rectangle {
-                            Layout.preferredWidth: 175
-                            Layout.preferredHeight: 58
+                            width: 175
+                            height: 58
                             radius: 12
                             color: "#0E121A"
                             border.width: 1
@@ -873,9 +873,9 @@ ApplicationWindow {
 
                         Rectangle {
 
-                            Layout.preferredWidth: 155
+                            width: 155
 
-                            Layout.preferredHeight: 58
+                            height: 58
 
                             radius: 12
 
@@ -979,9 +979,9 @@ ApplicationWindow {
 
                         Rectangle {
 
-                            Layout.preferredWidth: 135
+                            width: 135
 
-                            Layout.preferredHeight: 58
+                            height: 58
 
                             radius: 12
 
@@ -1083,8 +1083,8 @@ ApplicationWindow {
                         // =================================================
 
                         Rectangle {
-                            Layout.preferredWidth: 132
-                            Layout.preferredHeight: 58
+                            width: 132
+                            height: 58
                             radius: 12
                             color: window.activeSource === "CUSTOM"
                                    ? "#10202B" : "#10141D"
@@ -1139,8 +1139,8 @@ ApplicationWindow {
 
                         Rectangle {
 
-                            Layout.preferredWidth: 190
-                            Layout.preferredHeight: 58
+                            width: 190
+                            height: 58
 
                             radius: 12
 
@@ -1227,8 +1227,8 @@ ApplicationWindow {
 
                         Rectangle {
                             id: transferCompletedBadge
-                            Layout.preferredWidth: 94
-                            Layout.preferredHeight: 58
+                            width: 94
+                            height: 58
                             radius: 12
                             color: "#101622"
                             border.width: 1
@@ -1270,8 +1270,8 @@ ApplicationWindow {
                         Rectangle {
                             id: fullscreenLockButton
                             objectName: "fullscreenLockButton"
-                            Layout.preferredWidth: 46
-                            Layout.preferredHeight: 46
+                            width: 46
+                            height: 46
                             radius: 11
                             color: window.fullscreenLocked ? "#15372F" : "#10141D"
                             border.width: 1
@@ -1303,9 +1303,9 @@ ApplicationWindow {
 
                         Rectangle {
 
-                            Layout.preferredWidth: 48
+                            width: 48
 
-                            Layout.preferredHeight: 48
+                            height: 48
 
                             radius: 12
 
@@ -1352,9 +1352,9 @@ ApplicationWindow {
 
                         Rectangle {
 
-                            Layout.preferredWidth: 48
+                            width: 48
 
-                            Layout.preferredHeight: 48
+                            height: 48
 
                             radius: 12
 
