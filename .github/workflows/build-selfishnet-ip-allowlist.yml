@@ -1,9 +1,10 @@
-﻿name: KafiaNet SelfishNet - Original Windows Build
+﻿name: KafiaNet SelfishNet - Windows Installer Build
 
 on:
   push:
     branches:
       - feature/selfishnet-ip-allowlist-20261129
+      - feature/selfishnet-secure-shell-installer-20261130
     paths:
       - 'SelfishNet/**'
       - '.github/workflows/build-selfishnet-ip-allowlist.yml'
@@ -46,35 +47,141 @@ jobs:
             throw "Expected executable was not produced: $exe"
           }
 
-      - name: Package original Windows application
+      - name: Download and verify NSIS 3.13 toolchain
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $output = 'SelfishNet/bin/Release'
-          $stage = Join-Path $env:RUNNER_TEMP 'kafianet-selfishnet-original-win-x86'
-          New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          Copy-Item -Path (Join-Path $output '*') -Destination $stage -Recurse -Force
-          Copy-Item 'SelfishNet/README.md' $stage -Force
-          Copy-Item 'SelfishNet/SOURCE-NOTES.md' $stage -Force
+          $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'nsis-3.13'
+          $uri = 'https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip'
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+            throw 'The NSIS 3.13 toolchain archive is missing.'
+          }
 
-          $artifacts = 'artifacts'
+          $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA1).Hash.ToUpperInvariant()
+          $expectedArchiveHash = 'DB14F8AF2EA346B786C6AE19343F61AAF5E09B8E'
+          if ($archiveHash -ne $expectedArchiveHash) {
+            throw "NSIS archive SHA-1 mismatch. Expected $expectedArchiveHash, received $archiveHash."
+          }
+
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+          $nsisExe = Get-ChildItem -LiteralPath $extract -Filter 'NSIS.exe' -File -Recurse |
+            Where-Object {
+              (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA1).Hash.ToUpperInvariant() -eq '6D45D4E8CCF18FE1FDAC9164058F356102A2ECF2'
+            } | Select-Object -First 1
+          if (-not $nsisExe) {
+            throw 'NSIS.exe failed the pinned toolchain hash verification.'
+          }
+
+          $compiler = Get-ChildItem -LiteralPath $extract -Filter 'makensis.exe' -File -Recurse |
+            Where-Object {
+              $_.DirectoryName -eq $nsisExe.DirectoryName -and
+              (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'Include\MUI2.nsh'))
+            } | Select-Object -First 1
+          if (-not $compiler) {
+            throw 'The verified NSIS package does not contain makensis.exe and Include\MUI2.nsh in the expected layout.'
+          }
+
+          "NSIS_HOME=$($compiler.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "NSIS_COMPILER=$($compiler.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Verified NSIS archive SHA-1: $archiveHash"
+          Write-Host "Verified NSIS.exe SHA-1: $((Get-FileHash -LiteralPath $nsisExe.FullName -Algorithm SHA1).Hash)"
+          Write-Host "NSIS compiler: $($compiler.FullName)"
+
+      - name: Validate startup helper syntax
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = Get-Content 'SelfishNet/Installer/KafiaNetStartup.ps1' -Raw
+          $null = [ScriptBlock]::Create($script)
+          Write-Host 'Startup helper syntax validated.'
+
+      - name: Build self-contained Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repoRoot = Get-Location
+          $artifacts = Join-Path $repoRoot 'artifacts'
           New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
-          $zip = Join-Path $artifacts 'KafiaNet-SelfishNet-Original-Windows-x86.zip'
-          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal -Force
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          "SHA256  KafiaNet-SelfishNet-Original-Windows-x86.zip  $hash" |
-            Set-Content -LiteralPath (Join-Path $artifacts 'KafiaNet-SelfishNet-Original-Windows-x86-SHA256.txt') -Encoding ascii
+          $appDir = Join-Path $repoRoot 'SelfishNet\bin\Release'
+          $startupScript = Join-Path $repoRoot 'SelfishNet\Installer\KafiaNetStartup.ps1'
+          $readme = Join-Path $repoRoot 'SelfishNet\README.md'
+          $sourceNotes = Join-Path $repoRoot 'SelfishNet\SOURCE-NOTES.md'
+          $installer = Join-Path $artifacts 'KafiaNet-SelfishNet-Setup.exe'
+          $compiler = $env:NSIS_COMPILER
+          if ([string]::IsNullOrWhiteSpace($compiler) -or -not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
+            throw 'The verified NSIS compiler path is unavailable.'
+          }
 
-          Write-Host "Windows package: $zip"
-          Write-Host "Package size: $((Get-Item -LiteralPath $zip).Length) bytes"
+          & $compiler "/DAPP_DIR=$appDir" "/DSTARTUP_SCRIPT=$startupScript" "/DREADME_PATH=$readme" "/DSOURCE_NOTES_PATH=$sourceNotes" "/DOUT_FILE=$installer" 'SelfishNet\Installer\KafiaNetSelfishNet.nsi'
+          if ($LASTEXITCODE -ne 0) { throw "NSIS compiler failed with exit code $LASTEXITCODE." }
+          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'SelfishNet installer was not produced.' }
+
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+          "SHA256  KafiaNet-SelfishNet-Setup.exe  $hash" |
+            Set-Content -LiteralPath (Join-Path $artifacts 'KafiaNet-SelfishNet-Setup-SHA256.txt') -Encoding ascii
+          Write-Host "Installer: $installer"
+          Write-Host "Size: $((Get-Item -LiteralPath $installer).Length) bytes"
           Write-Host "SHA256: $hash"
 
-      - name: Upload original Windows package
+      - name: Smoke-test installer and scheduled startup task
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path (Get-Location) 'artifacts\KafiaNet-SelfishNet-Setup.exe'
+          $installRoot = Join-Path $env:RUNNER_TEMP 'KafiaNetSelfishNet-SmokeTest'
+
+          $install = Start-Process -FilePath $installer -ArgumentList @('/S', "/D=$installRoot") -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            throw "Silent installation failed with exit code $($install.ExitCode)."
+          }
+
+          $requiredFiles = @(
+            'SelfishNet1.0.exe',
+            'SelfishNet1.0.exe.config',
+            'PcapNet.dll',
+            'npf.sys',
+            'KafiaNetStartup.ps1',
+            'Uninstall.exe'
+          )
+          foreach ($name in $requiredFiles) {
+            $file = Join-Path $installRoot $name
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Installed file is missing: $name"
+            }
+          }
+
+          $task = Get-ScheduledTask -TaskName 'KafiaNet SelfishNet' -ErrorAction SilentlyContinue
+          if ($null -eq $task) {
+            throw 'The installer did not register the scheduled logon task.'
+          }
+          $expectedExe = Join-Path $installRoot 'SelfishNet1.0.exe'
+          if (-not [string]::Equals($task.Actions[0].Execute, $expectedExe, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Scheduled task points to an unexpected executable: $($task.Actions[0].Execute)"
+          }
+          if ($task.Actions[0].Arguments -ne '--background') {
+            throw "Scheduled task has unexpected arguments: $($task.Actions[0].Arguments)"
+          }
+
+          $uninstall = Start-Process -FilePath (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) {
+            throw "Silent uninstall failed with exit code $($uninstall.ExitCode)."
+          }
+          if (Test-Path -LiteralPath $installRoot) {
+            throw 'The uninstaller left the installation directory behind.'
+          }
+          if (Get-ScheduledTask -TaskName 'KafiaNet SelfishNet' -ErrorAction SilentlyContinue) {
+            throw 'The uninstaller left the scheduled startup task behind.'
+          }
+          Write-Host 'Installer, required files, scheduled startup task, and uninstall smoke test passed.'
+
+      - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
-          name: KafiaNet-SelfishNet-Original-Windows-x86
+          name: KafiaNet-SelfishNet-Installer-Windows
           path: |
-            artifacts/KafiaNet-SelfishNet-Original-Windows-x86.zip
-            artifacts/KafiaNet-SelfishNet-Original-Windows-x86-SHA256.txt
+            artifacts/KafiaNet-SelfishNet-Setup.exe
+            artifacts/KafiaNet-SelfishNet-Setup-SHA256.txt
           if-no-files-found: error
           retention-days: 14

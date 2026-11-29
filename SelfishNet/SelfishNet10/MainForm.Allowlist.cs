@@ -19,6 +19,7 @@ namespace SelfishNet
         private TextBox allowlistIpTextBox;
         private Button allowIpButton;
         private Button removeIpButton;
+        private Button changePasswordButton;
         private Label allowlistStatusLabel;
         private ToolTip allowlistToolTip;
         private bool loadingAllowlistSettings;
@@ -72,6 +73,13 @@ namespace SelfishNet
             removeIpButton.Text = "Remove IP";
             removeIpButton.Click += removeIpButton_Click;
 
+            changePasswordButton = new Button();
+            changePasswordButton.Location = new Point(584, 3);
+            changePasswordButton.Size = new Size(105, 26);
+            changePasswordButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            changePasswordButton.Text = "Change password";
+            changePasswordButton.Click += changePasswordButton_Click;
+
             allowlistStatusLabel = new Label();
             allowlistStatusLabel.Location = new Point(8, 35);
             allowlistStatusLabel.Size = new Size(675, 22);
@@ -83,6 +91,7 @@ namespace SelfishNet
             allowlistPanel.Controls.Add(allowlistIpTextBox);
             allowlistPanel.Controls.Add(allowIpButton);
             allowlistPanel.Controls.Add(removeIpButton);
+            allowlistPanel.Controls.Add(changePasswordButton);
             allowlistPanel.Controls.Add(allowlistStatusLabel);
 
             this.treeGridView1.DataError += treeGridView1_DataError;

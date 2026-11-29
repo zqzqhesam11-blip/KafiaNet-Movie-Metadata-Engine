@@ -29,8 +29,13 @@ namespace SelfishNet
         public NetworkInterface nicNet;
         public static MainForm instance;
 
-        public MainForm()
+        public MainForm() : this(false)
         {
+        }
+
+        public MainForm(bool startHiddenOnLaunch)
+        {
+            this._startHiddenOnLaunch = startHiddenOnLaunch;
             try
             {
                 this.InitializeComponent();
@@ -105,18 +110,41 @@ namespace SelfishNet
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (MessageBox.Show(this, "Quit the application ?", "Quit", MessageBoxButtons.YesNo) == DialogResult.No)
+            bool operatingSystemShutdown =
+                e.CloseReason == CloseReason.WindowsShutDown ||
+                e.CloseReason == CloseReason.TaskManagerClosing;
+
+            if (!_allowExitWithoutConfiguredPassword &&
+                !operatingSystemShutdown &&
+                !ConfirmPassword("Enter the password to exit KafiaNet SelfishNet"))
             {
                 e.Cancel = true;
+                return;
+            }
+
+            if (!e.Cancel)
+            {
+                CleanupBeforeExit();
             }
         }
 
         private unsafe void MainForm_Load(object sender, EventArgs e)
         {
+            if (!EnsurePasswordConfigured())
+            {
+                _allowExitWithoutConfiguredPassword = true;
+                Close();
+                return;
+            }
+
             IntPtr hGlobalAnsi = Marshal.StringToHGlobalAnsi("npf");
             if (driver.openDeviceDriver((sbyte*)hGlobalAnsi) != null)
             {
-                MessageBox.Show("Driver WinPcap already installed");
+                // Restore the last selected adapter, or ask for one if it is unavailable.
+                if (!TryRestoreSavedAdapter())
+                {
+                    OpenAdapterSelector();
+                }
             }
             else if (!File.Exists("license.txt"))
             {
@@ -127,13 +155,24 @@ namespace SelfishNet
                 CWizard cWizard = new CWizard();
                 cWizard.Show(this);
                 Decoder decoder = Encoding.UTF7.GetDecoder();
-                FileStream fileStream = File.OpenRead("license.txt");
-                byte[] numArray = new byte[(int)fileStream.Length];
-                fileStream.Read(numArray, 0, (int)fileStream.Length);
-                char[] chrArray = new char[decoder.GetCharCount(numArray, 0, numArray.Length)];
-                decoder.GetChars(numArray, 0, numArray.Length, chrArray, 0);
-                cWizard.richTextBox1.Text = new string(chrArray);
-                fileStream.Close();
+                using (FileStream fileStream = File.OpenRead("license.txt"))
+                {
+                    byte[] numArray = new byte[(int)fileStream.Length];
+                    fileStream.Read(numArray, 0, numArray.Length);
+                    char[] chrArray = new char[decoder.GetCharCount(numArray, 0, numArray.Length)];
+                    decoder.GetChars(numArray, 0, numArray.Length, chrArray, 0);
+                    cWizard.richTextBox1.Text = new string(chrArray);
+                }
+            }
+
+            if (!UnlockHotkeyRegistered)
+            {
+                MessageBox.Show(this,
+                    "The global shortcut Ctrl + Alt + Shift + F9 could not be registered. " +
+                    "The application will remain visible so it cannot become inaccessible.",
+                    "KafiaNet SelfishNet - Shortcut unavailable",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
             }
         }
 
@@ -141,9 +180,20 @@ namespace SelfishNet
         {
             if (base.WindowState == FormWindowState.Minimized)
             {
-                base.Visible = false;
-                this.SelfishNetTrayIcon.Visible = true;
-                this.SelfishNetTrayIcon.ShowBalloonTip(2000);
+                if (UnlockHotkeyRegistered)
+                {
+                    HideWindowSecurely();
+                }
+                else
+                {
+                    base.ShowInTaskbar = true;
+                    base.WindowState = FormWindowState.Normal;
+                    MessageBox.Show(this,
+                        "The restore shortcut is unavailable. The window will remain visible.",
+                        "KafiaNet SelfishNet",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
             }
         }
 
@@ -256,13 +306,11 @@ namespace SelfishNet
             this.timer2.Start();
             this.treeGridView1.Nodes[0].Expand();
             cArp.startArpDiscovery();
-        }
-
-        private void notifyIcon1_MouseDoubleClick(object sender, MouseEventArgs e)
-        {
-            base.Visible = true;
-            base.WindowState = FormWindowState.Normal;
-            this.SelfishNetTrayIcon.Visible = false;
+            SaveSelectedAdapter(nic);
+            if (_startHiddenOnLaunch && UnlockHotkeyRegistered)
+            {
+                this.BeginInvoke(new MethodInvoker(HideWindowSecurely));
+            }
         }
 
         private void timer1_Tick(object sender, EventArgs e)
@@ -465,10 +513,7 @@ namespace SelfishNet
 
         private void toolStripButton5_Click(object sender, EventArgs e)
         {
-            if (MessageBox.Show(this, "Quit ?", "Quit", MessageBoxButtons.YesNo) == DialogResult.Yes && this != null)
-            {
-                ((IDisposable)this).Dispose();
-            }
+            this.Close();
         }
 
         private void treeGridView1_CellPainting(object sender, DataGridViewCellPaintingEventArgs e)

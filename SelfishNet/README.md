@@ -45,3 +45,21 @@ router/VLAN-level isolation. Devices connected through different access points
 but sharing the same switch/VLAN may be affected together; this mode does not
 identify which physical modem a device uses. Confirm the adapter and allowed
 addresses before starting ARP enforcement.
+
+
+## KafiaNet secure window and startup behavior
+
+- Minimize hides the main window without creating a notification-area icon.
+- Restore with **Ctrl + Alt + Shift + F9** and enter the unlock password.
+- Closing from the window or the application's Quit action also requests the password.
+- On first run, the app asks you to set the unlock password. It stores a salted PBKDF2-SHA1 verifier (310,000 iterations) encrypted with Windows DPAPI for the current Windows user. Neither the password nor its verifier is embedded in the source code or installer. Change it later from the **Change password** button. Passwords must be at least 6 characters.
+- Five failed entries trigger a one-minute lockout. Password hashing runs on a worker task so the dialog remains responsive.
+- The selected network adapter ID is saved per Windows user so the app can restore that adapter on the next launch. If it is unavailable, the adapter-selection window is shown instead.
+- The installer registers a visible, per-user Task Scheduler logon task with the highest available run level. It starts the app in background mode and retries a crashed task up to three times. Uninstall removes that task.
+- Existing allowlist settings are kept under %LOCALAPPDATA%\\KafiaNetSelfishNet.
+
+**Important Windows design limit:** the WinForms user interface is not installed as a Windows service. Windows services run in Session 0 and must not host an interactive UI. A true service architecture would require moving the packet-forwarding engine into a separate Windows Service process and communicating with this UI through a secured IPC channel. This installer deliberately uses a normal interactive logon task instead of pretending the UI is a service.
+
+The process remains visible to Windows Task Manager. A local administrator can end the process, stop scheduled tasks, or uninstall the application. The password prompt is a convenience barrier against accidental closure, not an operating-system security boundary. The application does not disable Task Manager, Windows shortcuts, or administrator controls.
+
+The application starts with its saved allowlist and adapter selection, but **does not silently begin ARP enforcement** at logon. Enforcement still requires the operator to verify the correct adapter and gateway and select Start.

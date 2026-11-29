@@ -1,21 +1,45 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Diagnostics;
+using System;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace SelfishNet
 {
-    static class Program
+    internal static class Program
     {
-        /// <summary>
-        /// The main entry point for the application.
-        /// </summary>
         [STAThread]
-        static void Main()
+        private static void Main(string[] args)
         {
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            bool createdNew;
+            using (Mutex appMutex = new Mutex(true, @"Local\KafiaNetSelfishNet.UI", out createdNew))
+            {
+                if (!createdNew)
+                {
+                    MessageBox.Show(
+                        "KafiaNet SelfishNet is already running. Use Ctrl + Alt + Shift + F9 to restore it.",
+                        "KafiaNet SelfishNet",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+
+                bool startHidden = false;
+                if (args != null)
+                {
+                    foreach (string argument in args)
+                    {
+                        if (string.Equals(argument, "--background", StringComparison.OrdinalIgnoreCase))
+                        {
+                            startHidden = true;
+                            break;
+                        }
+                    }
+                }
+
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new MainForm(startHidden));
+                GC.KeepAlive(appMutex);
+            }
         }
     }
 }

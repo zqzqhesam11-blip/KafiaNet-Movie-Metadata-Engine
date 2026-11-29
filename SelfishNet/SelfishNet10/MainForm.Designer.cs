@@ -78,8 +78,6 @@ namespace SelfishNet
 
 		private System.Windows.Forms.Timer timer3;
 
-		private NotifyIcon SelfishNetTrayIcon;
-
 		private IContainer components;
 
 		/// <summary>
@@ -136,7 +134,6 @@ namespace SelfishNet
             this.timer1 = new System.Windows.Forms.Timer(this.components);
             this.timer2 = new System.Windows.Forms.Timer(this.components);
             this.timerSpoof = new System.Windows.Forms.Timer(this.components);
-            this.SelfishNetTrayIcon = new System.Windows.Forms.NotifyIcon(this.components);
             this.timerDiscovery = new System.Windows.Forms.Timer(this.components);
             this.toolStrip1.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.treeGridView1)).BeginInit();
@@ -460,14 +457,6 @@ namespace SelfishNet
             // 
             this.timerSpoof.Tick += new System.EventHandler(this.timerSpoof_Tick);
             // 
-            // SelfishNetTrayIcon
-            // 
-            this.SelfishNetTrayIcon.BalloonTipIcon = System.Windows.Forms.ToolTipIcon.Info;
-            this.SelfishNetTrayIcon.BalloonTipText = "SelfishNet is minimized";
-            this.SelfishNetTrayIcon.BalloonTipTitle = "SelfishNet";
-            this.SelfishNetTrayIcon.Text = "SelfishNet";
-            this.SelfishNetTrayIcon.MouseDoubleClick += new System.Windows.Forms.MouseEventHandler(this.notifyIcon1_MouseDoubleClick);
-            // 
             // timerDiscovery
             // 
             this.timerDiscovery.Interval = 600000;
@@ -482,7 +471,7 @@ namespace SelfishNet
             this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.Fixed3D;
             this.MaximizeBox = false;
             this.Name = "MainForm";
-            this.Text = "SelfishNetSabsab v0.1 Beta";
+            this.Text = "KafiaNet SelfishNet v1.1.0";
             this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.MainForm_FormClosing);
             this.Load += new System.EventHandler(this.MainForm_Load);
             this.Resize += new System.EventHandler(this.MainForm_Resize);

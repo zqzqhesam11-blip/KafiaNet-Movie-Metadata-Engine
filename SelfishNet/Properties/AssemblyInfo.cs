@@ -3,14 +3,15 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Permissions;
 
-[assembly: AssemblyCompany("")]
+[assembly: AssemblyCompany("KafiaNet")]
 [assembly: AssemblyConfiguration("")]
-[assembly: AssemblyCopyright("Copyright (c)  2007")]
-[assembly: AssemblyDescription("")]
-[assembly: AssemblyProduct("SelfishNet10")]
-[assembly: AssemblyTitle("SelfishNet10")]
-[assembly: AssemblyTrademark("")]
-[assembly: AssemblyVersion("1.0.2706.21077")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 KafiaNet")]
+[assembly: AssemblyDescription("IPv4 network traffic monitoring and allowlist control")]
+[assembly: AssemblyProduct("KafiaNet SelfishNet")]
+[assembly: AssemblyTitle("KafiaNet SelfishNet")]
+[assembly: AssemblyTrademark("KafiaNet")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 [assembly: CLSCompliant(true)]
 [assembly: ComVisible(false)]
 [assembly: SecurityPermission(SecurityAction.RequestMinimum, SkipVerification=true)]
