@@ -468,7 +468,7 @@ namespace SelfishNet
             this.ClientSize = new System.Drawing.Size(703, 402);
             this.Controls.Add(this.treeGridView1);
             this.Controls.Add(this.toolStrip1);
-            this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.Fixed3D;
+            this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
             this.MaximizeBox = false;
             this.Name = "MainForm";
             this.Text = "KafiaNet SelfishNet v1.1.0";
