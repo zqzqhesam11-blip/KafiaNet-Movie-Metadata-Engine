@@ -91,16 +91,23 @@ def main():
             str(batch_parent / "Film 2"),
             str(movie_file),
         ], first_drop["paths"])
-        assert second_drop["paths"] == [
-            str(batch_parent / "Film 1"),
-            str(batch_parent / "Film 2"),
-            str(movie_file),
+        # The inspector deliberately returns resolved, canonical paths. On
+        # Windows this can expand a short TEMP path (for example RUNNER~1),
+        # so compare against the same resolved representation as the API.
+        expected_film_1 = str((batch_parent / "Film 1").resolve(strict=True))
+        expected_film_2 = str((batch_parent / "Film 2").resolve(strict=True))
+        expected_movie = str(movie_file.resolve(strict=True))
+        expected_merged_paths = [
+            expected_film_1,
+            expected_film_2,
+            expected_movie,
         ]
+        assert second_drop["paths"] == expected_merged_paths, second_drop
         assert second_drop["folders"] == [
-            str(batch_parent / "Film 1"),
-            str(batch_parent / "Film 2"),
-        ]
-        assert second_drop["files"] == [str(movie_file)]
+            expected_film_1,
+            expected_film_2,
+        ], second_drop
+        assert second_drop["files"] == [expected_movie], second_drop
         assert first_drop["addedCount"] == 1
         assert second_drop["addedCount"] == 2
         assert second_drop["duplicateCount"] == 0
