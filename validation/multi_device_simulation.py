@@ -2922,9 +2922,10 @@ def test_paths_and_ui():
     preflight_source = push_source[preflight_start:preflight_end]
     assert "if not is_saved_destination:" in preflight_source
     assert "Never create Saved or its parents." in push_source
-    # Destination setup now quotes the complete remote path through sh -c.
-    assert 'mkdir_command = "mkdir -p " + self._shell_quote(check_path)' in preflight_source
-    assert 'self.adb, "-s", device, "shell", "sh", "-c", mkdir_command' in preflight_source
+    # The entire quoted mkdir command must be passed as one adb shell argument.
+    assert "self._adb_mkdir_command(self.adb, device, check_path)" in preflight_source
+    assert '"sh", "-c"' not in preflight_source
+    assert "def _adb_mkdir_command(cls, adb, device, remote_path):" in engine_source
     # Saved is not probed before transfer; the real ADB push decides whether it can write.
     assert "KAFIANET_ANDROID_DATA_ACCESS_UNVERIFIED" not in preflight_source
     assert "if is_saved_destination and not self._remote_directory_exists(device, check_path):" not in preflight_source
