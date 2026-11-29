@@ -294,6 +294,8 @@ namespace SelfishNet
                 if (IsAllowlistModeEnabled) ApplyAccessPolicyToKnownDevices();
             }
 
+            // Treat the manual Allow IP action as a transfer back to the allowed list.
+            AllowDeviceFromBlockedWindow(normalized);
             allowlistIpTextBox.Text = normalized;
             UpdateAllowlistStatus();
         }
@@ -316,11 +318,16 @@ namespace SelfishNet
                     "Keep at least one allowed IP", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            if (allowedIpv4.Remove(normalized))
+            bool removed = allowedIpv4.Remove(normalized);
+            if (removed)
             {
                 SaveAllowlistSettings();
                 UpdateEngineAccessPolicy();
-                if (IsAllowlistModeEnabled) ApplyAccessPolicyToKnownDevices();
+                if (IsAllowlistModeEnabled)
+                {
+                    ApplyAccessPolicyToKnownDevices();
+                    BlockAllowedDevice(normalized);
+                }
             }
 
             UpdateAllowlistStatus();
