@@ -2782,6 +2782,7 @@ def test_paths_and_ui():
         engine_source[install_start:install_end]
     )
     qml = Path("qml/main.qml").read_text()
+    break_window_qml = Path("qml/pages/BreakWindow.qml").read_text(encoding="utf-8")
     history_qml = Path("qml/pages/TransferHistory.qml").read_text()
     assert "appController.chooseCustomSource()" in qml
     assert "transferHistoryPage" in qml
@@ -3321,16 +3322,16 @@ def test_paths_and_ui():
     assert "def chooseBreakMediaSelection(self)" not in current
     assert "def _pick_multiple_folders_native_windows(" not in current
     assert "import ctypes" not in current
-    assert "DropArea {" in qml
-    assert "drop.hasUrls" in qml
-    assert "drop.urls" in qml
-    assert "root.acceptDroppedUrls(droppedUrls)" in qml
-    assert '"اسحب الملفات أو المجلدات وأفلتها هنا"' in qml
-    assert "chooseSourcesButton" not in qml
-    assert 'text: "اختيار"' not in qml
-    assert "عدة مجلدات" not in qml
-    assert "مجلد واحد" not in qml
-    assert "اختيار ملف" not in qml
+    assert "DropArea {" in break_window_qml
+    assert "drop.hasUrls" in break_window_qml
+    assert "drop.urls" in break_window_qml
+    assert "root.acceptDroppedUrls(droppedUrls)" in break_window_qml
+    assert '"اسحب الملفات أو المجلدات وأفلتها هنا"' in break_window_qml
+    assert "chooseSourcesButton" not in break_window_qml
+    assert 'text: "اختيار"' not in break_window_qml
+    assert "عدة مجلدات" not in break_window_qml
+    assert "مجلد واحد" not in break_window_qml
+    assert "اختيار ملف" not in break_window_qml
     assert "QTWIDGETS_QAPPLICATION_SMOKE_TEST: PASS" in current
     assert "OEM_DIAGNOSTICS_SETTINGS_UI_SMOKE_TEST: PASS" in current
     assert "pyside_parts < (6, 10, 1)" in current
