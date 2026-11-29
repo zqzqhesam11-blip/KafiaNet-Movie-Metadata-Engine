@@ -221,9 +221,8 @@ check(
     "ADB attempts the real push to Saved without a preliminary read/write probe",
     '"/android/data/" in normalized_check_path' in saved_path_guard
     and 'endswith("/saved")' in saved_path_guard
-    and 'mkdir -p ' in non_saved_setup
-    and 'self._shell_quote(check_path)' in non_saved_setup
-    and '"sh", "-c", mkdir_command' in non_saved_setup
+    and "self._adb_mkdir_command(self.adb, device, check_path)" in non_saved_setup
+    and '"sh", "-c"' not in non_saved_setup
     and "self._remote_directory_exists(device, check_path)" not in saved_copy_stage
     and "KAFIANET_ANDROID_DATA_ACCESS_UNVERIFIED" not in saved_copy_stage
     and '"touch"' not in saved_copy_stage
