@@ -351,14 +351,15 @@ Item {
             }
         }
 
-        // Mirrored split-panel structure of Transfer History. The operations
-        // panel occupies the former left-side drop/source position; the source
-        // drop target and destination controls live in the right-side panel.
+        // Keep the drop/source panel on the physical left and operations on the right.
+        // Mirroring only this row reverses its two panels without mirroring their contents.
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 260
             spacing: 12
+            LayoutMirroring.enabled: true
+            LayoutMirroring.childrenInherit: false
 
             Rectangle {
                 objectName: "breakWindowOperationsPanel"
@@ -410,9 +411,10 @@ Item {
                         delegate: Rectangle {
                             required property var modelData
                             width: breakOperationsList.width
-                            height: 78
+                            height: 82
                             radius: 9
-                            color: "#111722"
+                            color: modelData.completed && !modelData.error
+                                   ? "#15372F" : "#111722"
                             border.width: 1
                             border.color: root.statusColor(
                                 modelData.status, Boolean(modelData.error)
@@ -421,7 +423,16 @@ Item {
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.margins: 10
-                                spacing: 9
+                                spacing: 8
+
+                                Rectangle {
+                                    Layout.preferredWidth: 7
+                                    Layout.preferredHeight: 7
+                                    radius: 4
+                                    color: root.statusColor(
+                                        modelData.status, Boolean(modelData.error)
+                                    )
+                                }
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -429,10 +440,11 @@ Item {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: String(modelData.game || "مجلد الاستراحة")
-                                              + "  •  "
+                                        text: String(modelData.game || "مواد الاستراحة")
+                                              + " • "
                                               + String(modelData.model || modelData.serial || "")
-                                        color: "#EDF3FA"
+                                        color: modelData.completed && !modelData.error
+                                               ? "#42D995" : "#EDF3FA"
                                         font.pixelSize: 11
                                         font.bold: true
                                         elide: Text.ElideRight
@@ -443,31 +455,57 @@ Item {
                                         text: modelData.error
                                               ? String(modelData.error)
                                               : Number(modelData.percent) < 0
-                                                ? "يجري النقل؛ لم تصل نسبة فعلية من ADB بعد"
-                                                  + " • " + String(modelData.status || modelData.operation || "")
-                                                : String(modelData.status || modelData.operation || "")
-                                                  + " • " + String(modelData.speed || "0 B/s")
+                                                ? String(modelData.status || "جاري التجهيز")
+                                                  + " • بانتظار تقدم ADB الفعلي"
+                                                : String(modelData.operation || modelData.status || "")
+                                                  + " • " + String(modelData.speed || "--")
                                                   + " • ETA " + String(modelData.eta || "--")
                                         color: modelData.error ? "#F0A36B" : "#8996AA"
                                         font.pixelSize: 9
                                         elide: Text.ElideRight
                                     }
+
+                                    ProgressBar {
+                                        id: breakOperationProgress
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 6
+                                        visible: Number(modelData.percent) >= 0
+                                                 && !Boolean(modelData.error)
+                                        from: 0
+                                        to: 100
+                                        value: Math.max(0, Math.min(100, Number(modelData.percent)))
+                                        background: Rectangle {
+                                            implicitHeight: 6
+                                            radius: 3
+                                            color: "#263443"
+                                        }
+                                        contentItem: Item {
+                                            implicitHeight: 6
+                                            Rectangle {
+                                                width: parent.width * breakOperationProgress.visualPosition
+                                                height: parent.height
+                                                radius: 3
+                                                color: modelData.completed ? "#42D995" : "#42B8D3"
+                                            }
+                                        }
+                                    }
                                 }
 
                                 ColumnLayout {
-                                    Layout.preferredWidth: 72
+                                    Layout.preferredWidth: 66
                                     spacing: 4
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: String(modelData.status || "انتظار")
+                                        text: Number(modelData.percent) >= 0
+                                              ? String(Math.max(0, Math.min(100, Number(modelData.percent)))) + "%"
+                                              : "—"
                                         color: root.statusColor(
                                             modelData.status, Boolean(modelData.error)
                                         )
-                                        font.pixelSize: 10
+                                        font.pixelSize: 11
                                         font.bold: true
                                         horizontalAlignment: Text.AlignHCenter
-                                        wrapMode: Text.Wrap
                                     }
 
                                     Button {
@@ -493,6 +531,15 @@ Item {
                                             horizontalAlignment: Text.AlignHCenter
                                             verticalAlignment: Text.AlignVCenter
                                         }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: Boolean(modelData.completed) && !modelData.error
+                                        text: "ناجح"
+                                        color: "#9BE5C5"
+                                        font.pixelSize: 9
+                                        horizontalAlignment: Text.AlignHCenter
                                     }
                                 }
                             }

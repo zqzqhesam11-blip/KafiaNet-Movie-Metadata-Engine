@@ -21,87 +21,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 
-# ============================================================
-# INTERNAL ADB I/O PROGRESS MONITOR
-# ============================================================
-
-def monitor_adb_io(
-    pid,
-    callback,
-    stop_event,
-    interval=0.20
-):
-
-    try:
-        import psutil
-    except Exception:
-        return
-
-    try:
-        process = psutil.Process(pid)
-    except Exception:
-        return
-
-    try:
-        previous_bytes = (
-            process.io_counters().read_bytes
-        )
-    except Exception:
-        return
-
-    previous_time = time.monotonic()
-
-    try:
-
-        while not stop_event.is_set():
-
-            try:
-                if not process.is_running():
-                    break
-            except Exception:
-                break
-
-            time.sleep(interval)
-
-            try:
-                current_bytes = (
-                    process.io_counters().read_bytes
-                )
-            except Exception:
-                break
-
-            now = time.monotonic()
-
-            delta_bytes = max(
-                current_bytes - previous_bytes,
-                0
-            )
-
-            elapsed = max(
-                now - previous_time,
-                0.001
-            )
-
-            speed = (
-                delta_bytes / elapsed
-            )
-
-            previous_bytes = current_bytes
-            previous_time = now
-
-            try:
-                callback(
-                    delta_bytes,
-                    speed
-                )
-            except Exception:
-                pass
-
-    except Exception:
-        pass
-
-
-class ADBEngine(QObject):
+class ADBEngine(QObject):class ADBEngine(QObject):
 
     progressChanged = Signal(int, str, str)
     statusChanged = Signal(str)
@@ -554,7 +474,7 @@ class ADBEngine(QObject):
 
     @staticmethod
     def _parse_adb_progress_details(line):
-        """Parse ADB's overall progress line and current local-file progress."""
+        """Parse legacy overall rows and modern '<remote path>: <percent>%' rows."""
         text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(line or "")).strip()
         overall = re.search(r"^\[\s*(\d{1,3})%\s*\]\s*(.*)$", text)
         if overall:
@@ -568,6 +488,16 @@ class ADBEngine(QObject):
             file_path = remainder.strip('"')
             return percent, (file_path or None), (percent if file_path else None)
 
+        # Current platform-tools writes the remote destination path followed by
+        # a per-file percentage. The path is mapped to the local source before
+        # its size is used for a byte-weighted total.
+        remote_file = re.match(r"^(.*?)\s*:\s*(\d{1,3})%\s*$", text)
+        if remote_file:
+            file_path = remote_file.group(1).strip().strip('"')
+            file_percent = max(0, min(int(remote_file.group(2)), 100))
+            if file_path:
+                return None, file_path, file_percent
+
         # Compatibility with platform-tools that emit a per-file percent/rate.
         legacy = re.search(
             r"(?<!\d)(\d{1,3})%\s+(\d+(?:\.\d+)?)([KMGTP]?B)/s",
@@ -577,6 +507,34 @@ class ADBEngine(QObject):
         if legacy:
             return max(0, min(int(legacy.group(1)), 100)), None, None
         return None, None, None
+
+    @classmethod
+    def _local_file_for_remote_progress(cls, source_root, destination_root, remote_path):
+        """Resolve one ADB remote progress path to its exact local source file."""
+        try:
+            source = Path(source_root).resolve(strict=True)
+            remote = PurePosixPath(
+                cls._normalize_android_remote_path(remote_path)
+            )
+            destination = PurePosixPath(
+                cls._normalize_android_remote_path(destination_root)
+            )
+            relative = remote.relative_to(destination)
+            if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+                return None
+
+            if source.is_dir():
+                candidate = source.joinpath(*relative.parts)
+                resolved = candidate.resolve(strict=True)
+                resolved.relative_to(source)
+            elif source.is_file() and relative.as_posix() == source.name:
+                resolved = source
+            else:
+                return None
+
+            return resolved if resolved.is_file() else None
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return None
 
     @staticmethod
     def _parse_adb_transfer_speed(line):
@@ -1142,6 +1100,7 @@ class ADBEngine(QObject):
                 "native_percent": 0,
                 "native_display_percent": progress_offset_percent,
                 "native_transferred_bytes": progress_offset_bytes,
+                "native_file_progress_bytes": {},
                 "native_speed_seen": False,
                 "current_file_path": "",
                 "current_file_percent": 0,
@@ -1266,7 +1225,35 @@ class ADBEngine(QObject):
                     self._parse_adb_progress_details(line)
                 )
                 measured_speed = self._parse_adb_transfer_speed(line)
-                if overall_percent is None and measured_speed is None:
+
+                if file_path and file_percent is not None:
+                    # Legacy output may already contain a Windows local path.
+                    # Current ADB reports the remote path, which must be mapped
+                    # to the corresponding source file before calculating bytes.
+                    try:
+                        local_candidate = Path(file_path)
+                        is_local_source = local_candidate.is_file()
+                    except (OSError, ValueError):
+                        is_local_source = False
+                    if not is_local_source:
+                        local_candidate = self._local_file_for_remote_progress(
+                            source_path,
+                            requested_destination,
+                            file_path,
+                        )
+                    if local_candidate is None or not local_candidate.is_file():
+                        print("ADB PROGRESS PATH NOT MAPPED TO SOURCE:", file_path)
+                        file_path = None
+                        file_percent = None
+                    else:
+                        file_path = str(local_candidate)
+
+                has_file_progress = bool(file_path and file_percent is not None)
+                if (
+                    overall_percent is None
+                    and measured_speed is None
+                    and not has_file_progress
+                ):
                     return
 
                 now = time.monotonic()
@@ -1305,8 +1292,6 @@ class ADBEngine(QObject):
                                 combined_percent
                             )
                         else:
-                            # Discard any early process-I/O estimate when ADB's
-                            # authoritative overall percentage first arrives.
                             progress_state["native_display_percent"] = combined_percent
                             progress_state["last_percent"] = combined_percent
 
@@ -1315,15 +1300,15 @@ class ADBEngine(QObject):
                         samples.append(measured_speed)
                         progress_state["native_speed_seen"] = True
 
-                    if file_path and file_percent is not None:
+                    if has_file_progress:
                         file_key = os.path.normcase(os.path.normpath(file_path))
                         cache = progress_state["file_size_cache"]
                         if file_key not in cache:
                             try:
-                                cache[file_key] = Path(file_path).stat().st_size
+                                cache[file_key] = int(Path(file_path).stat().st_size)
                             except (OSError, ValueError):
                                 cache[file_key] = 0
-                        file_size = cache[file_key]
+                        file_size = int(cache[file_key])
 
                         is_new_file = (
                             file_key != progress_state["current_file_path"]
@@ -1353,6 +1338,35 @@ class ADBEngine(QObject):
                         if file_percent >= previous_percent:
                             progress_state["current_file_percent"] = file_percent
                             progress_state["current_file_time"] = now
+
+                        if file_size > 0:
+                            file_progress = progress_state["native_file_progress_bytes"]
+                            current_file_bytes = int(
+                                file_size * max(0, min(file_percent, 100)) / 100.0
+                            )
+                            file_progress[file_key] = max(
+                                int(file_progress.get(file_key, 0)),
+                                min(file_size, current_file_bytes),
+                            )
+                            if overall_percent is None:
+                                transferred = min(
+                                    total_bytes,
+                                    progress_offset_bytes + sum(file_progress.values()),
+                                )
+                                byte_percent = (
+                                    0 if total_bytes <= 0
+                                    else min(99, int(transferred * 100 / total_bytes))
+                                )
+                                progress_state["native_seen"] = True
+                                progress_state["native_transferred_bytes"] = transferred
+                                progress_state["native_display_percent"] = max(
+                                    progress_state["native_display_percent"],
+                                    byte_percent,
+                                )
+                                progress_state["last_percent"] = max(
+                                    progress_state["last_percent"],
+                                    progress_state["native_display_percent"],
+                                )
 
                     if len(samples) > 8:
                         del samples[:-8]
@@ -1404,34 +1418,10 @@ class ADBEngine(QObject):
             stdout_reader.start()
             stderr_reader.start()
 
-            def io_progress_callback(io_bytes, io_speed):
-                if progress_stop.is_set():
-                    return
-
-                delta_bytes = max(int(io_bytes), 0)
-                raw_speed = max(float(io_speed), 0.0)
-                with progress_lock:
-                    progress_state["bytes"] += delta_bytes
-                    # Process-I/O speed is only a fallback. ADB's file/summary
-                    # measurements take precedence when the tool reports them.
-                    if raw_speed > 0 and not progress_state["native_speed_seen"]:
-                        samples = progress_state["speed_samples"]
-                        samples.append(raw_speed)
-                        if len(samples) > 8:
-                            del samples[:-8]
-                        progress_state["speed"] = sum(samples) / len(samples)
-                emit_progress()
-
-            # Use the same live adb.exe I/O fallback for every copy operation,
-            # including Break Window. Native ADB progress remains authoritative
-            # whenever it is available; this monitor fills the gaps identically
-            # to the established PUBG/game-copy path.
-            progress_thread = threading.Thread(
-                target=monitor_adb_io,
-                args=(process.pid, io_progress_callback, progress_stop),
-                daemon=True
-            )
-            progress_thread.start()
+            # Do not estimate transfer progress from adb.exe disk reads:
+            # those bytes can be cached/read ahead and are not confirmation of
+            # bytes written to the handset. Only ADB's native per-file output
+            # advances the percentage shown to the user.
 
             # Drain both pipes while the real adb.exe process is running.
             return_code = process.wait()

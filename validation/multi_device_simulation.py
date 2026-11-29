@@ -1724,6 +1724,14 @@ def test_adb_source_arguments_and_progress_offset():
     assert ADBEngine._parse_adb_progress_details("Transfer started") == (
         None, None, None
     )
+    modern = ADBEngine._parse_adb_progress_details(
+        "/storage/emulated/0/Movies/film.mkv: 47%"
+    )
+    assert modern == (
+        None,
+        "/storage/emulated/0/Movies/film.mkv",
+        47,
+    )
     measured_speed = ADBEngine._parse_adb_transfer_speed(
         "1 file pushed, 0 skipped. 10.0 MB/s (1048576 bytes in 0.100s)"
     )
@@ -3248,11 +3256,12 @@ def test_paths_and_ui():
     assert "def _combined_native_progress_percent(" in engine_source
     assert "self._combined_native_progress_percent(" in engine_source
     assert 'progress_state["native_display_percent"]' in engine_source
-    # Break Window and game copies share the same live ADB process-I/O monitor.
+    # Percentage must come from ADB's remote-file progress, not local disk reads.
     assert "self._require_native_transfer_progress" not in engine_source
-    assert "target=monitor_adb_io" in engine_source
-    assert "progress_thread.start()" in engine_source
-    assert "progress_thread.join(timeout=1.0)" in engine_source
+    assert "target=monitor_adb_io" not in engine_source
+    assert "progress_thread.start()" not in engine_source
+    assert "_local_file_for_remote_progress" in engine_source
+    assert "native_file_progress_bytes" in engine_source
     assert "engine._require_native_transfer_progress" not in current
     assert 'progress_state["native_bytes"]' not in engine_source
     assert 'start_time = time.monotonic()' in push_source

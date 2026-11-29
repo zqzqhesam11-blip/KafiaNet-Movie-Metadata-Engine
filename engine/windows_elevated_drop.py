@@ -226,9 +226,18 @@ class WindowsElevatedDropFilter(QAbstractNativeEventFilter):
                 self._shell32.DragQueryPoint(hdrop, ctypes.byref(point))
             )
             rect = self._target_rect_provider()
-            if not in_client or not self.point_inside_target(
-                point.x, point.y, rect
-            ):
+            inside_target = (
+                in_client
+                and self.point_inside_target(point.x, point.y, rect)
+            )
+            print(
+                "ELEVATED EXPLORER DROP: WM_DROPFILES received",
+                "| client:", in_client,
+                "| point:", (int(point.x), int(point.y)),
+                "| target:", rect,
+                "| accepted:", inside_target,
+            )
+            if not inside_target:
                 print(
                     "ELEVATED EXPLORER DROP: ignored outside the visible "
                     "Break Window drop target"

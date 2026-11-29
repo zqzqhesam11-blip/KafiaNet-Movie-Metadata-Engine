@@ -80,5 +80,28 @@ check(
     and "root.visible" in qml_source
     and "point_inside_target" in drop_source,
 )
+check(
+    "QML drop bounds are converted from Qt global coordinates into the receiving HWND client area",
+    "mapToGlobal" in app_source
+    and "ScreenToClient" in app_source
+    and "devicePixelRatio" not in app_source[
+        app_source.index("def setBreakDropTargetRect"):
+        app_source.index("def __init__(self):", app_source.index("def setBreakDropTargetRect"))
+    ],
+)
+check(
+    "the physical left panel is the file drop/source panel and operations are mirrored to the right",
+    "LayoutMirroring.enabled: true" in qml_source
+    and "LayoutMirroring.childrenInherit: false" in qml_source
+    and 'objectName: "breakWindowSourcePanel"' in qml_source
+    and 'objectName: "breakWindowOperationsPanel"' in qml_source,
+)
+check(
+    "operation cards use the successful-phone green card treatment and hide progress until ADB reports it",
+    '"#15372F"' in qml_source
+    and "ProgressBar {" in qml_source
+    and "Number(modelData.percent) >= 0" in qml_source
+    and "بانتظار تقدم ADB الفعلي" in qml_source,
+)
 
 print("ELEVATED EXPLORER DROP SIMULATION: PASS")

@@ -19,6 +19,12 @@ def main():
     assert validate_name("مسلسل - الموسم 1 - الحلقة 03") == "مسلسل - الموسم 1 - الحلقة 03"
     assert destination("Movie 2026") == "/sdcard/كافية نت/Movie 2026"
 
+    # Sequential items are weighted by bytes, not by their item count.
+    assert AppController._weighted_copy_progress_percent([900, 100], 0, 50) == 45
+    assert AppController._weighted_copy_progress_percent([900, 100], 1, 50) == 95
+    assert AppController._weighted_copy_progress_percent([1, 3], 1, 0) == 25
+    assert AppController._weighted_copy_progress_percent([0, 0], 0, 50) == -1
+
     for invalid in ("", ".", "..", "../escape", r"..\escape", "bad/name", "bad\\name", "bad:name"):
         try:
             validate_name(invalid)
@@ -181,6 +187,13 @@ def main():
             pass
         else:
             raise AssertionError("A file must not be accepted as a batch folder.")
+
+        mapped_progress_file = ADBEngine._local_file_for_remote_progress(
+            episode_folder,
+            "/sdcard/كافية نت/Episode Source",
+            "/storage/emulated/0/كافية نت/Episode Source/episode.mkv",
+        )
+        assert mapped_progress_file == (episode_folder / "episode.mkv").resolve()
 
         same_name_sources, same_name_destination = ADBEngine._adb_source_plan(
             episode_folder, "/sdcard/كافية نت/Episode Source"

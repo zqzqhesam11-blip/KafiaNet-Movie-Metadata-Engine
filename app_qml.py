@@ -13,6 +13,8 @@ import zipfile
 import logging
 import tempfile
 import subprocess
+import ctypes
+from ctypes import wintypes
 from logging.handlers import RotatingFileHandler
 from datetime import datetime
 from pathlib import Path
@@ -30,7 +32,7 @@ os.environ["QT_QUICK_CONTROLS_STYLE"] = "Fusion"
 
 from PySide6.QtCore import (
     QObject, Signal, Slot, Property, QTimer, QUrl,
-    QEvent, Qt, QPointF, QtMsgType, qInstallMessageHandler,
+    QEvent, Qt, QPoint, QPointF, QtMsgType, qInstallMessageHandler,
 )
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QFileDialog
@@ -687,29 +689,84 @@ class AppController(QObject):
 
     @Slot(float, float, float, float, bool)
     def setBreakDropTargetRect(self, x, y, width, height, visible):
-        """Publish the visible Break Window drop target in native client pixels."""
+        """Map the QML drop rectangle through global screen coordinates into HWND client pixels."""
         if not visible or width <= 0 or height <= 0:
             self._break_drop_target_rect = None
             return
 
-        dpr = 1.0
         try:
-            for window in QGuiApplication.topLevelWindows():
-                if (
-                    window.objectName() == "mainWindow"
-                    or window.title() == "CN PlayHub"
-                ):
-                    dpr = float(window.devicePixelRatio() or 1.0)
-                    break
-        except (AttributeError, RuntimeError, TypeError, ValueError):
-            dpr = 1.0
+            target_window = next(
+                (
+                    window for window in QGuiApplication.topLevelWindows()
+                    if (
+                        window.objectName() == "mainWindow"
+                        or window.title() == "CN PlayHub"
+                    )
+                ),
+                None,
+            )
+            if target_window is None:
+                raise RuntimeError("The CN PlayHub QWindow is unavailable.")
 
-        self._break_drop_target_rect = (
-            int(round(float(x) * dpr)),
-            int(round(float(y) * dpr)),
-            max(1, int(round(float(width) * dpr))),
-            max(1, int(round(float(height) * dpr))),
-        )
+            hwnd = int(target_window.winId())
+            if not hwnd:
+                raise RuntimeError("The CN PlayHub HWND is unavailable.")
+
+            # QML coordinates are device-independent scene coordinates. Let Qt
+            # map both corners to the global desktop, then let Win32 map them
+            # into this exact HWND's client coordinate space. This avoids
+            # assuming that multiplying by DPR reproduces Windows client pixels.
+            global_top_left = target_window.mapToGlobal(
+                QPoint(int(round(float(x))), int(round(float(y))))
+            )
+            global_bottom_right = target_window.mapToGlobal(
+                QPoint(
+                    int(round(float(x) + float(width))),
+                    int(round(float(y) + float(height))),
+                )
+            )
+
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.ScreenToClient.argtypes = [
+                wintypes.HWND,
+                ctypes.POINTER(wintypes.POINT),
+            ]
+            user32.ScreenToClient.restype = wintypes.BOOL
+
+            top_left = wintypes.POINT(
+                int(global_top_left.x()), int(global_top_left.y())
+            )
+            bottom_right = wintypes.POINT(
+                int(global_bottom_right.x()), int(global_bottom_right.y())
+            )
+            for point in (top_left, bottom_right):
+                ctypes.set_last_error(0)
+                if not user32.ScreenToClient(hwnd, ctypes.byref(point)):
+                    raise ctypes.WinError(ctypes.get_last_error())
+
+            native_width = int(bottom_right.x - top_left.x)
+            native_height = int(bottom_right.y - top_left.y)
+            if native_width <= 0 or native_height <= 0:
+                raise RuntimeError(
+                    "The mapped native drop target has an invalid size: "
+                    f"{native_width}x{native_height}"
+                )
+
+            self._break_drop_target_rect = (
+                int(top_left.x),
+                int(top_left.y),
+                native_width,
+                native_height,
+            )
+            print(
+                "ELEVATED EXPLORER DROP TARGET RECT:",
+                self._break_drop_target_rect,
+                "| HWND:",
+                hwnd,
+            )
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            self._break_drop_target_rect = None
+            print("ELEVATED EXPLORER DROP TARGET MAPPING FAILED:", repr(exc))
 
     def __init__(self):
         super().__init__()
@@ -1901,6 +1958,20 @@ class AppController(QObject):
             )
             return False
 
+        # Read source metadata once for the whole queue so multi-item progress
+        # is weighted by bytes, not by the number of dropped items.
+        try:
+            copy_part_sizes = [
+                ADBEngine._build_direct_stream_manifest(part["source"])[1]
+                for part in parts
+            ]
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            self._reject_operation(
+                "تعذر تجهيز أحجام ملفات قائمة الاستراحة لحساب التقدم الحقيقي: "
+                + str(exc)
+            )
+            return False
+
         folder_names = list(dict.fromkeys(
             part["folder_name"] for part in parts
         ))
@@ -1946,9 +2017,11 @@ class AppController(QObject):
                 "break_folder_name": "، ".join(folder_names),
                 "break_folder_names": folder_names,
                 "copy_parts": parts,
+                "copy_part_sizes": copy_part_sizes,
+                "copy_total_bytes": sum(copy_part_sizes),
                 "copy_part_index": 0,
                 "status": "جاري التجهيز",
-                "percent": 0,
+                "percent": -1,
                 "operation": "جاري تجهيز " + first_part["label"],
                 "speed": "0 B/s",
                 "eta": "--",
@@ -2833,13 +2906,32 @@ class AppController(QObject):
         else:
             engine.push(serial, operation["source"], operation["destination"])
 
+    @staticmethod
+    def _weighted_copy_progress_percent(part_sizes, part_index, part_percent):
+        """Weight sequential source parts by their actual local byte sizes."""
+        try:
+            sizes = [max(0, int(value)) for value in list(part_sizes or [])]
+            index = int(part_index)
+            current_percent = max(0, min(100, int(part_percent)))
+        except (TypeError, ValueError):
+            return -1
+        total_bytes = sum(sizes)
+        if total_bytes <= 0 or index < 0 or index >= len(sizes):
+            return -1
+        transferred = sum(sizes[:index])
+        transferred += int(sizes[index] * current_percent / 100.0)
+        return max(0, min(99, int(transferred * 100 / total_bytes)))
+
     def _operation_progress(self, serial, percent, speed, eta):
         operation = self._active_operations.get(serial, {})
         parts = operation.get("copy_parts") or []
         if parts:
             index = int(operation.get("copy_part_index", 0))
-            part_percent = max(0, min(100, int(percent)))
-            percent = int((index + part_percent / 100.0) * 100 / len(parts))
+            percent = self._weighted_copy_progress_percent(
+                operation.get("copy_part_sizes") or [],
+                index,
+                percent,
+            )
         self._update_operation(
             serial,
             percent=int(percent),
@@ -2861,7 +2953,11 @@ class AppController(QObject):
         operation["source"] = str(part.get("source") or "")
         operation["destination"] = str(part.get("destination") or "")
         operation["phase"] = "adb_direct"
-        operation["percent"] = int(next_index * 100 / len(parts))
+        operation["percent"] = self._weighted_copy_progress_percent(
+            operation.get("copy_part_sizes") or [],
+            next_index,
+            0,
+        )
         label = str(part.get("label") or "ملفات اللعبة")
 
         engine = ADBEngine()
