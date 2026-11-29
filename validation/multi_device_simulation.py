@@ -3314,23 +3314,20 @@ def test_paths_and_ui():
     assert "os.add_dll_directory" in bootstrap
     assert "QT_QPA_PLATFORM_PLUGIN_PATH" in bootstrap
     assert 'importlib.import_module("app_qml")' in bootstrap
-    # Break Window has one native Windows selection entry point:
-    # normal click selects multiple files; Shift-click selects multiple folders.
-    assert "from PySide6.QtWidgets import QApplication, QFileDialog" in current
-    assert "def chooseBreakMediaSelection(self)" in current
-    assert "QFileDialog.getOpenFileNames(" in current
-    assert "def _pick_multiple_folders_native_windows(" in current
-    assert "FOS_PICKFOLDERS" in current
-    assert "FOS_ALLOWMULTISELECT" in current
-    assert "Qt.KeyboardModifier.ShiftModifier" in current
-    assert "def startBreakCopySelection(self, source_paths, selection_kind, folder_name)" in current
-    assert "def chooseBreakMediaFolders(self)" not in current
-    assert "def chooseBreakMediaFile(self)" not in current
-    assert "def chooseBreakMediaFolder(self)" not in current
-    assert "QDialog" not in current
-    assert 'text: "اختيار"' in qml
-    assert "root.selectSources()" in qml
-    assert "startBreakCopySelection(" in qml
+    # Break Window accepts native Explorer drag-and-drop of mixed files and folders.
+    assert "def inspectBreakMediaDrop(self, raw_paths)" in current
+    assert "def _break_copy_drop_plan(source_paths, file_folder_name)" in current
+    assert 'def startBreakCopySelection(self, source_paths, folder_name)' in current
+    assert "def chooseBreakMediaSelection(self)" not in current
+    assert "def _pick_multiple_folders_native_windows(" not in current
+    assert "import ctypes" not in current
+    assert "DropArea {" in qml
+    assert "drop.hasUrls" in qml
+    assert "drop.urls" in qml
+    assert "root.acceptDroppedUrls(droppedUrls)" in qml
+    assert 'text: "اسحب الملفات أو المجلدات وأفلتها هنا"' in qml
+    assert "chooseSourcesButton" not in qml
+    assert 'text: "اختيار"' not in qml
     assert "عدة مجلدات" not in qml
     assert "مجلد واحد" not in qml
     assert "اختيار ملف" not in qml
