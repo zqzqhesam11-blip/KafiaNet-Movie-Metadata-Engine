@@ -496,19 +496,28 @@ namespace SelfishNet
                 return;
             }
 
-            string ipv4 = selected.Cells[1].Value.ToString();
-            IPAddress parsed;
-            if (!IPAddress.TryParse(ipv4, out parsed) ||
-                parsed.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+            BlockAllowedDevice(selected.Cells[1].Value.ToString());
+        }
+
+        private void BlockAllowedDevice(string ipv4)
+        {
+            string normalized;
+            if (!TryNormalizeIpv4(ipv4, out normalized))
                 return;
 
-            TreeGridNode node = FindAllowedDeviceRow(ipv4);
+            IPAddress parsed = IPAddress.Parse(normalized);
+            PC device = pcs == null ? null : pcs.getPCFromIP(parsed.GetAddressBytes());
+            TreeGridNode node = FindAllowedDeviceRow(normalized);
+            bool insertedTemporaryRow = node == null;
+            if (insertedTemporaryRow)
+            {
+                AddOrUpdateAllowedDeviceRow(device, normalized);
+                node = FindAllowedDeviceRow(normalized);
+            }
             if (node == null)
                 return;
 
-            PC device = pcs == null ? null : pcs.getPCFromIP(parsed.GetAddressBytes());
-            bool removedFromAllowlist = IsAllowlistModeEnabled && allowedIpv4.Remove(ipv4);
-
+            bool removedFromAllowlist = IsAllowlistModeEnabled && allowedIpv4.Remove(normalized);
             _loadingServiceDeviceState = true;
             try { node.Cells[7].Value = true; }
             finally { _loadingServiceDeviceState = false; }
@@ -527,17 +536,19 @@ namespace SelfishNet
 
                 if (removedFromAllowlist)
                 {
-                    allowedIpv4.Add(ipv4);
+                    allowedIpv4.Add(normalized);
                     SaveAllowlistSettings();
                     UpdateEngineAccessPolicy();
                 }
+                if (insertedTemporaryRow)
+                    RemoveAllowedDeviceRow(normalized);
                 return;
             }
 
-            RemoveAllowedDeviceRow(ipv4);
+            RemoveAllowedDeviceRow(normalized);
             if (blockedDevicesForm == null || blockedDevicesForm.IsDisposed)
                 blockedDevicesForm = new BlockedDevicesForm(AllowDeviceFromBlockedWindow);
-            blockedDevicesForm.AddOrUpdateDevice(device, ipv4);
+            blockedDevicesForm.AddOrUpdateDevice(device, normalized);
             if (!blockedDevicesForm.Visible)
                 blockedDevicesForm.Show(this);
             else
