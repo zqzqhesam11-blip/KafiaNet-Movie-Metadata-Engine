@@ -1717,6 +1717,8 @@ def test_adb_source_arguments_and_progress_offset():
         "[ 42%] C:\\games\\asset.pak: 65%"
     )
     assert parsed == (42, r"C:\games\asset.pak", 65)
+    assert ADBEngine._native_progress_wait_percent(0) == -1
+    assert ADBEngine._native_progress_wait_percent(38) == 38
     single = ADBEngine._parse_adb_progress_details(
         "[ 7%] C:\\games\\single.pak"
     )
@@ -3247,6 +3249,9 @@ def test_paths_and_ui():
     assert "def _combined_native_progress_percent(" in engine_source
     assert "self._combined_native_progress_percent(" in engine_source
     assert 'progress_state["native_display_percent"]' in engine_source
+    assert "def _native_progress_wait_percent(offset_percent)" in engine_source
+    assert "self._native_progress_wait_percent(progress_offset_percent)" in engine_source
+    assert "if not self._require_native_transfer_progress:" in engine_source
     assert 'progress_state["native_bytes"]' not in engine_source
     assert 'start_time = time.monotonic()' in push_source
     assert engine_source.index(
