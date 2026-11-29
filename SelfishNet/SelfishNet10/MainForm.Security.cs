@@ -540,27 +540,8 @@ namespace SelfishNet
             }
             _shutdownCleanupDone = true;
 
-            try
-            {
-                if (toolStripButton2.Checked)
-                {
-                    toolStripButton3_Click(this, EventArgs.Empty);
-                }
-            }
-            catch (Exception exception)
-            {
-                try
-                {
-                    Directory.CreateDirectory(SecurityDirectory);
-                    File.AppendAllText(Path.Combine(SecurityDirectory, "shutdown-errors.log"),
-                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " | " + exception + Environment.NewLine,
-                        Encoding.UTF8);
-                }
-                catch
-                {
-                }
-            }
-
+            // The packet engine is hosted by the Windows service. Closing this
+            // user interface must not turn enforcement off.
             UnregisterUnlockHotkey();
         }
     }
