@@ -11,6 +11,8 @@ namespace SelfishNet
 {
     public partial class MainForm
     {
+        private bool _loadingServiceDeviceState;
+
         private string ServiceConfigurationPath
         {
             get
@@ -42,6 +44,51 @@ namespace SelfishNet
             }
 
             return values;
+        }
+
+        private HashSet<string> ReadServiceAddressSet(Dictionary<string, string> values, string key, bool preserve)
+        {
+            HashSet<string> result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string serialized;
+            if (!preserve || !values.TryGetValue(key, out serialized) || string.IsNullOrWhiteSpace(serialized))
+                return result;
+
+            foreach (string raw in serialized.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string normalized;
+                if (TryNormalizeIpv4(raw.Trim(), out normalized))
+                    result.Add(normalized);
+            }
+            return result;
+        }
+
+        private void RestoreServiceDeviceState(TreeGridNode node, PC device)
+        {
+            if (node == null || device == null || device.isGateway || device.isLocalPc || device.ip == null)
+                return;
+
+            try
+            {
+                Dictionary<string, string> existing = ReadServiceConfiguration();
+                if (!IsServiceConfigurationForSelectedNetwork(existing))
+                    return;
+
+                HashSet<string> blocked = ReadServiceAddressSet(existing, "BlockedIPv4", true);
+                HashSet<string> noSpoof = ReadServiceAddressSet(existing, "NoSpoofIPv4", true);
+                string address = device.ip.ToString();
+
+                _loadingServiceDeviceState = true;
+                node.Cells[7].Value = blocked.Contains(address);
+                node.Cells[8].Value = !noSpoof.Contains(address);
+            }
+            catch
+            {
+                // Keep the original grid defaults when a prior per-device state cannot be read.
+            }
+            finally
+            {
+                _loadingServiceDeviceState = false;
+            }
         }
 
         private bool IsServiceConfigurationForSelectedNetwork(Dictionary<string, string> values)
@@ -88,8 +135,9 @@ namespace SelfishNet
                     : (IsServiceConfigurationForSelectedNetwork(existing) &&
                         existing.ContainsKey("Enabled") && existing["Enabled"] == "1");
 
-                List<string> blocked = new List<string>();
-                List<string> noSpoof = new List<string>();
+                bool sameNetwork = IsServiceConfigurationForSelectedNetwork(existing);
+                HashSet<string> blocked = ReadServiceAddressSet(existing, "BlockedIPv4", sameNetwork);
+                HashSet<string> noSpoof = ReadServiceAddressSet(existing, "NoSpoofIPv4", sameNetwork);
 
                 if (treeGridView1 != null && treeGridView1.Nodes.Count > 0)
                 {
@@ -103,17 +151,28 @@ namespace SelfishNet
                             address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
                             continue;
 
+                        PC device = pcs == null ? null : pcs.getPCFromIP(address.GetAddressBytes());
+                        if (device == null || device.isGateway || device.isLocalPc)
+                            continue;
+
+                        string normalized = address.ToString();
+                        // Replace settings only for devices currently visible in the grid.
+                        blocked.Remove(normalized);
+                        noSpoof.Remove(normalized);
+
                         if (node.Cells[7].Value != null && Convert.ToBoolean(node.Cells[7].Value))
-                            blocked.Add(address.ToString());
+                            blocked.Add(normalized);
 
                         // The original grid defaults Spoof to checked. Store only exceptions.
                         if (node.Cells[8].Value != null && !Convert.ToBoolean(node.Cells[8].Value))
-                            noSpoof.Add(address.ToString());
+                            noSpoof.Add(normalized);
                     }
                 }
 
-                blocked.Sort(StringComparer.Ordinal);
-                noSpoof.Sort(StringComparer.Ordinal);
+                List<string> blockedSorted = new List<string>(blocked);
+                List<string> noSpoofSorted = new List<string>(noSpoof);
+                blockedSorted.Sort(StringComparer.Ordinal);
+                noSpoofSorted.Sort(StringComparer.Ordinal);
 
                 List<string> lines = new List<string>();
                 lines.Add("Enabled=" + (enabled ? "1" : "0"));
@@ -125,8 +184,8 @@ namespace SelfishNet
                 List<string> allowed = new List<string>(allowedIpv4);
                 allowed.Sort(StringComparer.Ordinal);
                 lines.Add("AllowedIPv4=" + string.Join(";", allowed.ToArray()));
-                lines.Add("BlockedIPv4=" + string.Join(";", blocked.ToArray()));
-                lines.Add("NoSpoofIPv4=" + string.Join(";", noSpoof.ToArray()));
+                lines.Add("BlockedIPv4=" + string.Join(";", blockedSorted.ToArray()));
+                lines.Add("NoSpoofIPv4=" + string.Join(";", noSpoofSorted.ToArray()));
 
                 string directory = Path.GetDirectoryName(ServiceConfigurationPath);
                 Directory.CreateDirectory(directory);
