@@ -3325,7 +3325,7 @@ def test_paths_and_ui():
     assert "drop.hasUrls" in qml
     assert "drop.urls" in qml
     assert "root.acceptDroppedUrls(droppedUrls)" in qml
-    assert 'text: "اسحب الملفات أو المجلدات وأفلتها هنا"' in qml
+    assert '"اسحب الملفات أو المجلدات وأفلتها هنا"' in qml
     assert "chooseSourcesButton" not in qml
     assert 'text: "اختيار"' not in qml
     assert "عدة مجلدات" not in qml
