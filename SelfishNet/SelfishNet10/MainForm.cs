@@ -63,43 +63,102 @@ namespace SelfishNet
 
         private void AddPc(PC pc)
         {
-            TreeGridNode treeGridNode;
+            if (pc == null || pc.ip == null)
+                return;
+
             if (pc.isGateway)
             {
-                this.treeGridView1.Nodes[0].Cells[1].Value = pc.ip.ToString();
-                this.treeGridView1.Nodes[0].Cells[2].Value = pc.mac.ToString();
-                this.treeGridView1.Nodes[0].Cells[5].ReadOnly = true;
-                this.treeGridView1.Nodes[0].Cells[6].ReadOnly = true;
-                this.treeGridView1.Nodes[0].Cells[7].ReadOnly = true;
-                this.treeGridView1.Nodes[0].Cells[8].ReadOnly = true;
-                this.treeGridView1.Nodes[0].Cells[5].Value = 0m;
-                this.treeGridView1.Nodes[0].Cells[6].Value = 0m;
-                this.treeGridView1.Nodes[0].Cells[7].ReadOnly = true;
-                this.treeGridView1.Nodes[0].Cells[8].ReadOnly = true;
+                TreeGridNode root = this.treeGridView1.Nodes[0];
+                root.Cells[0].Value = "Allowed devices";
+                root.Cells[1].Value = "";
+                root.Cells[2].Value = "";
+                root.ImageIndex = 1;
+                return;
             }
-            else if (!pc.isLocalPc)
+
+            // The main table is intentionally reserved for clients with access.
+            // The local PC is never blocked and is not shown as a client entry.
+            if (pc.isLocalPc)
+                return;
+
+            string ipv4 = pc.ip.ToString();
+            if (IsServiceBlockedAddress(ipv4))
             {
-                object[] objArray = new object[] { "", pc.ip.ToString(), pc.mac.ToString(), "", "", 0m, 0m, false, true };
-                treeGridNode = this.treeGridView1.Nodes[0].Nodes.Add(objArray);
-                treeGridNode.ImageIndex = 0;
-                treeGridNode.Cells[5].ReadOnly = false;
-                treeGridNode.Cells[6].ReadOnly = false;
-                RestoreServiceDeviceState(treeGridNode, pc);
+                if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
+                {
+                    blockedDevicesForm.AddOrUpdateDevice(pc, ipv4);
+                    UpdateBlockedDevicesButtonText();
+                }
+                return;
+            }
+
+            AddOrUpdateAllowedDeviceRow(pc, ipv4);
+            if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
+                blockedDevicesForm.RemoveDevice(ipv4);
+            UpdateBlockedDevicesButtonText();
+        }
+
+        private TreeGridNode FindAllowedDeviceRow(string ipv4)
+        {
+            if (treeGridView1 == null || treeGridView1.Nodes.Count == 0)
+                return null;
+
+            foreach (TreeGridNode node in treeGridView1.Nodes[0].Nodes)
+            {
+                object value = node.Cells[1].Value;
+                if (value != null && string.Equals(
+                    value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
+                    return node;
+            }
+            return null;
+        }
+
+        private void AddOrUpdateAllowedDeviceRow(PC device, string ipv4)
+        {
+            if (string.IsNullOrWhiteSpace(ipv4) || treeGridView1.Nodes.Count == 0)
+                return;
+
+            TreeGridNode node = FindAllowedDeviceRow(ipv4);
+            string deviceName = device == null || string.IsNullOrWhiteSpace(device.name)
+                ? ""
+                : device.name;
+            string macAddress = device == null || device.mac == null ||
+                device.mac.Equals(PhysicalAddress.None)
+                ? ""
+                : device.mac.ToString();
+
+            if (node == null)
+            {
+                object[] values = new object[]
+                {
+                    deviceName, ipv4, macAddress, "", "", 0m, 0m, false, true
+                };
+                node = treeGridView1.Nodes[0].Nodes.Add(values);
+                node.ImageIndex = 0;
+                node.Cells[5].ReadOnly = false;
+                node.Cells[6].ReadOnly = false;
             }
             else
             {
-                object[] objArray1 = new object[] { "Your PC", pc.ip.ToString(), pc.mac.ToString() };
-                treeGridNode = this.treeGridView1.Nodes[0].Nodes.Add(objArray1);
-                treeGridNode.ImageIndex = 0;
-                treeGridNode.Cells[5].Value = 0m;
-                treeGridNode.Cells[6].Value = 0m;
-                treeGridNode.Cells[5].ReadOnly = true;
-                treeGridNode.Cells[6].ReadOnly = true;
-                treeGridNode.Cells[7].Value = false;
-                treeGridNode.Cells[8].Value = false;
-                treeGridNode.Cells[7].ReadOnly = true;
-                treeGridNode.Cells[8].ReadOnly = true;
+                if (deviceName.Length > 0)
+                    node.Cells[0].Value = deviceName;
+                if (macAddress.Length > 0)
+                    node.Cells[2].Value = macAddress;
             }
+
+            RestoreServiceDeviceState(node, device);
+            // This helper is used only for the allowed view, including a device
+            // explicitly moved back from the blocked window.
+            _loadingServiceDeviceState = true;
+            try { node.Cells[7].Value = false; }
+            finally { _loadingServiceDeviceState = false; }
+        }
+
+        private void RemoveAllowedDeviceRow(string ipv4)
+        {
+            TreeGridNode node = FindAllowedDeviceRow(ipv4);
+            if (node != null && node.Parent != null)
+                node.Parent.Nodes.Remove(node);
         }
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
@@ -182,23 +241,10 @@ namespace SelfishNet
 
         private void MainForm_Resize(object sender, EventArgs e)
         {
+            // The regular title-bar minimize button keeps the window on the taskbar.
+            // Full hiding is available only through the separate Hide toolbar button.
             if (base.WindowState == FormWindowState.Minimized)
-            {
-                if (UnlockHotkeyRegistered)
-                {
-                    HideWindowSecurely();
-                }
-                else
-                {
-                    base.ShowInTaskbar = true;
-                    base.WindowState = FormWindowState.Normal;
-                    MessageBox.Show(this,
-                        "The restore shortcut is unavailable. The window will remain visible.",
-                        "KafiaNet SelfishNet",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
-                }
-            }
+                base.ShowInTaskbar = true;
         }
 
         private void CallbackOnNewPC(PC pc)
@@ -210,20 +256,12 @@ namespace SelfishNet
 
         private void callbackOnPCRemove(PC pc)
         {
-            int num = 1;
-            if (1 < this.treeGridView1.Nodes[0].Nodes.Count)
-            {
-                while (this.treeGridView1.Nodes[0].Nodes[num].Cells[1].Value.ToString().CompareTo(pc.ip.ToString()) != 0)
-                {
-                    num++;
-                    if (num < this.treeGridView1.Nodes[0].Nodes.Count)
-                    {
-                        continue;
-                    }
-                    return;
-                }
-                this.treeGridView1.Nodes[0].Nodes.RemoveAt(num);
-            }
+            if (pc == null || pc.ip == null)
+                return;
+
+            string ipv4 = pc.ip.ToString();
+            RemoveAllowedDeviceRow(ipv4);
+            UpdateBlockedDevicesButtonText();
         }
         private void DownloadCapToolStripMenuItem_CheckStateChanged(object sender, EventArgs e)
         {
@@ -436,6 +474,81 @@ namespace SelfishNet
             UpdateAllowlistStatus();
         }
 
+        private void blockSelectedButton_Click(object sender, EventArgs e)
+        {
+            DataGridViewRow selected = treeGridView1.SelectedRows.Count > 0
+                ? treeGridView1.SelectedRows[0]
+                : treeGridView1.CurrentRow;
+            if (selected == null || selected.Cells[1].Value == null)
+            {
+                MessageBox.Show(this, "Select an allowed client device first.",
+                    "KafiaNet SelfishNet", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string ipv4 = selected.Cells[1].Value.ToString();
+            IPAddress parsed;
+            if (!IPAddress.TryParse(ipv4, out parsed) ||
+                parsed.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+                return;
+
+            TreeGridNode node = FindAllowedDeviceRow(ipv4);
+            if (node == null)
+                return;
+
+            PC device = pcs == null ? null : pcs.getPCFromIP(parsed.GetAddressBytes());
+            bool removedFromAllowlist = IsAllowlistModeEnabled && allowedIpv4.Remove(ipv4);
+
+            _loadingServiceDeviceState = true;
+            try { node.Cells[7].Value = true; }
+            finally { _loadingServiceDeviceState = false; }
+
+            if (removedFromAllowlist)
+            {
+                SaveAllowlistSettings();
+                UpdateEngineAccessPolicy();
+            }
+
+            if (!PublishServiceConfiguration())
+            {
+                _loadingServiceDeviceState = true;
+                try { node.Cells[7].Value = false; }
+                finally { _loadingServiceDeviceState = false; }
+
+                if (removedFromAllowlist)
+                {
+                    allowedIpv4.Add(ipv4);
+                    SaveAllowlistSettings();
+                    UpdateEngineAccessPolicy();
+                }
+                return;
+            }
+
+            RemoveAllowedDeviceRow(ipv4);
+            if (blockedDevicesForm == null || blockedDevicesForm.IsDisposed)
+                blockedDevicesForm = new BlockedDevicesForm(AllowDeviceFromBlockedWindow);
+            blockedDevicesForm.AddOrUpdateDevice(device, ipv4);
+            if (!blockedDevicesForm.Visible)
+                blockedDevicesForm.Show(this);
+            else
+                blockedDevicesForm.Activate();
+            blockedDevicesForm.BringToFront();
+
+            UpdateBlockedDevicesButtonText();
+            UpdateAllowlistStatus();
+        }
+
+        private void showBlockedButton_Click(object sender, EventArgs e)
+        {
+            ShowBlockedDevicesWindow();
+        }
+
+        private void hideApplicationButton_Click(object sender, EventArgs e)
+        {
+            // Hiding is an explicit user action; it does not ask for the unlock password.
+            HideWindowSecurely();
+        }
+
         private void toolStripButton1_Click(object sender, EventArgs e)
         {
             cArp.startArpDiscovery();
@@ -593,33 +706,23 @@ namespace SelfishNet
 
         private void updateTreeViewNameCallBack(PC pc, string str)
         {
-            if (!pc.isGateway)
-            {
-                int num = 1;
-                if (1 < this.treeGridView1.Nodes[0].Nodes.Count)
-                {
-                    while (this.treeGridView1.Nodes[0].Nodes[num].Cells[1].Value.ToString().CompareTo(pc.ip.ToString()) != 0)
-                    {
-                        num++;
-                        if (num < this.treeGridView1.Nodes[0].Nodes.Count)
-                        {
-                            continue;
-                        }
-                        return;
-                    }
-                    //this.treeGridView1.Nodes[0].Nodes[num].Cells[0].Value = str;
+            if (pc == null || pc.ip == null || pc.isGateway || pc.isLocalPc)
+                return;
 
-                    InvokeTreeGridViewText(treeGridView1, str);
-                }
-            }
-            else
+            string ipv4 = pc.ip.ToString();
+            Action update = delegate
             {
-                InvokeTreeGridViewText(treeGridView1, str);
+                TreeGridNode node = FindAllowedDeviceRow(ipv4);
+                if (node != null)
+                    node.Cells[0].Value = str;
+                else if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
+                    blockedDevicesForm.UpdateDeviceName(ipv4, str);
+            };
 
-                //treeGridView1.Nodes[0].Cells[0].Value = str;
-                treeGridView1.Nodes[0].ImageIndex = 1;
-                InvokeTreeGridViewImageIndex(treeGridView1, 1);
-            }
+            if (treeGridView1.IsHandleCreated && treeGridView1.InvokeRequired)
+                treeGridView1.BeginInvoke(update);
+            else if (!IsDisposed && !Disposing)
+                update();
         }
 
         private void InvokeTreeGridViewText(TreeGridView treeGridView, string text)
