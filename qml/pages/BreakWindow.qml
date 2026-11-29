@@ -226,7 +226,7 @@ Item {
                                 }
                             }
                             Text {
-                                text: "مصدر الفيلم أو الحلقة"
+                                text: "اسحب الملفات والمجلدات"
                                 color: "#EAF0F8"
                                 font.pixelSize: 15
                                 font.bold: true
@@ -245,7 +245,7 @@ Item {
                             Layout.preferredHeight: 43
                             readOnly: true
                             text: root.sourcePath
-                            placeholderText: "اختر ملفاً أو مجلداً من الشبكة"
+                            placeholderText: "العناصر التي أسقطتها هنا"
                             color: "#DCE5F1"
                             font.pixelSize: 11
                             selectByMouse: true
