@@ -780,6 +780,17 @@ class ADBEngine(QObject):
         """Quote one path for Android's POSIX shell without invoking a local shell."""
         return "'" + str(value).replace("'", "'\\''") + "'"
 
+    @classmethod
+    def _adb_mkdir_command(cls, adb, device, remote_path):
+        """Build one adb-shell command string, preserving spaces in the remote path."""
+        return [
+            str(adb),
+            "-s",
+            str(device),
+            "shell",
+            "mkdir -p " + cls._shell_quote(remote_path),
+        ]
+
     @staticmethod
     def _normalize_android_remote_path(value):
         path = str(value or "").replace("\\\\", "/").replace("\\", "/").rstrip("/")
@@ -961,11 +972,13 @@ class ADBEngine(QObject):
 
             if not is_saved_destination:
                 # Existing non-Saved game destinations retain their current setup behavior.
-                mkdir_command = "mkdir -p " + self._shell_quote(check_path)
+                mkdir_args = self._adb_mkdir_command(
+                    self.adb,
+                    device,
+                    check_path,
+                )
                 mkdir_result = subprocess.run(
-                    [
-                        self.adb, "-s", device, "shell", "sh", "-c", mkdir_command
-                    ],
+                    mkdir_args,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     stdin=subprocess.DEVNULL,
