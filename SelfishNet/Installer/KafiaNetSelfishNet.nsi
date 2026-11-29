@@ -56,7 +56,7 @@ Section "KafiaNet SelfishNet" SEC_MAIN
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\KafiaNet SelfishNet"
-  CreateShortcut "$SMPROGRAMS\KafiaNet SelfishNet\KafiaNet SelfishNet.lnk" "$INSTDIR\SelfishNet1.0.exe" "" "$INSTDIR\SelfishNet1.0.exe" 0
+  CreateShortcut "$SMPROGRAMS\KafiaNet SelfishNet\KafiaNet SelfishNet.lnk" "$INSTDIR\KafiaNetSelfishNet.exe" "" "$INSTDIR\KafiaNetSelfishNet.exe" 0
   CreateShortcut "$SMPROGRAMS\KafiaNet SelfishNet\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKLM "${PRODUCT_KEY}" "DisplayName" "KafiaNet SelfishNet"
@@ -68,7 +68,7 @@ Section "KafiaNet SelfishNet" SEC_MAIN
   WriteRegDWORD HKLM "${PRODUCT_KEY}" "NoRepair" 1
 
   DetailPrint "Registering a per-user logon task..."
-  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\KafiaNetStartup.ps1" -Mode Install -Executable "$INSTDIR\SelfishNet1.0.exe"' $0
+  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\KafiaNetStartup.ps1" -Mode Install -Executable "$INSTDIR\KafiaNetSelfishNet.exe"' $0
   ${If} $0 != 0
     MessageBox MB_ICONEXCLAMATION|MB_OK "The program was installed, but the automatic logon task could not be registered. Run the startup helper from the installation folder as Administrator to retry."
   ${EndIf}
