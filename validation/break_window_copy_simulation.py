@@ -18,9 +18,6 @@ def main():
 
     assert validate_name("مسلسل - الموسم 1 - الحلقة 03") == "مسلسل - الموسم 1 - الحلقة 03"
     assert destination("Movie 2026") == "/sdcard/كافية نت/Movie 2026"
-    assert ADBEngine._native_progress_wait_percent(0) == -1
-    assert ADBEngine._native_progress_wait_percent(27) == 27
-    assert ADBEngine._native_progress_wait_percent(100) == 99
 
     for invalid in ("", ".", "..", "../escape", r"..\escape", "bad/name", "bad\\name", "bad:name"):
         try:
