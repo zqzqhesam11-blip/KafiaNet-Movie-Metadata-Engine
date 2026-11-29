@@ -49,8 +49,10 @@ addresses before starting ARP enforcement.
 
 ## KafiaNet secure window and startup behavior
 
-- Minimize hides the main window without creating a notification-area icon.
-- Restore with **Ctrl + Alt + Shift + F9** and enter the unlock password.
+- The custom title bar has three separate actions: **Close** asks for the unlock password, **Minimize** keeps the application on the Windows taskbar, and **Hide** removes it from the taskbar without asking for a password at that moment.
+- Restore a fully hidden window with **Ctrl + Alt + Shift + F9** and enter the unlock password.
+- The main device table contains only clients currently allowed to pass traffic. The gateway and local PC are not listed as client devices.
+- **Block selected** moves a client from the allowed table to a separate **Blocked** window. The **Allow** action in that window moves it straight back. The **Allow IP** and **Remove IP** controls also move devices between lists when allowlist mode is enabled.
 - Closing from the window or the application's Quit action also requests the password.
 - On first run, the app asks you to set the unlock password. It stores a salted PBKDF2-SHA1 verifier (310,000 iterations) encrypted with Windows DPAPI for the current Windows user. Neither the password nor its verifier is embedded in the source code or installer. Change it later from the **Change password** button. Passwords must be at least 6 characters.
 - Five failed entries trigger a one-minute lockout. Password hashing runs on a worker task so the dialog remains responsive.
