@@ -48,7 +48,11 @@ namespace PcapNet
 
 		public void pcapnet_close()
 		{
-			<Module>.pcap_close(this.nicHandle.ToPointer());
+			if (this.nicHandle != IntPtr.Zero)
+			{
+				<Module>.pcap_close(this.nicHandle.ToPointer());
+				this.nicHandle = IntPtr.Zero;
+			}
 		}
 
 		public unsafe int pcapnet_findalldevs(out pcapnet_if pcap_int, out string errbuf)
