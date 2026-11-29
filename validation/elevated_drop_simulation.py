@@ -97,9 +97,18 @@ check(
     and 'objectName: "breakWindowOperationsPanel"' in qml_source,
 )
 check(
-    "operation cards use the successful-phone green card treatment and hide progress until ADB reports it",
-    '"#15372F"' in qml_source
-    and "ProgressBar {" in qml_source
+    "Break Window successful phones reuse the exact Transfer History card geometry and style, scoped to break_copy",
+    'height: successfulBreakCopy ? 48 : 82' in qml_source
+    and 'color: successfulBreakCopy ? "#15372F" : "#111722"' in qml_source
+    and '"#24644D"' in qml_source
+    and 'String(modelData.model || "Android")' in qml_source
+    and '+ " نسخ ناجحة"' in qml_source
+    and 'text: "ناجح"' in qml_source
+    and 'String(rows[i].kind || "") === "break_copy"' in qml_source,
+)
+check(
+    "live progress remains hidden until real ADB progress is available",
+    "ProgressBar {" in qml_source
     and "Number(modelData.percent) >= 0" in qml_source
     and "بانتظار تقدم ADB الفعلي" in qml_source,
 )

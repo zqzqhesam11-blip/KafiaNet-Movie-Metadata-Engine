@@ -387,7 +387,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "متابعة النسخ لكل هاتف وإلغاء العملية عند الحاجة"
+                        text: "متابعة نسخ مواد الاستراحة إلى الهواتف المحددة"
                         color: "#77869B"
                         font.pixelSize: 10
                     }
@@ -410,136 +410,170 @@ Item {
 
                         delegate: Rectangle {
                             required property var modelData
+                            readonly property bool successfulBreakCopy:
+                                Boolean(modelData.completed)
+                                && !Boolean(modelData.error)
+                                && !Boolean(modelData.cancelled)
+
                             width: breakOperationsList.width
-                            height: 82
+                            height: successfulBreakCopy ? 48 : 82
                             radius: 9
-                            color: modelData.completed && !modelData.error
-                                   ? "#15372F" : "#111722"
+                            color: successfulBreakCopy ? "#15372F" : "#111722"
                             border.width: 1
-                            border.color: root.statusColor(
-                                modelData.status, Boolean(modelData.error)
-                            )
+                            border.color: successfulBreakCopy
+                                         ? "#24644D"
+                                         : root.statusColor(
+                                               modelData.status, Boolean(modelData.error)
+                                           )
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.margins: 10
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
                                 spacing: 8
 
                                 Rectangle {
+                                    visible: successfulBreakCopy
                                     Layout.preferredWidth: 7
                                     Layout.preferredHeight: 7
                                     radius: 4
-                                    color: root.statusColor(
-                                        modelData.status, Boolean(modelData.error)
-                                    )
+                                    color: "#42D995"
                                 }
 
-                                ColumnLayout {
+                                Text {
+                                    visible: successfulBreakCopy
                                     Layout.fillWidth: true
-                                    spacing: 4
+                                    text: String(modelData.model || "Android")
+                                          + " • " + String(modelData.successful_copies || 1)
+                                          + " نسخ ناجحة"
+                                    color: "#42D995"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                }
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: String(modelData.game || "مواد الاستراحة")
-                                              + " • "
-                                              + String(modelData.model || modelData.serial || "")
-                                        color: modelData.completed && !modelData.error
-                                               ? "#42D995" : "#EDF3FA"
-                                        font.pixelSize: 11
-                                        font.bold: true
-                                        elide: Text.ElideRight
-                                    }
+                                Text {
+                                    visible: successfulBreakCopy
+                                    text: "ناجح"
+                                    color: "#9BE5C5"
+                                    font.pixelSize: 9
+                                }
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: modelData.error
-                                              ? String(modelData.error)
-                                              : Number(modelData.percent) < 0
-                                                ? String(modelData.status || "جاري التجهيز")
-                                                  + " • بانتظار تقدم ADB الفعلي"
-                                                : String(modelData.operation || modelData.status || "")
-                                                  + " • " + String(modelData.speed || "--")
-                                                  + " • ETA " + String(modelData.eta || "--")
-                                        color: modelData.error ? "#F0A36B" : "#8996AA"
-                                        font.pixelSize: 9
-                                        elide: Text.ElideRight
-                                    }
+                                RowLayout {
+                                    visible: !successfulBreakCopy
+                                    Layout.fillWidth: true
+                                    spacing: 8
 
-                                    ProgressBar {
-                                        id: breakOperationProgress
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                        Layout.preferredHeight: 6
-                                        visible: Number(modelData.percent) >= 0
-                                                 && !Boolean(modelData.error)
-                                        from: 0
-                                        to: 100
-                                        value: Math.max(0, Math.min(100, Number(modelData.percent)))
-                                        background: Rectangle {
-                                            implicitHeight: 6
-                                            radius: 3
-                                            color: "#263443"
+                                        spacing: 4
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: String(modelData.game || "مواد الاستراحة")
+                                                  + " • "
+                                                  + String(modelData.model || modelData.serial || "")
+                                            color: "#EDF3FA"
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            elide: Text.ElideRight
                                         }
-                                        contentItem: Item {
-                                            implicitHeight: 6
-                                            Rectangle {
-                                                width: parent.width * breakOperationProgress.visualPosition
-                                                height: parent.height
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: modelData.error
+                                                  ? String(modelData.error)
+                                                  : Number(modelData.percent) < 0
+                                                    ? String(modelData.status || "جاري التجهيز")
+                                                      + " • بانتظار تقدم ADB الفعلي"
+                                                    : String(modelData.operation || modelData.status || "")
+                                                      + " • " + String(modelData.speed || "--")
+                                                      + " • ETA " + String(modelData.eta || "--")
+                                            color: modelData.error ? "#F0A36B" : "#8996AA"
+                                            font.pixelSize: 9
+                                            elide: Text.ElideRight
+                                        }
+
+                                        ProgressBar {
+                                            id: breakOperationProgress
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 6
+                                            visible: Number(modelData.percent) >= 0
+                                                     && !Boolean(modelData.error)
+                                                     && !Boolean(modelData.cancelled)
+                                            from: 0
+                                            to: 100
+                                            value: Math.max(0, Math.min(100, Number(modelData.percent)))
+                                            background: Rectangle {
+                                                implicitHeight: 6
                                                 radius: 3
-                                                color: modelData.completed ? "#42D995" : "#42B8D3"
+                                                color: "#263443"
+                                            }
+                                            contentItem: Item {
+                                                implicitHeight: 6
+                                                Rectangle {
+                                                    width: parent.width * breakOperationProgress.visualPosition
+                                                    height: parent.height
+                                                    radius: 3
+                                                    color: "#42B8D3"
+                                                }
                                             }
                                         }
                                     }
-                                }
 
-                                ColumnLayout {
-                                    Layout.preferredWidth: 66
-                                    spacing: 4
+                                    ColumnLayout {
+                                        Layout.preferredWidth: 66
+                                        spacing: 4
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: Number(modelData.percent) >= 0
-                                              ? String(Math.max(0, Math.min(100, Number(modelData.percent)))) + "%"
-                                              : "—"
-                                        color: root.statusColor(
-                                            modelData.status, Boolean(modelData.error)
-                                        )
-                                        font.pixelSize: 11
-                                        font.bold: true
-                                        horizontalAlignment: Text.AlignHCenter
-                                    }
-
-                                    Button {
-                                        visible: !Boolean(modelData.completed)
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: 25
-                                        text: "إلغاء"
-                                        onClicked: {
-                                            if (appController)
-                                                appController.cancelDevice(
-                                                    String(modelData.serial || "")
-                                                )
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: Number(modelData.percent) >= 0
+                                                  ? String(Math.max(0, Math.min(100, Number(modelData.percent)))) + "%"
+                                                  : "—"
+                                            color: root.statusColor(
+                                                modelData.status, Boolean(modelData.error)
+                                            )
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            horizontalAlignment: Text.AlignHCenter
                                         }
-                                        background: Rectangle {
-                                            radius: 6
-                                            color: "#38222A"
-                                            border.color: "#74404D"
-                                        }
-                                        contentItem: Text {
+
+                                        Button {
+                                            visible: !Boolean(modelData.completed)
+                                                      && !Boolean(modelData.cancelled)
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 25
                                             text: "إلغاء"
-                                            color: "#F3C8D0"
+                                            onClicked: {
+                                                if (appController)
+                                                    appController.cancelDevice(
+                                                        String(modelData.serial || "")
+                                                    )
+                                            }
+                                            background: Rectangle {
+                                                radius: 6
+                                                color: "#38222A"
+                                                border.color: "#74404D"
+                                            }
+                                            contentItem: Text {
+                                                text: "إلغاء"
+                                                color: "#F3C8D0"
+                                                font.pixelSize: 9
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: Boolean(modelData.cancelled)
+                                                     || (Boolean(modelData.completed) && Boolean(modelData.error))
+                                            text: modelData.cancelled ? "ملغي" : "فشل"
+                                            color: "#F0A36B"
                                             font.pixelSize: 9
                                             horizontalAlignment: Text.AlignHCenter
-                                            verticalAlignment: Text.AlignVCenter
                                         }
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        visible: Boolean(modelData.completed) && !modelData.error
-                                        text: "ناجح"
-                                        color: "#9BE5C5"
-                                        font.pixelSize: 9
-                                        horizontalAlignment: Text.AlignHCenter
                                     }
                                 }
                             }

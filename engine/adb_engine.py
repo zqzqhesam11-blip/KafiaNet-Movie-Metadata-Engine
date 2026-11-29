@@ -21,7 +21,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 
-class ADBEngine(QObject):class ADBEngine(QObject):
+class ADBEngine(QObject):
 
     progressChanged = Signal(int, str, str)
     statusChanged = Signal(str)

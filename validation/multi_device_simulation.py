@@ -3342,7 +3342,18 @@ def test_paths_and_ui():
     assert '"نافذة الاستراحة"' not in break_window_qml
     assert '"خارج الفاتورة"' not in break_window_qml
     assert "انقل الأفلام والحلقات من خادم الشبكة إلى الهاتف في مجلد مستقل." not in break_window_qml
-    assert "ProgressBar {" not in break_window_qml
+    assert "ProgressBar {" in break_window_qml
+    assert "function breakOperationRows()" in break_window_qml
+    assert 'String(rows[i].kind || "") === "break_copy"' in break_window_qml
+    assert "height: successfulBreakCopy ? 48 : 82" in break_window_qml
+    assert 'color: successfulBreakCopy ? "#15372F" : "#111722"' in break_window_qml
+    assert 'border.color: successfulBreakCopy' in break_window_qml
+    assert 'visible: successfulBreakCopy' in break_window_qml
+    assert 'String(modelData.model || "Android")' in break_window_qml
+    assert '+ " نسخ ناجحة"' in break_window_qml
+    assert 'text: "ناجح"' in break_window_qml
+    assert "Number(modelData.percent) >= 0" in break_window_qml
+    assert "بانتظار تقدم ADB الفعلي" in break_window_qml
     assert 'text: "حالة الأجهزة والعمليات"' in break_window_qml
     assert 'objectName: "breakWindowOperationsPanel"' in break_window_qml
     assert 'objectName: "breakWindowDropTarget"' in break_window_qml
