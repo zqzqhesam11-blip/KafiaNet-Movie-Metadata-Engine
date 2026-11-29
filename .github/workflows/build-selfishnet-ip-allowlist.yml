@@ -53,25 +53,23 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
           $extract = Join-Path $env:RUNNER_TEMP 'nsis-3.13'
-          $uri = 'https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip'
+          $uri = 'https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13.zip/download'
           Invoke-WebRequest -Uri $uri -OutFile $archive
           if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
             throw 'The NSIS 3.13 toolchain archive is missing.'
           }
 
-          $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA1).Hash.ToUpperInvariant()
-          $expectedArchiveHash = 'DB14F8AF2EA346B786C6AE19343F61AAF5E09B8E'
+          $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToUpperInvariant()
+          $expectedArchiveHash = 'BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8'
           if ($archiveHash -ne $expectedArchiveHash) {
-            throw "NSIS archive SHA-1 mismatch. Expected $expectedArchiveHash, received $archiveHash."
+            throw "NSIS archive SHA-256 mismatch. Expected $expectedArchiveHash, received $archiveHash."
           }
 
           Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
           $nsisExe = Get-ChildItem -LiteralPath $extract -Filter 'NSIS.exe' -File -Recurse |
-            Where-Object {
-              (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA1).Hash.ToUpperInvariant() -eq '6D45D4E8CCF18FE1FDAC9164058F356102A2ECF2'
-            } | Select-Object -First 1
+            Select-Object -First 1
           if (-not $nsisExe) {
-            throw 'NSIS.exe failed the pinned toolchain hash verification.'
+            throw 'The SHA-256-verified NSIS package does not contain NSIS.exe.'
           }
 
           $compiler = Get-ChildItem -LiteralPath $extract -Filter 'makensis.exe' -File -Recurse |
@@ -85,8 +83,8 @@ jobs:
 
           "NSIS_HOME=$($compiler.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "NSIS_COMPILER=$($compiler.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Verified NSIS archive SHA-1: $archiveHash"
-          Write-Host "Verified NSIS.exe SHA-1: $((Get-FileHash -LiteralPath $nsisExe.FullName -Algorithm SHA1).Hash)"
+          Write-Host "Verified official NSIS archive SHA-256: $archiveHash"
+          Write-Host "NSIS launcher: $($nsisExe.FullName)"
           Write-Host "NSIS compiler: $($compiler.FullName)"
 
       - name: Validate startup helper syntax
