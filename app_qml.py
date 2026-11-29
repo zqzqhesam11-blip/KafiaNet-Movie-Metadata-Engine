@@ -760,6 +760,7 @@ class AppController(QObject):
 
         self.current_source = "WIRELESS"
         self.custom_source_path = ""
+        self._break_last_source_path = ""
         self.install_source_path = str(Path(r"D:\games") / "تثبيت")
         self._pubg_source_size = "Saved"
         self._selected_game_versions = {}
@@ -1436,6 +1437,207 @@ class AppController(QObject):
         print("SOURCE SELECTED: CUSTOM", self.source_root)
         return True
 
+    @staticmethod
+    def _validate_break_folder_name(value):
+        """Validate one Android folder segment for the Break Window copy."""
+        name = str(value or "").strip()
+        if not name or name in (".", "..") or len(name) > 120:
+            raise ValueError("اكتب اسماً صالحاً للمجلد (من حرف واحد إلى 120 حرفاً).")
+        forbidden = set('/\\<>:"|?*')
+        if any(ord(character) < 32 or character in forbidden for character in name):
+            raise ValueError("اسم المجلد يحتوي على فاصل أو رمز غير مسموح.")
+        if name.endswith((" ", ".")):
+            raise ValueError("لا تضع مسافة أو نقطة في نهاية اسم المجلد.")
+        return name
+
+    @staticmethod
+    def _break_phone_destination(folder_name):
+        safe_name = AppController._validate_break_folder_name(folder_name)
+        return "/sdcard/KafiaNet/" + safe_name
+
+    def _break_dialog_start_directory(self):
+        previous = str(self._break_last_source_path or "").strip()
+        if previous:
+            try:
+                candidate = Path(previous)
+                if candidate.exists():
+                    return str(candidate if candidate.is_dir() else candidate.parent)
+            except OSError:
+                pass
+
+        for candidate in (Path(self.source_root), build_server_source_root(), Path.home()):
+            try:
+                if candidate.is_dir():
+                    return str(candidate)
+            except OSError:
+                continue
+        return str(Path.home())
+
+    @Slot(result=str)
+    def chooseBreakMediaFile(self):
+        """Open a native Windows picker; it can browse UNC shares and network shortcuts."""
+        media_filter = (
+            "ملفات الفيديو والترجمة "
+            "(*.mp4 *.mkv *.avi *.mov *.wmv *.m4v *.mpg *.mpeg *.ts "
+            "*.m2ts *.webm *.flv *.3gp *.vob *.srt *.ass *.ssa);;"
+            "كل الملفات (*)"
+        )
+        selected, _ = QFileDialog.getOpenFileName(
+            None,
+            "اختيار ملف فيلم أو حلقة من الشبكة المحلية",
+            self._break_dialog_start_directory(),
+            media_filter,
+        )
+        if not selected:
+            return ""
+        try:
+            source = Path(selected).resolve(strict=True)
+            if not source.is_file():
+                raise ValueError("المسار المحدد ليس ملفاً.")
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.messageChanged.emit("تعذر فتح الملف المحدد: " + str(exc))
+            return ""
+        self._break_last_source_path = str(source)
+        return str(source)
+
+    @Slot(result=str)
+    def chooseBreakMediaFolder(self):
+        """Choose a complete movie/episode folder, including a network-share folder."""
+        selected = QFileDialog.getExistingDirectory(
+            None,
+            "اختيار مجلد الفيلم أو الحلقة من الشبكة المحلية",
+            self._break_dialog_start_directory(),
+        )
+        if not selected:
+            return ""
+        try:
+            source = Path(selected).resolve(strict=True)
+            if not source.is_dir():
+                raise ValueError("المسار المحدد ليس مجلداً.")
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.messageChanged.emit("تعذر فتح المجلد المحدد: " + str(exc))
+            return ""
+        self._break_last_source_path = str(source)
+        return str(source)
+
+    @Slot(str, result=str)
+    def suggestBreakFolderName(self, source_path):
+        """Suggest a phone folder name from the selected file or directory."""
+        try:
+            source = Path(str(source_path or "")).resolve(strict=True)
+            if not source.is_file() and not source.is_dir():
+                return ""
+            suggestion = source.stem if source.is_file() else source.name
+            return self._validate_break_folder_name(suggestion)
+        except (OSError, RuntimeError, ValueError):
+            return ""
+
+    @Slot(str, str, result=bool)
+    def startBreakCopy(self, source_path, folder_name):
+        """Copy one selected media file or folder into /sdcard/KafiaNet/<name>.
+
+        This operation has its own history kind and is deliberately excluded
+        from the ordinary successful-copy counters and billing.
+        """
+        try:
+            name = self._validate_break_folder_name(folder_name)
+            source = Path(str(source_path or "").strip()).resolve(strict=True)
+            if not source.is_file() and not source.is_dir():
+                raise ValueError("اختر ملفاً أو مجلداً موجوداً من الشبكة المحلية.")
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._reject_operation("تعذر تجهيز مصدر نافذة الاستراحة: " + str(exc))
+            return False
+
+        selected_serials = list(self.selected_devices)
+        if not selected_serials and self.selected_device:
+            selected_serials = [self.selected_device]
+        if not selected_serials:
+            self._reject_operation("حدد هاتف Android واحداً أو أكثر من زر الأجهزة أولاً.")
+            return False
+
+        usb_targets = [
+            serial for serial in selected_serials
+            if self._device_info.get(serial, {}).get("type") == "usb_storage"
+        ]
+        if usb_targets:
+            self._reject_operation(
+                "نافذة الاستراحة مخصصة لهواتف Android فقط. أزل تحديد أي فلاشة USB."
+            )
+            return False
+
+        target_serials = []
+        for serial in selected_serials:
+            info = self._device_info.get(serial)
+            if not info or info.get("type") == "usb_storage":
+                self._reject_operation("أحد الهواتف المحددة لم يعد متصلاً: " + str(serial))
+                return False
+            target_serials.append(str(serial))
+
+        busy_serials = [
+            serial for serial in target_serials
+            if (
+                self._active_operations.get(serial)
+                and not self._active_operations[serial].get("completed", False)
+            )
+        ]
+        if busy_serials:
+            self._reject_operation(
+                "لا يمكن بدء نافذة الاستراحة؛ توجد عملية نقل نشطة على: "
+                + "، ".join(busy_serials)
+            )
+            return False
+
+        destination = self._break_phone_destination(name)
+        source_root = source if source.is_dir() else source.parent
+        started = 0
+        for serial in target_serials:
+            device_info = self._device_info[serial]
+            device_name = str(
+                device_info.get("display_name")
+                or device_info.get("name")
+                or device_info.get("model")
+                or serial
+            )
+            operation = {
+                "serial": serial,
+                "model": device_name,
+                "device_name": device_name,
+                "target_type": "android",
+                "units": 1,
+                "unit_price": 0,
+                "billing_value": 0,
+                "game": name,
+                "game_version": "",
+                "kind": "break_copy",
+                "source": str(source),
+                "source_root": str(source_root),
+                "destination": destination,
+                "break_folder_name": name,
+                "status": "جاري التجهيز",
+                "percent": 0,
+                "operation": "جاري تجهيز الفيلم أو الحلقة داخل KafiaNet",
+                "speed": "0 B/s",
+                "eta": "--",
+                "error": "",
+                "completed": False,
+                "cancelled": False,
+                "history_recorded": False,
+                "source_label": "نافذة الاستراحة",
+                "phase": "break_copy",
+            }
+            self._start_operation(operation)
+            started += 1
+
+        if not started:
+            self._reject_operation("لم يبدأ نسخ نافذة الاستراحة؛ تحقق من اتصال الهاتف.")
+            return False
+
+        self.messageChanged.emit(
+            "بدأ نسخ الاستراحة إلى " + destination
+            + " على " + str(started) + " هاتف."
+        )
+        return True
+
     @Slot(result=str)
     def getInstallSourcePath(self):
         return str(self.install_source_path)
@@ -1759,12 +1961,21 @@ class AppController(QObject):
             "install": "تثبيت",
             "uninstall": "إزالة تثبيت",
             "copy": "نسخ",
+            "break_copy": "نسخ نافذة الاستراحة",
             "pull": "نسخ من الهاتف",
         }.get(operation_kind, "نسخ")
         entry_id = str(time.time_ns())
         raw_message = str(operation.get("raw_error") or message or "")
 
-        if kind == "تثبيت":
+        if kind == "نسخ نافذة الاستراحة":
+            status = (
+                "ملغي" if cancelled
+                else "اكتمل" if completed
+                else "مساحة غير كافية"
+                if self._is_insufficient_storage_failure(raw_message)
+                else "فشل"
+            )
+        elif kind == "تثبيت":
             status = "ملغي" if cancelled else "تم التثبيت" if completed else "فشل التثبيت"
         elif kind == "إزالة تثبيت":
             status = "ملغي" if cancelled else "تمت إزالة التثبيت" if completed else "فشل إزالة التثبيت"
@@ -2212,6 +2423,7 @@ class AppController(QObject):
         is_batch_install = is_install and operation.get("install_type") == "batch"
         is_uninstall = operation.get("kind") == "uninstall"
         is_pull = operation.get("kind") == "pull"
+        is_break_copy = operation.get("kind") == "break_copy"
         self._emit_operation_state()
         self._update_operation(
             serial,
@@ -2224,6 +2436,7 @@ class AppController(QObject):
                 else "جاري إزالة التثبيت" if is_uninstall
                 else "جاري نسخ الملفات من الهاتف" if is_pull
                 else "جاري النسخ إلى الفلاشة" if is_usb_target
+                else "جاري نسخ الفيلم أو الحلقة إلى KafiaNet" if is_break_copy
                 else "جاري النسخ المباشر إلى eFootball عبر SAF" if is_efootball_saf
                 else "جاري النسخ المباشر عبر ADB"
             ),
@@ -2240,6 +2453,8 @@ class AppController(QObject):
                 if is_pull
                 else "نسخ ملفات جديدة إلى الفلاشة وتخطي الموجود"
                 if is_usb_target
+                else "نسخ فيلم أو حلقة إلى /sdcard/KafiaNet/" + str(operation.get("game") or "")
+                if is_break_copy
                 else "نسخ مباشر إلى مساحة eFootball الخاصة بـ Ziru_27 عبر SAF"
                 if is_efootball_saf
                 else "محاولة النسخ مباشرة إلى مجلد اللعبة"
@@ -3016,11 +3231,13 @@ class AppController(QObject):
             else "فشل إزالة التثبيت" if operation["kind"] == "uninstall"
             else "اكتمل النسخ من الهاتف" if operation["kind"] == "pull" and success
             else "فشل النسخ من الهاتف" if operation["kind"] == "pull"
+            else "اكتمل نسخ الاستراحة داخل KafiaNet" if operation["kind"] == "break_copy" and success
+            else "فشل نسخ الاستراحة" if operation["kind"] == "break_copy"
             else "اكتمل النسخ" if success
             else "فشل النسخ"
         )
         operation["percent"] = (
-            100 if success and operation["kind"] in ("copy", "pull")
+            100 if success and operation["kind"] in ("copy", "pull", "break_copy")
             else operation["percent"]
         )
         operation["error"] = "" if success else message

@@ -540,6 +540,7 @@ ApplicationWindow {
                     model: [
                         { icon: "🎮", title: "الألعاب", page: "الألعاب" },
                         { icon: "📂", title: "نقل الملفات", page: "نقل الملفات" },
+                        { icon: "☕", title: "نافذة الاستراحة", page: "نافذة الاستراحة" },
                         { icon: "📦", title: "التثبيت", page: "التثبيت" },
                         { icon: "📜", title: "سجل النقل", page: "سجل النقل" },
                         { icon: "💾", title: "التخزين", page: "التخزين" },
@@ -1416,15 +1417,17 @@ ApplicationWindow {
 
                     Loader {
                         anchors.fill: parent
-                        sourceComponent: window.activePage === "سجل النقل"
-                                         ? transferHistoryPage
-                                         : window.activePage === "نقل الملفات"
-                                           ? transferFilesPage
-                                           : window.activePage === "التثبيت"
-                                             ? installAllPage
-                                             : window.activePage === "الإعدادات"
-                                               ? settingsPage
-                                               : dashboardPage
+                        sourceComponent: window.activePage === "نافذة الاستراحة"
+                                         ? breakWindowPage
+                                         : window.activePage === "سجل النقل"
+                                           ? transferHistoryPage
+                                           : window.activePage === "نقل الملفات"
+                                             ? transferFilesPage
+                                             : window.activePage === "التثبيت"
+                                               ? installAllPage
+                                               : window.activePage === "الإعدادات"
+                                                 ? settingsPage
+                                                 : dashboardPage
                     }
 
                 }
@@ -1606,6 +1609,16 @@ ApplicationWindow {
         id: transferFilesPage
         TransferFiles {
             anchors.fill: parent
+        }
+    }
+
+    Component {
+        id: breakWindowPage
+        BreakWindow {
+            anchors.fill: parent
+            selectedSerials: window.selectedAdbSerials
+            devices: window.adbDevices
+            operations: window.transferDevices
         }
     }
 

@@ -8,6 +8,7 @@ on:
       - feature/pubg-offline-unified-helper-20261125
       - feature/wireless-qr-pairing-20261128
       - feature/android-transfer-background-protection-20261128
+      - feature/break-window-phone-media-copy-20261129
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -176,6 +177,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
           python validation\transfer_summary_today_simulation.py
           if ($LASTEXITCODE -ne 0) { throw "Today successful-copy summary simulation failed." }
+          python validation\break_window_copy_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "Break Window media-copy simulation failed." }
           python validation\wireless_pairing_simulation.py
           if ($LASTEXITCODE -ne 0) { throw "Wireless QR pairing protocol and device de-duplication simulation failed." }
           python validation\android_transfer_background_simulation.py
@@ -194,6 +197,7 @@ jobs:
             'build_full.spec',
             'games.json',
             'qml\main.qml',
+            'qml\pages\BreakWindow.qml',
             'engine\adb_engine.py',
             'engine\transfer_engine.py',
             'engine\path_manager.py',
