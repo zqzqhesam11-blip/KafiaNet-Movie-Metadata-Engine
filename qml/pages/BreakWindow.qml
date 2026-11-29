@@ -8,9 +8,10 @@ Item {
 
     property string sourcePath: ""
     property var selectedPaths: []
-    property string selectionKind: ""
+    property var selectedFilePaths: []
+    property var selectedFolderPaths: []
     property string folderName: ""
-    property string statusText: "اضغط اختيار لتحديد ملفات متعددة، أو Shift + اختيار لتحديد مجلدات متعددة."
+    property string statusText: "اسحب الملفات أو المجلدات وأفلتها في مساحة الاستقبال."
     property var selectedSerials: []
     property var devices: []
     property var operations: []
@@ -66,30 +67,48 @@ Item {
         return pieces.length > 0 ? pieces[pieces.length - 1] : String(path || "")
     }
 
-    function selectSources() {
-        if (!appController)
-            return
-        var result = appController.chooseBreakMediaSelection()
-        if (!result || !result.paths || result.paths.length === 0)
+    function acceptDroppedUrls(urls) {
+        if (!appController || !urls || urls.length === 0)
             return
 
-        root.selectedPaths = result.paths
-        root.selectionKind = String(result.kind || "files")
-        var names = []
-        for (var i = 0; i < result.paths.length; ++i)
-            names.push(root.folderLeafName(result.paths[i]))
+        var dropped = []
+        for (var i = 0; i < urls.length; ++i)
+            dropped.push(String(urls[i]))
 
-        var itemType = root.selectionKind === "folders" ? "مجلد" : "ملف"
-        root.sourcePath = result.paths.length + " " + itemType + ": " + names.join("، ")
-        if (root.selectionKind === "folders") {
-            root.folderName = ""
-            root.statusText = "تم تحديد المجلدات. سيُحفظ كل مجلد في الهاتف باسمه الأصلي."
-        } else {
-            root.folderName = result.paths.length === 1
-                ? String(appController.suggestBreakFolderName(result.paths[0]) || "")
-                : "ملفات مختارة"
-            root.statusText = "تم تحديد الملفات. ستُنقل مع أسمائها الأصلية إلى المجلد المحدد أدناه."
+        var inspected = appController.inspectBreakMediaDrop(dropped)
+        if (!inspected || !inspected.paths || inspected.paths.length === 0) {
+            root.statusText = inspected && inspected.error
+                ? String(inspected.error)
+                : "لم يتم استقبال ملفات أو مجلدات صالحة."
+            return
         }
+
+        root.selectedPaths = inspected.paths
+        root.selectedFilePaths = inspected.files || []
+        root.selectedFolderPaths = inspected.folders || []
+
+        var names = []
+        for (var j = 0; j < inspected.paths.length; ++j)
+            names.push(root.folderLeafName(inspected.paths[j]))
+        root.sourcePath = inspected.paths.length + " عناصر: " + names.join("، ")
+
+        if (root.selectedFilePaths.length > 0) {
+            root.folderName = root.selectedFilePaths.length === 1
+                ? String(appController.suggestBreakFolderName(root.selectedFilePaths[0]) || "")
+                : "ملفات مختارة"
+        } else {
+            root.folderName = ""
+        }
+
+        var details = []
+        if (root.selectedFolderPaths.length > 0)
+            details.push(root.selectedFolderPaths.length + " مجلدات")
+        if (root.selectedFilePaths.length > 0)
+            details.push(root.selectedFilePaths.length + " ملفات")
+        root.statusText = "تم استقبال " + details.join(" و")
+            + ". راجع اسم مجلد الملفات إن وُجد، ثم ابدأ النسخ."
+        if (Number(inspected.rejectedCount || 0) > 0)
+            root.statusText += " تم تجاهل " + inspected.rejectedCount + " عناصر غير صالحة."
     }
 
     Rectangle {
@@ -238,41 +257,59 @@ Item {
                             }
                         }
 
-                        RowLayout {
+                        Rectangle {
+                            id: dropTarget
                             Layout.fillWidth: true
-                            spacing: 9
+                            Layout.preferredHeight: 104
+                            radius: 11
+                            color: dropArea.containsDrag ? "#153D39" : "#0C1823"
+                            border.color: dropArea.containsDrag ? "#43D7AE" : "#2F7185"
+                            border.width: dropArea.containsDrag ? 2 : 1
 
-                            Button {
-                                id: chooseSourcesButton
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 44
-                                text: "اختيار"
-                                onClicked: root.selectSources()
-                                background: Rectangle {
-                                    radius: 8
-                                    color: chooseSourcesButton.down ? "#194957" : "#153746"
-                                    border.color: "#2F7185"
-                                    border.width: 1
-                                }
-                                contentItem: Text {
-                                    text: chooseSourcesButton.text
-                                    color: "#DDF8FF"
-                                    font.pixelSize: 12
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 13
+                                spacing: 6
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: dropArea.containsDrag
+                                          ? "أفلت الملفات والمجلدات هنا"
+                                          : "اسحب الملفات أو المجلدات وأفلتها هنا"
+                                    color: dropArea.containsDrag ? "#8FFFE0" : "#DDF8FF"
+                                    font.pixelSize: 13
                                     font.bold: true
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "يمكن إسقاط عدة ملفات ومجلدات معاً من مستكشف Windows أو من مجلد شبكة"
+                                    color: "#8191A6"
+                                    font.pixelSize: 10
+                                    wrapMode: Text.Wrap
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                            }
+
+                            DropArea {
+                                id: dropArea
+                                anchors.fill: parent
+                                onDropped: function(drop) {
+                                    if (!drop.hasUrls) {
+                                        drop.accepted = false
+                                        root.statusText = "اسحب ملفات أو مجلدات من مستكشف Windows."
+                                        return
+                                    }
+                                    var droppedUrls = []
+                                    for (var i = 0; i < drop.urls.length; ++i)
+                                        droppedUrls.push(String(drop.urls[i]))
+                                    drop.acceptProposedAction()
+                                    root.acceptDroppedUrls(droppedUrls)
                                 }
                             }
                         }
 
 
-                        Text {
-                            Layout.fillWidth: true
-                            text: "الملفات: انقر اختيار. المجلدات: اضغط Shift أثناء النقر على اختيار. يمكن التصفح عبر مسارات الشبكة مثل \\\\SERVER\\Movies."
-                            color: "#8191A6"
-                            font.pixelSize: 10
-                            wrapMode: Text.Wrap
-                        }
                     }
                 }
 
@@ -320,8 +357,8 @@ Item {
                         }
 
                         Text {
-                            text: root.selectionKind === "folders"
-                                  ? "سيُنشأ مجلد مستقل لكل اختيار باسمه الأصلي"
+                            text: root.selectedFolderPaths.length > 0
+                                  ? "سيُحفظ كل مجلد باسمه الأصلي"
                                   : "اسم المجلد الذي سيظهر داخل كافية نت"
                             color: "#9AA9BC"
                             font.pixelSize: 10
@@ -331,9 +368,9 @@ Item {
                             id: folderNameField
                             Layout.fillWidth: true
                             Layout.preferredHeight: 43
-                            visible: root.selectionKind !== "folders"
+                            visible: root.selectedFilePaths.length > 0
                             text: root.folderName
-                            placeholderText: "مثال: فيلم 2026 أو الحلقة 03"
+                            placeholderText: "اسم المجلد الذي ستوضع بداخله الملفات"
                             selectByMouse: true
                             color: "#FFFFFF"
                             selectionColor: "#187F70"
@@ -366,9 +403,11 @@ Item {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: root.selectionKind === "folders"
-                                          ? "/sdcard/كافية نت/ (مجلد مستقل لكل اختيار)"
-                                          : "/sdcard/كافية نت/" + (root.folderName.trim().length > 0 ? root.folderName.trim() : "اسم المجلد")
+                                    text: root.selectedFolderPaths.length > 0 && root.selectedFilePaths.length === 0
+                                          ? "/sdcard/كافية نت/ (كل مجلد باسمه)"
+                                          : root.selectedFolderPaths.length > 0
+                                            ? "/sdcard/كافية نت/ (مجلدات بأسمائها + ملفات داخل " + root.folderName.trim() + ")"
+                                            : "/sdcard/كافية نت/" + (root.folderName.trim().length > 0 ? root.folderName.trim() : "اسم المجلد")
                                     color: "#56DDA4"
                                     font.pixelSize: 11
                                     font.bold: true
@@ -425,20 +464,17 @@ Item {
                         text: "بدء النسخ إلى الهاتف"
                         enabled: Boolean(appController)
                                  && root.selectedPaths.length > 0
-                                 && (root.selectionKind === "folders"
-                                     || (root.selectionKind === "files" && root.folderName.trim().length > 0))
+                                 && (root.selectedFilePaths.length === 0 || root.folderName.trim().length > 0)
                                  && root.selectedAndroidRows().length > 0
                                  && !root.hasSelectedUsb()
                         onClicked: {
                             if (!appController)
                                 return
                             var started = appController.startBreakCopySelection(
-                                root.selectedPaths, root.selectionKind, root.folderName
+                                root.selectedPaths, root.folderName
                             )
                             if (started) {
-                                root.statusText = root.selectionKind === "folders"
-                                    ? "بدأ نسخ المجلدات المحددة بالتتابع. تابع التقدم في سجل العمليات أدناه."
-                                    : "بدأ نسخ الملفات المحددة إلى المجلد الذي اخترته. تابع التقدم أدناه."
+                                root.statusText = "بدأ نسخ العناصر المسحوبة بالتتابع. تابع التقدم في سجل العمليات أدناه."
                             }
                         }
                         background: Rectangle {
