@@ -2387,10 +2387,6 @@ class AppController(QObject):
             else ADBEngine()
         )
         operation["engine"] = engine
-        if isinstance(engine, ADBEngine):
-            engine._require_native_transfer_progress = (
-                operation.get("kind") == "break_copy"
-            )
         operation.setdefault(
             "phase",
             "local_usb_copy"
