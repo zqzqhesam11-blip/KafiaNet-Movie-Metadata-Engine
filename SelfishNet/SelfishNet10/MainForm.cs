@@ -1,6 +1,7 @@
 using AdvancedDataGridView;
 using PcapNet;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -482,6 +483,44 @@ namespace SelfishNet
             }
 
             UpdateAllowlistStatus();
+        }
+
+        private void ReconcileDeviceWindows()
+        {
+            if (pcs == null)
+                return;
+
+            List<PC> snapshot = new List<PC>();
+            lock (pcs.pclist.SyncRoot)
+            {
+                foreach (PC device in pcs.pclist)
+                {
+                    if (device != null && device.ip != null)
+                        snapshot.Add(device);
+                }
+            }
+
+            foreach (PC device in snapshot)
+            {
+                if (device.isGateway || device.isLocalPc)
+                    continue;
+
+                string ipv4 = device.ip.ToString();
+                if (IsServiceBlockedAddress(ipv4))
+                {
+                    RemoveAllowedDeviceRow(ipv4);
+                    if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
+                        blockedDevicesForm.AddOrUpdateDevice(device, ipv4);
+                }
+                else
+                {
+                    AddOrUpdateAllowedDeviceRow(device, ipv4);
+                    if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
+                        blockedDevicesForm.RemoveDevice(ipv4);
+                }
+            }
+
+            UpdateBlockedDevicesButtonText();
         }
 
         private void blockSelectedButton_Click(object sender, EventArgs e)
