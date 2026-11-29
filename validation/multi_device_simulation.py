@@ -2922,8 +2922,12 @@ def test_paths_and_ui():
     preflight_source = push_source[preflight_start:preflight_end]
     assert "if not is_saved_destination:" in preflight_source
     assert "Never create Saved or its parents." in push_source
-    # The entire quoted mkdir command must be passed as one adb shell argument.
-    assert "self._adb_mkdir_command(self.adb, device, check_path)" in preflight_source
+    # Normalize formatting because the production invocation is deliberately multiline.
+    normalized_preflight_source = " ".join(preflight_source.split())
+    assert (
+        "mkdir_args = self._adb_mkdir_command( self.adb, device, check_path, )"
+        in normalized_preflight_source
+    )
     assert '"sh", "-c"' not in preflight_source
     assert "def _adb_mkdir_command(cls, adb, device, remote_path):" in engine_source
     # Saved is not probed before transfer; the real ADB push decides whether it can write.
