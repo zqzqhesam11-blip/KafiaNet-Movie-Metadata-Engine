@@ -1248,11 +1248,9 @@ class ADBEngine(QObject):
                         file_path = str(local_candidate)
 
                 has_file_progress = bool(file_path and file_percent is not None)
-                if (
-                    overall_percent is None
-                    and measured_speed is None
-                    and not has_file_progress
-                ):
+                # A speed-only summary line does not establish byte progress.
+                # Wait for an ADB overall percentage or a mappable per-file percentage.
+                if overall_percent is None and not has_file_progress:
                     return
 
                 now = time.monotonic()

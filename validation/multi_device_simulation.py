@@ -3249,6 +3249,8 @@ def test_paths_and_ui():
     assert "stdout=subprocess.DEVNULL" not in push_method
     assert "def _parse_adb_progress_details(line)" in engine_source
     assert "self._parse_adb_progress_details(line)" in engine_source
+    assert "if overall_percent is None and not has_file_progress:" in engine_source
+    assert "and measured_speed is None" not in engine_source
     assert "def _parse_adb_transfer_speed(line)" in engine_source
     assert "def _combined_progress_percent(" in engine_source
     assert "min(int(transferred * 100 / total_bytes), 99)" in engine_source
