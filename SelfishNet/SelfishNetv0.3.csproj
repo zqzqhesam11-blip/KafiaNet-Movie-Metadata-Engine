@@ -160,7 +160,7 @@
       <AutoGen>false</AutoGen>
       <DesignTimeSharedInput>false</DesignTimeSharedInput>
     </Compile>
-    <Compile Include="u003fu003f_Cu0040_1BCu0040EKMDCNOBu0040u003fu0024AAKu003fu0024AAEu003fu0024AARu003fu0024AANu003fu0024AAEu003fu0024AALu003fu0024AA3u003fu0024AA2u003fu0024AAu003fu0024AAu0040u0024u0024BY0Au0040u0024u0024CB_W.cs">
+    <Compile Include="GeneratedCrtStringMetadata.cs">
       <AutoGen>false</AutoGen>
       <DesignTimeSharedInput>false</DesignTimeSharedInput>
     </Compile>
