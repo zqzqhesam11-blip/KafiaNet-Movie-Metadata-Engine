@@ -75,6 +75,30 @@ def main():
             str(batch_parent / "Film 2"),
             str(batch_parent / "Episode 03"),
         ])
+        mixed_plan = AppController._break_copy_drop_plan([
+            str(batch_parent / "Film 1"),
+            str(movie_file),
+            str(batch_parent / "Film 2"),
+            str(episode_folder / "trailer.mp4"),
+        ], "Dropped Files")
+        assert [Path(item["source"]).name for item in mixed_plan] == [
+            "Film 1", "Film 2026.mkv", "Film 2", "trailer.mp4"
+        ]
+        assert mixed_plan[0]["destination"] == "/sdcard/كافية نت/Film 1"
+        assert mixed_plan[2]["destination"] == "/sdcard/كافية نت/Film 2"
+        assert mixed_plan[1]["destination"] == "/sdcard/كافية نت/Dropped Files"
+        assert mixed_plan[3]["destination"] == "/sdcard/كافية نت/Dropped Files"
+
+        try:
+            AppController._break_copy_drop_plan([
+                str(batch_parent / "Film 1"),
+                str(movie_file),
+            ], "Film 1")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("A file destination must not collide with a dropped folder.")
+
         assert [item["folder_name"] for item in batch_plan] == [
             "Film 1", "Film 2", "Episode 03"
         ]
