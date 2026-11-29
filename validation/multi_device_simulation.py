@@ -3249,6 +3249,8 @@ def test_paths_and_ui():
     assert "def _combined_native_progress_percent(" in engine_source
     assert "self._combined_native_progress_percent(" in engine_source
     assert 'progress_state["native_display_percent"]' in engine_source
+    # Break Window must share the same live ADB I/O progress monitor as PUBG.
+    assert "engine._require_native_transfer_progress = (" not in current
     assert "def _native_progress_wait_percent(offset_percent)" in engine_source
     assert "self._native_progress_wait_percent(progress_offset_percent)" in engine_source
     assert "if not self._require_native_transfer_progress:" in engine_source
