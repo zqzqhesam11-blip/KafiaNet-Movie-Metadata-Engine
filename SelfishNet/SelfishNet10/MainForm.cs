@@ -84,6 +84,7 @@ namespace SelfishNet
                 treeGridNode.ImageIndex = 0;
                 treeGridNode.Cells[5].ReadOnly = false;
                 treeGridNode.Cells[6].ReadOnly = false;
+                RestoreServiceDeviceState(treeGridNode, pc);
             }
             else
             {
@@ -570,7 +571,8 @@ namespace SelfishNet
                         }
                     }
                 }
-                if ((e.ColumnIndex == 7 || e.ColumnIndex == 8) && e.RowIndex >= 2)
+                if ((e.ColumnIndex == 7 || e.ColumnIndex == 8) && e.RowIndex >= 2 &&
+                    !_loadingServiceDeviceState)
                 {
                     // Forwarding and spoof state are applied by the background service.
                     PublishServiceConfiguration();
