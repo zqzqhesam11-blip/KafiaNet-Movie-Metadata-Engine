@@ -470,7 +470,9 @@ namespace SelfishNet
             if (!EnsureEngineServiceRunning())
                 return;
 
-            PublishServiceConfiguration(true);
+            if (!PublishServiceConfiguration(true))
+                return;
+
             this.toolStripButton2.Checked = true;
             this.toolStripButton2.Enabled = false;
             this.timer1.Stop();
@@ -485,7 +487,9 @@ namespace SelfishNet
             {
                 // The Windows service owns packet capture and ARP cleanup. Turning
                 // enforcement off in its shared config leaves the service installed.
-                PublishServiceConfiguration(false);
+                if (!PublishServiceConfiguration(false))
+                    return;
+
                 this.timer1.Stop();
                 this.timerSpoof.Stop();
                 this.toolStripButton2.Checked = false;
