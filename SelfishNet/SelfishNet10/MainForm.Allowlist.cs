@@ -423,7 +423,8 @@ namespace SelfishNet
             }
 
             // The service, not this UI process, applies the ARP spoof and forwarding policy.
-            PublishServiceConfiguration();
+            if (PublishServiceConfiguration())
+                ReconcileDeviceWindows();
         }
 
         private void treeGridView1_DataError(object sender, DataGridViewDataErrorEventArgs e)
