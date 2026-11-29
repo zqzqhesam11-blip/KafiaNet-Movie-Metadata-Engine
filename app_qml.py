@@ -12,7 +12,8 @@ import secrets
 import zipfile
 import logging
 import tempfile
-import subprocessfrom logging.handlers import RotatingFileHandler
+import subprocess
+from logging.handlers import RotatingFileHandler
 from datetime import datetime
 from pathlib import Path
 
