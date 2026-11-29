@@ -17,7 +17,10 @@ def main():
     destination = AppController._break_phone_destination
 
     assert validate_name("مسلسل - الموسم 1 - الحلقة 03") == "مسلسل - الموسم 1 - الحلقة 03"
-    assert destination("Movie 2026") == "/sdcard/KafiaNet/Movie 2026"
+    assert destination("Movie 2026") == "/sdcard/كافية نت/Movie 2026"
+    assert ADBEngine._native_progress_wait_percent(0) == -1
+    assert ADBEngine._native_progress_wait_percent(27) == 27
+    assert ADBEngine._native_progress_wait_percent(100) == 99
 
     for invalid in ("", ".", "..", "../escape", r"..\escape", "bad/name", "bad\\name", "bad:name"):
         try:
@@ -32,43 +35,43 @@ def main():
         movie_file = root / "Film 2026.mkv"
         movie_file.write_bytes(b"media")
         file_sources, file_destination = ADBEngine._adb_source_plan(
-            movie_file, "/sdcard/KafiaNet/Film 2026"
+            movie_file, "/sdcard/كافية نت/Film 2026"
         )
         assert file_sources == [str(movie_file)]
-        assert file_destination == "/sdcard/KafiaNet/Film 2026"
+        assert file_destination == "/sdcard/كافية نت/Film 2026"
 
         episode_folder = root / "Episode Source"
         episode_folder.mkdir()
         (episode_folder / "episode.mkv").write_bytes(b"video")
         (episode_folder / "episode.srt").write_text("subtitle", encoding="utf-8")
         folder_sources, folder_destination = ADBEngine._adb_source_plan(
-            episode_folder, "/sdcard/KafiaNet/Season 1 Episode 3"
+            episode_folder, "/sdcard/كافية نت/Season 1 Episode 3"
         )
         assert set(folder_sources) == {
             str(episode_folder / "episode.mkv"),
             str(episode_folder / "episode.srt"),
         }
-        assert folder_destination == "/sdcard/KafiaNet/Season 1 Episode 3"
+        assert folder_destination == "/sdcard/كافية نت/Season 1 Episode 3"
 
         same_name_sources, same_name_destination = ADBEngine._adb_source_plan(
-            episode_folder, "/sdcard/KafiaNet/Episode Source"
+            episode_folder, "/sdcard/كافية نت/Episode Source"
         )
         assert same_name_sources == [str(episode_folder)]
-        assert same_name_destination == "/sdcard/KafiaNet"
+        assert same_name_destination == "/sdcard/كافية نت"
 
         command = ADBEngine._synced_push_command(
-            "adb", "DEVICE-1", [movie_file], "/sdcard/KafiaNet/Film 2026"
+            "adb", "DEVICE-1", [movie_file], "/sdcard/كافية نت/Film 2026"
         )
         assert "--sync" in command
-        assert command[-1] == "/sdcard/KafiaNet/Film 2026"
+        assert command[-1] == "/sdcard/كافية نت/Film 2026"
 
-        spaced_destination = "/sdcard/KafiaNet/Season 1 Episode 3"
-        apostrophe_destination = "/sdcard/KafiaNet/John's Episode"
+        spaced_destination = "/sdcard/كافية نت/Season 1 Episode 3"
+        apostrophe_destination = "/sdcard/كافية نت/John's Episode"
         assert ADBEngine._shell_quote(spaced_destination) == (
-            "'/sdcard/KafiaNet/Season 1 Episode 3'"
+            "'/sdcard/كافية نت/Season 1 Episode 3'"
         )
         assert ADBEngine._shell_quote(apostrophe_destination) == (
-            "'/sdcard/KafiaNet/John'\\''s Episode'"
+            "'/sdcard/كافية نت/John'\\''s Episode'"
         )
 
         # ADB must receive the complete shell command as ONE argument.
@@ -81,14 +84,14 @@ def main():
             "-s",
             "DEVICE-1",
             "shell",
-            "mkdir -p '/sdcard/KafiaNet/Season 1 Episode 3'",
+            "mkdir -p '/sdcard/كافية نت/Season 1 Episode 3'",
         ]
         assert "sh" not in mkdir_argv
         apostrophe_mkdir_argv = ADBEngine._adb_mkdir_command(
             "adb", "DEVICE-1", apostrophe_destination
         )
         assert apostrophe_mkdir_argv[-1] == (
-            "mkdir -p '/sdcard/KafiaNet/John'\\''s Episode'"
+            "mkdir -p '/sdcard/كافية نت/John'\\''s Episode'"
         )
 
     today = datetime.now().astimezone().isoformat(timespec="seconds")
