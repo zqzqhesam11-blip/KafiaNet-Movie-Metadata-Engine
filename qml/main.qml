@@ -13,7 +13,7 @@ ApplicationWindow {
     width: 1500
     height: 900
 
-    minimumWidth: 1100
+    minimumWidth: 680
     minimumHeight: 700
 
     title: "CN PlayHub"
@@ -540,7 +540,7 @@ ApplicationWindow {
                     model: [
                         { icon: "🎮", title: "الألعاب", page: "الألعاب" },
                         { icon: "📂", title: "نقل الملفات", page: "نقل الملفات" },
-                        { icon: "☕", title: "نافذة الاستراحة", page: "نافذة الاستراحة" },
+                        { icon: "☕", title: "الاستراحة", page: "الاستراحة" },
                         { icon: "📦", title: "التثبيت", page: "التثبيت" },
                         { icon: "📜", title: "سجل النقل", page: "سجل النقل" },
                         { icon: "💾", title: "التخزين", page: "التخزين" },
@@ -760,29 +760,25 @@ ApplicationWindow {
                 // =================================================
 
                 Rectangle {
-
+                    id: mainHeader
+                    objectName: "mainHeader"
                     width: parent.width
-
-                    height: 108
-
+                    height: headerControls.implicitHeight + 24
                     color: "#0B0E16"
 
-
-                    RowLayout {
-
-                        anchors.fill: parent
-
-                        anchors.leftMargin: 30
-
-                        anchors.rightMargin: 30
-
-                        spacing: 14
+                    Flow {
+                        id: headerControls
+                        objectName: "mainHeaderControls"
+                        x: 14
+                        y: 12
+                        width: parent.width - 28
+                        spacing: window.width < 1200 ? 8 : 14
+                        flow: Flow.LeftToRight
 
 
                         ColumnLayout {
-
-                            Layout.fillWidth: true
-
+                            width: 220
+                            height: 58
                             spacing: 3
 
 
@@ -1232,7 +1228,6 @@ ApplicationWindow {
                         Rectangle {
                             id: transferCompletedBadge
                             Layout.preferredWidth: 94
-                            Layout.minimumWidth: 88
                             Layout.preferredHeight: 58
                             radius: 12
                             color: "#101622"
@@ -1412,12 +1407,12 @@ ApplicationWindow {
 
                     width: parent.width
 
-                    height: parent.height - 108
+                    height: parent.height - mainHeader.height
 
 
                     Loader {
                         anchors.fill: parent
-                        sourceComponent: window.activePage === "نافذة الاستراحة"
+                        sourceComponent: window.activePage === "الاستراحة"
                                          ? breakWindowPage
                                          : window.activePage === "سجل النقل"
                                            ? transferHistoryPage

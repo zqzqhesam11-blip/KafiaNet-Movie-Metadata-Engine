@@ -1487,23 +1487,28 @@ class AppController(QObject):
             raise ValueError("المسار المسحوب فارغ.")
         return Path(os.path.expandvars(os.path.expanduser(raw_text))).resolve(strict=True)
 
-    @Slot("QVariantList", result="QVariantMap")
-    def inspectBreakMediaDrop(self, raw_paths):
-        """Validate Explorer drag-and-drop items and classify files versus folders."""
+    @staticmethod
+    def _inspect_break_media_drop_paths(raw_paths, existing_paths=None):
+        """Validate and merge earlier selections with a new Explorer drop."""
         valid_paths = []
         file_paths = []
         folder_paths = []
         rejected = []
         seen = set()
+        added_count = 0
+        duplicate_count = 0
 
-        for raw_value in list(raw_paths or []):
+        def inspect_one(raw_value, is_new):
+            nonlocal added_count, duplicate_count
             try:
-                source = self._break_drop_path(raw_value)
+                source = AppController._break_drop_path(raw_value)
                 if not source.is_file() and not source.is_dir():
                     raise ValueError("العنصر ليس ملفاً أو مجلداً.")
                 key = os.path.normcase(str(source))
                 if key in seen:
-                    continue
+                    if is_new:
+                        duplicate_count += 1
+                    return
                 seen.add(key)
                 normalized = str(source)
                 valid_paths.append(normalized)
@@ -1511,18 +1516,39 @@ class AppController(QObject):
                     folder_paths.append(normalized)
                 else:
                     file_paths.append(normalized)
+                if is_new:
+                    added_count += 1
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
-                rejected.append(str(exc))
+                if is_new:
+                    rejected.append(str(exc))
+
+        # Keep the original selection order, then append each new valid item.
+        for raw_value in list(existing_paths or []):
+            inspect_one(raw_value, False)
+        for raw_value in list(raw_paths or []):
+            inspect_one(raw_value, True)
 
         return {
             "paths": valid_paths,
             "files": file_paths,
             "folders": folder_paths,
+            "addedCount": added_count,
+            "duplicateCount": duplicate_count,
             "rejectedCount": len(rejected),
             "error": "" if valid_paths else (
                 "لم أستطع قراءة العناصر المسحوبة. اسحب ملفات أو مجلدات محلية أو من مشاركة الشبكة."
             ),
         }
+
+    @Slot("QVariantList", result="QVariantMap")
+    def inspectBreakMediaDrop(self, raw_paths):
+        """Validate one Explorer drop without carrying an earlier selection."""
+        return self._inspect_break_media_drop_paths(raw_paths)
+
+    @Slot("QVariantList", "QVariantList", result="QVariantMap")
+    def inspectBreakMediaDropAccumulated(self, raw_paths, existing_paths):
+        """Append a new Explorer drop to the current selection without duplicates."""
+        return self._inspect_break_media_drop_paths(raw_paths, existing_paths)
 
     @staticmethod
     def _break_copy_batch_plan(source_paths):

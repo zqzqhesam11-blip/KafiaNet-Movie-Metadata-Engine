@@ -3317,6 +3317,8 @@ def test_paths_and_ui():
     assert 'importlib.import_module("app_qml")' in bootstrap
     # Break Window accepts native Explorer drag-and-drop of mixed files and folders.
     assert "def inspectBreakMediaDrop(self, raw_paths)" in current
+    assert "def inspectBreakMediaDropAccumulated(self, raw_paths, existing_paths)" in current
+    assert "def _inspect_break_media_drop_paths(raw_paths, existing_paths=None)" in current
     assert "def _break_copy_drop_plan(source_paths, file_folder_name)" in current
     assert 'def startBreakCopySelection(self, source_paths, folder_name)' in current
     assert "def chooseBreakMediaSelection(self)" not in current
@@ -3326,6 +3328,22 @@ def test_paths_and_ui():
     assert "drop.hasUrls" in break_window_qml
     assert "drop.urls" in break_window_qml
     assert "root.acceptDroppedUrls(droppedUrls)" in break_window_qml
+    assert "inspectBreakMediaDropAccumulated(" in break_window_qml
+    assert "dropped, root.selectedPaths" in break_window_qml
+    assert '"نافذة الاستراحة"' not in break_window_qml
+    assert '"خارج الفاتورة"' not in break_window_qml
+    assert "انقل الأفلام والحلقات من خادم الشبكة إلى الهاتف في مجلد مستقل." not in break_window_qml
+    assert "ProgressBar {" not in break_window_qml
+    assert 'text: "عمليات الاستراحة"' in break_window_qml
+    assert 'id: mainHeader' in qml
+    assert 'id: headerControls' in qml
+    assert 'height: headerControls.implicitHeight + 24' in qml
+    assert 'height: parent.height - mainHeader.height' in qml
+    assert 'minimumWidth: 680' in qml
+    header_qml = qml[qml.index("// HEADER"):qml.index("// CONTENT")]
+    assert "Flow {" in header_qml
+    assert "Layout.preferredWidth:" not in header_qml
+    assert 'window.activePage === "الاستراحة"' in qml
     assert '"اسحب الملفات أو المجلدات وأفلتها هنا"' in break_window_qml
     assert "chooseSourcesButton" not in break_window_qml
     assert 'text: "اختيار"' not in break_window_qml

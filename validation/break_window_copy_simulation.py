@@ -82,6 +82,36 @@ def main():
             str(batch_parent / "Film 2"),
             str(trailer_file),
         ], "Dropped Files")
+
+        # Separate Explorer drops accumulate in order and retain earlier folders.
+        first_drop = AppController._inspect_break_media_drop_paths([
+            str(batch_parent / "Film 1")
+        ])
+        second_drop = AppController._inspect_break_media_drop_paths([
+            str(batch_parent / "Film 2"),
+            str(movie_file),
+        ], first_drop["paths"])
+        assert second_drop["paths"] == [
+            str(batch_parent / "Film 1"),
+            str(batch_parent / "Film 2"),
+            str(movie_file),
+        ]
+        assert second_drop["folders"] == [
+            str(batch_parent / "Film 1"),
+            str(batch_parent / "Film 2"),
+        ]
+        assert second_drop["files"] == [str(movie_file)]
+        assert first_drop["addedCount"] == 1
+        assert second_drop["addedCount"] == 2
+        assert second_drop["duplicateCount"] == 0
+
+        repeated_drop = AppController._inspect_break_media_drop_paths([
+            str(batch_parent / "Film 1"),
+            str(movie_file),
+        ], second_drop["paths"])
+        assert repeated_drop["paths"] == second_drop["paths"]
+        assert repeated_drop["addedCount"] == 0
+        assert repeated_drop["duplicateCount"] == 2
         assert [Path(item["source"]).name for item in mixed_plan] == [
             "Film 1", "Film 2026.mkv", "Film 2", "trailer.mp4"
         ]

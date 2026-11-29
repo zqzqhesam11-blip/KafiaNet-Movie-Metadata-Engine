@@ -75,7 +75,10 @@ Item {
         for (var i = 0; i < urls.length; ++i)
             dropped.push(String(urls[i]))
 
-        var inspected = appController.inspectBreakMediaDrop(dropped)
+        var previousFileCount = root.selectedFilePaths.length
+        var inspected = appController.inspectBreakMediaDropAccumulated(
+            dropped, root.selectedPaths
+        )
         if (!inspected || !inspected.paths || inspected.paths.length === 0) {
             root.statusText = inspected && inspected.error
                 ? String(inspected.error)
@@ -83,21 +86,36 @@ Item {
             return
         }
 
+        // The controller returns the whole ordered selection, not only this drop.
         root.selectedPaths = inspected.paths
         root.selectedFilePaths = inspected.files || []
         root.selectedFolderPaths = inspected.folders || []
 
         var names = []
-        for (var j = 0; j < inspected.paths.length; ++j)
+        var visibleNameCount = Math.min(5, inspected.paths.length)
+        for (var j = 0; j < visibleNameCount; ++j)
             names.push(root.folderLeafName(inspected.paths[j]))
+        if (inspected.paths.length > visibleNameCount)
+            names.push("وغيرها " + (inspected.paths.length - visibleNameCount))
         root.sourcePath = inspected.paths.length + " عناصر: " + names.join("، ")
 
-        if (root.selectedFilePaths.length > 0) {
+        // Choose the loose-file destination once. Later drops must not overwrite
+        // a name the user has already reviewed or edited.
+        if (root.selectedFilePaths.length > 0 && previousFileCount === 0) {
             root.folderName = root.selectedFilePaths.length === 1
                 ? String(appController.suggestBreakFolderName(root.selectedFilePaths[0]) || "")
                 : "ملفات مختارة"
-        } else {
-            root.folderName = ""
+        }
+
+        var addedCount = Number(inspected.addedCount || 0)
+        if (addedCount === 0) {
+            if (Number(inspected.rejectedCount || 0) > 0) {
+                root.statusText = "لم تتم إضافة عناصر جديدة؛ تعذر قراءة "
+                    + inspected.rejectedCount + " عناصر مسحوبة."
+            } else {
+                root.statusText = "هذه العناصر موجودة مسبقاً في القائمة ولم تُضف مرة أخرى."
+            }
+            return
         }
 
         var details = []
@@ -105,10 +123,14 @@ Item {
             details.push(root.selectedFolderPaths.length + " مجلدات")
         if (root.selectedFilePaths.length > 0)
             details.push(root.selectedFilePaths.length + " ملفات")
-        root.statusText = "تم استقبال " + details.join(" و")
-            + ". راجع اسم مجلد الملفات إن وُجد، ثم ابدأ النسخ."
+        root.statusText = "تمت إضافة " + addedCount + " عناصر. الإجمالي: "
+            + inspected.paths.length + " (" + details.join(" و") + ")."
+        if (root.selectedFilePaths.length > 0)
+            root.statusText += " مجلد الملفات: " + root.folderName + "."
+        if (Number(inspected.duplicateCount || 0) > 0)
+            root.statusText += " تم تجاهل " + inspected.duplicateCount + " عناصر مكررة."
         if (Number(inspected.rejectedCount || 0) > 0)
-            root.statusText += " تم تجاهل " + inspected.rejectedCount + " عناصر غير صالحة."
+            root.statusText += " تعذر قراءة " + inspected.rejectedCount + " عناصر."
     }
 
     Rectangle {
@@ -150,43 +172,13 @@ Item {
                     Layout.fillWidth: true
                     spacing: 3
                     Text {
-                        text: "نافذة الاستراحة"
+                        text: "الاستراحة"
                         color: "#F4F7FB"
                         font.pixelSize: 22
                         font.bold: true
                     }
-                    Text {
-                        Layout.fillWidth: true
-                        text: "انقل الأفلام والحلقات من خادم الشبكة إلى الهاتف في مجلد مستقل."
-                        color: "#91A1B5"
-                        font.pixelSize: 11
-                        wrapMode: Text.Wrap
-                    }
                 }
 
-                Rectangle {
-                    Layout.preferredWidth: 154
-                    Layout.preferredHeight: 42
-                    radius: 10
-                    color: "#10271F"
-                    border.color: "#285642"
-                    RowLayout {
-                        anchors.centerIn: parent
-                        spacing: 7
-                        Text {
-                            text: "✓"
-                            color: "#42D995"
-                            font.pixelSize: 14
-                            font.bold: true
-                        }
-                        Text {
-                            text: "خارج الفاتورة"
-                            color: "#B6EBD5"
-                            font.pixelSize: 11
-                            font.bold: true
-                        }
-                    }
-                }
             }
 
             // Source and destination settings
@@ -474,7 +466,14 @@ Item {
                                 root.selectedPaths, root.folderName
                             )
                             if (started) {
-                                root.statusText = "بدأ نسخ العناصر المسحوبة بالتتابع. تابع التقدم في سجل العمليات أدناه."
+                                // The operation model now owns this batch. Clear
+                                // the drop area so the next batch starts cleanly.
+                                root.selectedPaths = []
+                                root.selectedFilePaths = []
+                                root.selectedFolderPaths = []
+                                root.sourcePath = ""
+                                root.folderName = ""
+                                root.statusText = "بدأ نسخ العناصر بالتتابع. تابع حالة النقل في سجل العمليات أدناه."
                             }
                         }
                         background: Rectangle {
@@ -505,7 +504,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 8
                     Text {
-                        text: "عمليات نافذة الاستراحة"
+                        text: "عمليات الاستراحة"
                         color: "#EAF0F8"
                         font.pixelSize: 14
                         font.bold: true
@@ -517,7 +516,7 @@ Item {
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: "التقدم والحالة لكل هاتف"
+                        text: "الحالة لكل هاتف"
                         color: "#71849A"
                         font.pixelSize: 10
                     }
@@ -567,23 +566,6 @@ Item {
                                         font.bold: true
                                         elide: Text.ElideMiddle
                                     }
-                                    Text {
-                                        text: Number(modelData.percent) >= 0
-                                              ? String(modelData.percent) + "%"
-                                              : "بانتظار نسبة ADB الفعلية"
-                                        color: "#56DDA4"
-                                        font.pixelSize: 10
-                                        font.bold: true
-                                    }
-                                }
-
-                                ProgressBar {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 7
-                                    from: 0
-                                    to: 100
-                                    indeterminate: Number(modelData.percent) < 0
-                                    value: Math.max(0, Math.min(100, Number(modelData.percent || 0)))
                                 }
 
                                 RowLayout {
