@@ -109,6 +109,24 @@ namespace SelfishNet
             return FindRow(ipv4) != null;
         }
 
+        internal string[] GetDeviceAddresses()
+        {
+            System.Collections.Generic.List<string> addresses =
+                new System.Collections.Generic.List<string>();
+
+            foreach (DataGridViewRow row in _grid.Rows)
+            {
+                if (row.IsNewRow)
+                    continue;
+
+                object value = row.Cells["IPv4"].Value;
+                if (value != null)
+                    addresses.Add(value.ToString());
+            }
+
+            return addresses.ToArray();
+        }
+
         private DataGridViewRow FindRow(string ipv4)
         {
             foreach (DataGridViewRow row in _grid.Rows)
