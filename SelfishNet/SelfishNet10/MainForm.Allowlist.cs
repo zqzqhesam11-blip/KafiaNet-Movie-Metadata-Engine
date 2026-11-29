@@ -170,6 +170,8 @@ namespace SelfishNet
                 {
                     File.Move(temporaryPath, path);
                 }
+
+                PublishServiceConfiguration();
             }
             catch (Exception ex)
             {
@@ -332,10 +334,6 @@ namespace SelfishNet
             bool allowlistEnabled = IsAllowlistModeEnabled;
             UpdateEngineAccessPolicy();
 
-            IPAddress gatewayAddress = this.cArp.routerIP == null
-                ? null
-                : new IPAddress(this.cArp.routerIP);
-
             for (int index = 0; index < this.treeGridView1.Nodes[0].Nodes.Count; index++)
             {
                 TreeGridNode node = this.treeGridView1.Nodes[0].Nodes[index];
@@ -365,18 +363,11 @@ namespace SelfishNet
                     }
                 }
 
-                if (this.toolStripButton2.Checked && gatewayAddress != null)
-                {
-                    if (allowlistEnabled || Convert.ToBoolean(node.Cells[8].Value))
-                    {
-                        this.cArp.Spoof(device.ip, gatewayAddress);
-                    }
-                    else
-                    {
-                        this.cArp.UnSpoof(device.ip, gatewayAddress);
-                    }
-                }
+
             }
+
+            // The service, not this UI process, applies the ARP spoof and forwarding policy.
+            PublishServiceConfiguration();
         }
 
         private void treeGridView1_DataError(object sender, DataGridViewDataErrorEventArgs e)
