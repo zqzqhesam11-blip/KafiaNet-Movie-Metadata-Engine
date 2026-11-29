@@ -50,6 +50,54 @@ def main():
         }
         assert folder_destination == "/sdcard/كافية نت/Season 1 Episode 3"
 
+        # Multiple selected sibling folders retain their own names and receive
+        # independent destinations beneath the Arabic KafiaNet directory.
+        batch_parent = root / "Movies 2026"
+        batch_parent.mkdir()
+        for folder_name in ("Film 1", "Film 2", "Episode 03"):
+            item = batch_parent / folder_name
+            item.mkdir()
+            (item / (folder_name + ".mkv")).write_bytes(b"media")
+        batch_plan = AppController._break_copy_batch_plan([
+            str(batch_parent / "Film 1"),
+            str(batch_parent / "Film 2"),
+            str(batch_parent / "Episode 03"),
+        ])
+        assert [item["folder_name"] for item in batch_plan] == [
+            "Film 1", "Film 2", "Episode 03"
+        ]
+        assert [item["destination"] for item in batch_plan] == [
+            "/sdcard/كافية نت/Film 1",
+            "/sdcard/كافية نت/Film 2",
+            "/sdcard/كافية نت/Episode 03",
+        ]
+        for item in batch_plan:
+            planned_sources, planned_destination = ADBEngine._adb_source_plan(
+                Path(item["source"]), item["destination"]
+            )
+            assert planned_sources == [item["source"]]
+            assert planned_destination == "/sdcard/كافية نت"
+
+        try:
+            AppController._break_copy_batch_plan([
+                str(batch_parent / "Film 1"),
+                str(batch_parent / "Film 1"),
+            ])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Duplicate selected folders must be rejected.")
+
+        try:
+            AppController._break_copy_batch_plan([
+                str(batch_parent / "Film 1"),
+                str(movie_file),
+            ])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("A file must not be accepted as a batch folder.")
+
         same_name_sources, same_name_destination = ADBEngine._adb_source_plan(
             episode_folder, "/sdcard/كافية نت/Episode Source"
         )

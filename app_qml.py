@@ -30,10 +30,22 @@ os.environ["QT_QUICK_CONTROLS_STYLE"] = "Fusion"
 
 from PySide6.QtCore import (
     QObject, Signal, Slot, Property, QTimer, QUrl,
-    QEvent, Qt, QPointF, QtMsgType, qInstallMessageHandler,
+    QEvent, Qt, QDir, QPointF, QtMsgType, qInstallMessageHandler,
 )
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
-from PySide6.QtWidgets import QApplication, QFileDialog
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QDialog,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QListView,
+    QFileSystemModel,
+    QAbstractItemView,
+)
 from PySide6.QtQml import QQmlApplicationEngine
 
 
@@ -1520,6 +1532,203 @@ class AppController(QObject):
         self._break_last_source_path = str(source)
         return str(source)
 
+    @Slot(result="QVariantList")
+    def chooseBreakMediaFolders(self):
+        """Browse local or UNC folders and return all selected sibling folders."""
+        start_directory = self._break_dialog_start_directory()
+        dialog = QDialog(QApplication.activeWindow())
+        dialog.setWindowTitle("اختيار عدة مجلدات أفلام أو حلقات")
+        dialog.setModal(True)
+        dialog.resize(900, 610)
+        dialog.setMinimumSize(680, 440)
+
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(9)
+
+        heading = QLabel(
+            "افتح مجلد السنة أو الموسم، ثم حدد المجلدات المطلوبة باستخدام Ctrl أو Shift."
+        )
+        heading.setWordWrap(True)
+        layout.addWidget(heading)
+
+        navigation = QHBoxLayout()
+        up_button = QPushButton("↑ أعلى")
+        path_field = QLineEdit(start_directory)
+        path_field.setClearButtonEnabled(False)
+        go_button = QPushButton("انتقال")
+        navigation.addWidget(up_button)
+        navigation.addWidget(path_field, 1)
+        navigation.addWidget(go_button)
+        layout.addLayout(navigation)
+
+        model = QFileSystemModel(dialog)
+        model.setReadOnly(True)
+        model.setFilter(QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot)
+        model.setRootPath(start_directory)
+
+        folder_view = QListView(dialog)
+        folder_view.setModel(model)
+        folder_view.setRootIndex(model.index(start_directory))
+        folder_view.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection
+        )
+        folder_view.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        folder_view.setUniformItemSizes(True)
+        model.sort(0, Qt.SortOrder.AscendingOrder)
+        layout.addWidget(folder_view, 1)
+
+        current_path_label = QLabel("المجلد الحالي: " + start_directory)
+        current_path_label.setWordWrap(True)
+        layout.addWidget(current_path_label)
+
+        selected_label = QLabel("لم يتم تحديد مجلدات")
+        layout.addWidget(selected_label)
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        cancel_button = QPushButton("إلغاء")
+        choose_button = QPushButton("اختيار المجلدات المحددة")
+        choose_button.setEnabled(False)
+        footer.addWidget(cancel_button)
+        footer.addWidget(choose_button)
+        layout.addLayout(footer)
+
+        current_directory = {"path": start_directory}
+        selected_paths = []
+
+        def navigate_to_directory(raw_path):
+            candidate_text = os.path.expandvars(
+                os.path.expanduser(str(raw_path or "").strip().strip('"'))
+            )
+            if not candidate_text:
+                return
+            candidate = Path(candidate_text)
+            try:
+                if not candidate.is_dir():
+                    selected_label.setText("المسار غير متاح أو ليس مجلداً.")
+                    return
+                normalized = str(candidate.resolve(strict=True))
+            except (OSError, RuntimeError, ValueError) as exc:
+                selected_label.setText("تعذر فتح المسار: " + str(exc))
+                return
+
+            current_directory["path"] = normalized
+            model.setRootPath(normalized)
+            folder_view.setRootIndex(model.index(normalized))
+            folder_view.clearSelection()
+            path_field.setText(normalized)
+            current_path_label.setText("المجلد الحالي: " + normalized)
+            update_selection_count()
+
+        def navigate_up():
+            current = Path(current_directory["path"])
+            parent = current.parent
+            if parent != current:
+                navigate_to_directory(str(parent))
+
+        def update_selection_count(*_args):
+            selection = folder_view.selectionModel()
+            count = len(selection.selectedRows(0)) if selection is not None else 0
+            if count:
+                selected_label.setText("تم تحديد " + str(count) + " مجلد.")
+                choose_button.setText("اختيار " + str(count) + " مجلد")
+                choose_button.setEnabled(True)
+            else:
+                selected_label.setText("لم يتم تحديد مجلدات")
+                choose_button.setText("اختيار المجلدات المحددة")
+                choose_button.setEnabled(False)
+
+        def enter_folder(index):
+            candidate = model.filePath(index)
+            if candidate and Path(candidate).is_dir():
+                navigate_to_directory(candidate)
+
+        def accept_selected_folders():
+            selection = folder_view.selectionModel()
+            indexes = selection.selectedRows(0) if selection is not None else []
+            resolved_paths = []
+            seen = set()
+            for index in indexes:
+                try:
+                    candidate = Path(model.filePath(index)).resolve(strict=True)
+                    if not candidate.is_dir():
+                        continue
+                    key = os.path.normcase(str(candidate))
+                    if key not in seen:
+                        seen.add(key)
+                        resolved_paths.append(str(candidate))
+                except (OSError, RuntimeError, ValueError):
+                    continue
+
+            if not resolved_paths:
+                selected_label.setText("حدد مجلداً واحداً على الأقل.")
+                return
+
+            resolved_paths.sort(key=str.casefold)
+            selected_paths.extend(resolved_paths)
+            self._break_last_source_path = resolved_paths[0]
+            dialog.accept()
+
+        up_button.clicked.connect(navigate_up)
+        go_button.clicked.connect(lambda: navigate_to_directory(path_field.text()))
+        path_field.returnPressed.connect(
+            lambda: navigate_to_directory(path_field.text())
+        )
+        folder_view.doubleClicked.connect(enter_folder)
+        folder_view.selectionModel().selectionChanged.connect(update_selection_count)
+        choose_button.clicked.connect(accept_selected_folders)
+        cancel_button.clicked.connect(dialog.reject)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return []
+        return selected_paths
+
+    @staticmethod
+    def _break_copy_batch_plan(source_paths):
+        """Build one independent phone destination per selected source folder."""
+        if isinstance(source_paths, (str, bytes)):
+            source_paths = [source_paths]
+
+        plans = []
+        seen_paths = set()
+        seen_names = set()
+        for raw_path in list(source_paths or []):
+            source_text = str(raw_path or "").strip()
+            if not source_text:
+                raise ValueError("أحد مسارات المجلدات المحددة فارغ.")
+
+            source = Path(source_text).resolve(strict=True)
+            if not source.is_dir():
+                raise ValueError("يجب أن تكون كل العناصر المحددة مجلدات: " + source_text)
+
+            path_key = os.path.normcase(str(source))
+            if path_key in seen_paths:
+                raise ValueError("تم تحديد المجلد نفسه أكثر من مرة: " + source.name)
+            seen_paths.add(path_key)
+
+            folder_name = AppController._validate_break_folder_name(source.name)
+            name_key = folder_name.casefold()
+            if name_key in seen_names:
+                raise ValueError(
+                    "يوجد مجلدان بالاسم نفسه؛ لا يمكن حفظهما في الوجهة نفسها: "
+                    + folder_name
+                )
+            seen_names.add(name_key)
+
+            plans.append({
+                "source": str(source),
+                "destination": AppController._break_phone_destination(folder_name),
+                "folder_name": folder_name,
+                "label": folder_name,
+            })
+
+        if not plans:
+            raise ValueError("حدد مجلد فيلم أو حلقة واحداً على الأقل.")
+        return plans
+
     @Slot(str, result=str)
     def suggestBreakFolderName(self, source_path):
         """Suggest a phone folder name from the selected file or directory."""
@@ -1635,6 +1844,118 @@ class AppController(QObject):
         self.messageChanged.emit(
             "بدأ نسخ الاستراحة إلى " + destination
             + " على " + str(started) + " هاتف."
+        )
+        return True
+
+
+    @Slot("QVariantList", result=bool)
+    def startBreakCopyBatch(self, source_paths):
+        """Copy multiple selected media folders sequentially as one phone operation."""
+        try:
+            parts = self._break_copy_batch_plan(source_paths)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            self._reject_operation("تعذر تجهيز المجلدات المحددة: " + str(exc))
+            return False
+
+        selected_serials = list(self.selected_devices)
+        if not selected_serials and self.selected_device:
+            selected_serials = [self.selected_device]
+        if not selected_serials:
+            self._reject_operation("حدد هاتف Android واحداً أو أكثر من زر الأجهزة أولاً.")
+            return False
+
+        usb_targets = [
+            serial for serial in selected_serials
+            if self._device_info.get(serial, {}).get("type") == "usb_storage"
+        ]
+        if usb_targets:
+            self._reject_operation(
+                "نافذة الاستراحة مخصصة لهواتف Android فقط. أزل تحديد أي فلاشة USB."
+            )
+            return False
+
+        target_serials = []
+        for serial in selected_serials:
+            info = self._device_info.get(serial)
+            if not info or info.get("type") == "usb_storage":
+                self._reject_operation("أحد الهواتف المحددة لم يعد متصلاً: " + str(serial))
+                return False
+            target_serials.append(str(serial))
+
+        busy_serials = [
+            serial for serial in target_serials
+            if (
+                self._active_operations.get(serial)
+                and not self._active_operations[serial].get("completed", False)
+            )
+        ]
+        if busy_serials:
+            self._reject_operation(
+                "لا يمكن بدء نافذة الاستراحة؛ توجد عملية نقل نشطة على: "
+                + "، ".join(busy_serials)
+            )
+            return False
+
+        folder_names = [part["folder_name"] for part in parts]
+        game_label = "مجلدات: " + "، ".join(folder_names)
+        if len(game_label) > 180:
+            game_label = str(len(parts)) + " مجلدات محددة"
+
+        try:
+            source_root = Path(os.path.commonpath([part["source"] for part in parts]))
+        except ValueError:
+            source_root = Path(parts[0]["source"]).parent
+
+        first_part = parts[0]
+        started = 0
+        for serial in target_serials:
+            device_info = self._device_info[serial]
+            device_name = str(
+                device_info.get("display_name")
+                or device_info.get("name")
+                or device_info.get("model")
+                or serial
+            )
+            operation = {
+                "serial": serial,
+                "model": device_name,
+                "device_name": device_name,
+                "target_type": "android",
+                "units": 1,
+                "unit_price": 0,
+                "billing_value": 0,
+                "game": game_label,
+                "game_version": "",
+                "kind": "break_copy",
+                "source": first_part["source"],
+                "source_root": str(source_root),
+                "destination": first_part["destination"],
+                "break_folder_name": "، ".join(folder_names),
+                "break_folder_names": folder_names,
+                "copy_parts": parts,
+                "copy_part_index": 0,
+                "status": "جاري التجهيز",
+                "percent": 0,
+                "operation": "جاري تجهيز " + first_part["label"],
+                "speed": "0 B/s",
+                "eta": "--",
+                "error": "",
+                "completed": False,
+                "cancelled": False,
+                "history_recorded": False,
+                "source_label": "نافذة الاستراحة",
+                "phase": "adb_direct",
+            }
+            self._start_operation(operation)
+            started += 1
+
+        if not started:
+            self._reject_operation("لم يبدأ نسخ نافذة الاستراحة؛ تحقق من اتصال الهاتف.")
+            return False
+
+        self.messageChanged.emit(
+            "بدأ نسخ " + str(len(parts)) + " مجلدات إلى /sdcard/كافية نت/ "
+            + "بالتتابع على " + str(started) + " هاتف. سيُحفظ كل مجلد باسمه الأصلي."
         )
         return True
 
