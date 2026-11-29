@@ -62,8 +62,25 @@ def main():
         assert "--sync" in command
         assert command[-1] == "/sdcard/KafiaNet/Film 2026"
 
-        # A destination folder name with spaces must remain one Android path
-        # segment when passed to the shell-based mkdir preflight.
+        # ADB must receive the complete shell command as ONE argument.
+        # Splitting it into "sh", "-c", "mkdir", "-p", path makes mkdir see no path.
+        mkdir_argv = ADBEngine._adb_mkdir_command(
+            "adb", "DEVICE-1", spaced_destination
+        )
+        assert mkdir_argv == [
+            "adb",
+            "-s",
+            "DEVICE-1",
+            "shell",
+            "mkdir -p '/sdcard/KafiaNet/Season 1 Episode 3'",
+        ]
+        assert "sh" not in mkdir_argv
+        apostrophe_mkdir_argv = ADBEngine._adb_mkdir_command(
+            "adb", "DEVICE-1", apostrophe_destination
+        )
+        assert apostrophe_mkdir_argv[-1] == (
+            "mkdir -p '/sdcard/KafiaNet/John'\\''s Episode'"
+        )
         spaced_destination = "/sdcard/KafiaNet/Season 1 Episode 3"
         assert ADBEngine._shell_quote(spaced_destination) == (
             "'/sdcard/KafiaNet/Season 1 Episode 3'"
