@@ -58,8 +58,17 @@ addresses before starting ARP enforcement.
 - The installer registers a visible, per-user Task Scheduler logon task with the highest available run level. It starts the app in background mode and retries a crashed task up to three times. Uninstall removes that task.
 - Existing allowlist settings are kept under %LOCALAPPDATA%\\KafiaNetSelfishNet.
 
-**Important Windows design limit:** the WinForms user interface is not installed as a Windows service. Windows services run in Session 0 and must not host an interactive UI. A true service architecture would require moving the packet-forwarding engine into a separate Windows Service process and communicating with this UI through a secured IPC channel. This installer deliberately uses a normal interactive logon task instead of pretending the UI is a service.
+## KafiaNet background engine service
 
-The process remains visible to Windows Task Manager. A local administrator can end the process, stop scheduled tasks, or uninstall the application. The password prompt is a convenience barrier against accidental closure, not an operating-system security boundary. The application does not disable Task Manager, Windows shortcuts, or administrator controls.
+The installer now adds a separate Windows service named **KafiaNetSelfishNetEngine**. The service runs independently from the WinForms window and is configured for automatic start with Windows.
 
-The application starts with its saved allowlist and adapter selection, but **does not silently begin ARP enforcement** at logon. Enforcement still requires the operator to verify the correct adapter and gateway and select Start.
+- The service remains idle until the operator selects the adapter, verifies the gateway, and presses **Start** in the UI for the first time.
+- The selected adapter ID, local IPv4 address, gateway, allowlist, per-device Block settings, and per-device Spoof exceptions are written to `%ProgramData%\KafiaNet\SelfishNet\engine.cfg`. The folder is restricted to Windows SYSTEM and Administrators.
+- Once enabled, the service owns packet capture, forwarding, ARP spoofing, and the periodic refresh loop. Closing or minimizing the UI does not stop enforcement.
+- The enabled state is persisted. At the next Windows startup, the service retries until the saved adapter is available, then checks that its adapter ID, local IPv4 address, and gateway still match the saved values before starting enforcement.
+- If the saved adapter or gateway changed, the allowlist is empty, or packet capture cannot start, the engine fails closed and records the reason in `%ProgramData%\KafiaNet\SelfishNet\service.log`.
+- Press **Stop** in the UI to disable enforcement. The service then restores ARP entries and remains installed but idle. Uninstall also disables enforcement, stops and removes the service, and removes the UI logon task.
+
+The UI still starts in background mode at user logon and can be restored with **Ctrl + Alt + Shift + F9**. Its password prompt protects against accidental access or closure; it is not an operating-system security boundary. A local administrator can stop the service, change its configuration, or uninstall the program. The application does not disable Task Manager, Windows shortcuts, or administrator controls.
+
+**Network scope remains IPv4 on the selected adapter's local Ethernet segment.** The service does not provide IPv6 filtering or router/VLAN-level isolation. Test on the intended LAN before relying on it for production enforcement.
