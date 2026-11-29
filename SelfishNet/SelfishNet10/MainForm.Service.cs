@@ -74,10 +74,10 @@ namespace SelfishNet
             }
         }
 
-        private void PublishServiceConfiguration(bool? enforcementEnabled = null)
+        private bool PublishServiceConfiguration(bool? enforcementEnabled = null)
         {
             if (cArp == null || nicNet == null || cArp.localIP == null || cArp.routerIP == null)
-                return;
+                return false;
 
             try
             {
@@ -136,6 +136,8 @@ namespace SelfishNet
                     File.Replace(temporary, ServiceConfigurationPath, null);
                 else
                     File.Move(temporary, ServiceConfigurationPath);
+
+                return true;
             }
             catch (Exception ex)
             {
@@ -144,6 +146,7 @@ namespace SelfishNet
                     "KafiaNet SelfishNet",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
+                return false;
             }
         }
 
