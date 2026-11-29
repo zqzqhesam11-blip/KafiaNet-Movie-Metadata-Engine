@@ -961,9 +961,10 @@ class ADBEngine(QObject):
 
             if not is_saved_destination:
                 # Existing non-Saved game destinations retain their current setup behavior.
+                mkdir_command = "mkdir -p " + self._shell_quote(check_path)
                 mkdir_result = subprocess.run(
                     [
-                        self.adb, "-s", device, "shell", "mkdir", "-p", check_path
+                        self.adb, "-s", device, "shell", "sh", "-c", mkdir_command
                     ],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,

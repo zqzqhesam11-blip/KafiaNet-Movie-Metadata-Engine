@@ -62,6 +62,17 @@ def main():
         assert "--sync" in command
         assert command[-1] == "/sdcard/KafiaNet/Film 2026"
 
+        # A destination folder name with spaces must remain one Android path
+        # segment when passed to the shell-based mkdir preflight.
+        spaced_destination = "/sdcard/KafiaNet/Season 1 Episode 3"
+        assert ADBEngine._shell_quote(spaced_destination) == (
+            "'/sdcard/KafiaNet/Season 1 Episode 3'"
+        )
+        apostrophe_destination = "/sdcard/KafiaNet/John's Episode"
+        assert ADBEngine._shell_quote(apostrophe_destination) == (
+            "'/sdcard/KafiaNet/John'\\''s Episode'"
+        )
+
     today = datetime.now().astimezone().isoformat(timespec="seconds")
     fake = SimpleNamespace(
         _transfer_history=[
