@@ -1,0 +1,77 @@
+"""Regression checks for the elevated Explorer drag/drop bridge and Break Window."""
+from pathlib import Path
+
+from engine.windows_elevated_drop import (
+    MSGFLT_ALLOW,
+    WM_COPYGLOBALDATA,
+    WM_DROPFILES,
+    WindowsElevatedDropFilter,
+)
+
+
+def check(label, condition):
+    if not condition:
+        raise AssertionError(label)
+    print("PASS:", label)
+
+
+check("WM_DROPFILES uses the documented shell message", WM_DROPFILES == 0x0233)
+check("global HDROP data message is explicitly scoped", WM_COPYGLOBALDATA == 0x0049)
+check("the UIPI exception uses MSGFLT_ALLOW", MSGFLT_ALLOW == 1)
+
+inside = (100, 80, 240, 110)
+check(
+    "a drop inside the source panel is accepted",
+    WindowsElevatedDropFilter.point_inside_target(101, 81, inside),
+)
+check(
+    "a drop on the right/bottom edge is outside the target",
+    not WindowsElevatedDropFilter.point_inside_target(340, 190, inside),
+)
+check(
+    "a drop outside the target is rejected",
+    not WindowsElevatedDropFilter.point_inside_target(20, 20, inside),
+)
+check(
+    "a zero-sized target is never active",
+    not WindowsElevatedDropFilter.point_inside_target(100, 80, (100, 80, 0, 0)),
+)
+check(
+    "a missing target rectangle is rejected",
+    not WindowsElevatedDropFilter.point_inside_target(100, 80, None),
+)
+
+repo_root = Path(__file__).resolve().parents[1]
+drop_source = (repo_root / "engine" / "windows_elevated_drop.py").read_text(encoding="utf-8")
+app_source = (repo_root / "app_qml.py").read_text(encoding="utf-8")
+qml_source = (repo_root / "qml" / "pages" / "BreakWindow.qml").read_text(encoding="utf-8")
+
+check(
+    "the bridge filters the main HWND instead of enabling process-wide messages",
+    "ChangeWindowMessageFilterEx" in drop_source
+    and "ChangeWindowMessageFilter(" not in drop_source
+    and "native_message.hwnd" in drop_source,
+)
+check(
+    "the bridge registers legacy shell file drops and always finishes HDROP",
+    "DragAcceptFiles(self.hwnd, True)" in drop_source
+    and "DragFinish(hdrop)" in drop_source,
+)
+check(
+    "elevated mode disables Qt OLE DropArea to avoid UIPI-blocked IDropTarget",
+    "enabled: !root.elevatedDrag" in qml_source,
+)
+check(
+    "native drop events enter the existing validated accumulated-path pipeline",
+    "onBreakMediaDropReceived(paths)" in qml_source
+    and "root.acceptDroppedUrls(paths)" in qml_source
+    and "inspectBreakMediaDropAccumulated" in app_source,
+)
+check(
+    "the native drop rectangle is only active while Break Window is visible",
+    "setBreakDropTargetRect" in app_source
+    and "root.visible" in qml_source
+    and "point_inside_target" in drop_source,
+)
+
+print("ELEVATED EXPLORER DROP SIMULATION: PASS")

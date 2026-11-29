@@ -163,6 +163,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Python source syntax validation failed.' }
           python validation\fullscreen_protection_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Windows fullscreen protection simulation failed.' }
+          python validation\elevated_drop_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Elevated Explorer drag-and-drop simulation failed.' }
           python validation\multi_device_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Branch regression simulation failed.' }
           python validation\transfer_modes_simulation.py
@@ -203,6 +205,8 @@ jobs:
             'engine\path_manager.py',
             'engine\game_config.py',
             'engine\wireless_pairing.py',
+            'engine\windows_elevated_drop.py',
+            'validation\elevated_drop_simulation.py',
             'android-helper\app\src\main\AndroidManifest.xml',
             'android-helper\app\build.gradle',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\MainActivity.java',
@@ -229,6 +233,7 @@ jobs:
           import PySide6, psutil, qrcode
           from engine.adb_engine import ADBEngine
           from engine.wireless_pairing import build_adb_pairing_qr_payload, parse_adb_mdns_services
+          from engine.windows_elevated_drop import WindowsElevatedDropFilter, is_process_elevated
           from engine.transfer_engine import TransferEngine
           from engine.path_manager import PathManager
           from engine.game_config import get_game, find_game_folder

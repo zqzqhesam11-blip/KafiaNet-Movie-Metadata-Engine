@@ -3334,7 +3334,10 @@ def test_paths_and_ui():
     assert '"خارج الفاتورة"' not in break_window_qml
     assert "انقل الأفلام والحلقات من خادم الشبكة إلى الهاتف في مجلد مستقل." not in break_window_qml
     assert "ProgressBar {" not in break_window_qml
-    assert 'text: "عمليات الاستراحة"' in break_window_qml
+    assert 'text: "حالة الأجهزة والعمليات"' in break_window_qml
+    assert 'objectName: "breakWindowOperationsPanel"' in break_window_qml
+    assert 'objectName: "breakWindowDropTarget"' in break_window_qml
+    assert "enabled: !root.elevatedDrag" in break_window_qml
     assert 'id: mainHeader' in qml
     assert 'id: headerControls' in qml
     assert 'height: headerControls.implicitHeight + 24' in qml

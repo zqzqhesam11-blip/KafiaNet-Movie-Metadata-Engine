@@ -345,6 +345,10 @@ from engine.game_config import (
     discover_dashboard_games,
 )
 from engine.windows_fullscreen import WindowsFullscreenProtection
+from engine.windows_elevated_drop import (
+    WindowsElevatedDropFilter,
+    is_process_elevated,
+)
 from engine.windows_storage import enumerate_removable_storage_devices
 from engine.wireless_pairing import (
     deduplicate_adb_devices,
@@ -663,9 +667,56 @@ class AppController(QObject):
     transferSummaryChanged = Signal(dict)
     pubgSourceSizeChanged = Signal(str)
     selectedGameVersionChanged = Signal(str, str)
+    breakMediaDropReceived = Signal(list)
+    elevatedDropAvailableChanged = Signal(bool)
+
+    @Property(bool, constant=True)
+    def isRunningElevated(self):
+        return bool(self._is_running_elevated)
+
+    @Property(bool, notify=elevatedDropAvailableChanged)
+    def elevatedDropAvailable(self):
+        return bool(self._elevated_drop_available)
+
+    def _set_elevated_drop_available(self, available):
+        available = bool(available)
+        if available == self._elevated_drop_available:
+            return
+        self._elevated_drop_available = available
+        self.elevatedDropAvailableChanged.emit(available)
+
+    @Slot(float, float, float, float, bool)
+    def setBreakDropTargetRect(self, x, y, width, height, visible):
+        """Publish the visible Break Window drop target in native client pixels."""
+        if not visible or width <= 0 or height <= 0:
+            self._break_drop_target_rect = None
+            return
+
+        dpr = 1.0
+        try:
+            for window in QGuiApplication.topLevelWindows():
+                if (
+                    window.objectName() == "mainWindow"
+                    or window.title() == "CN PlayHub"
+                ):
+                    dpr = float(window.devicePixelRatio() or 1.0)
+                    break
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            dpr = 1.0
+
+        self._break_drop_target_rect = (
+            int(round(float(x) * dpr)),
+            int(round(float(y) * dpr)),
+            max(1, int(round(float(width) * dpr))),
+            max(1, int(round(float(height) * dpr))),
+        )
 
     def __init__(self):
         super().__init__()
+
+        self._is_running_elevated = is_process_elevated()
+        self._elevated_drop_available = False
+        self._break_drop_target_rect = None
 
         self.paths = PathManager()
 
@@ -5593,6 +5644,31 @@ def main():
         print("QML FAILED TO LOAD")
         return 2
 
+    # Explorer and an elevated Qt OLE IDropTarget run at different integrity
+    # levels, so Windows blocks their drag/drop negotiation. In elevated mode
+    # only, replace that OLE path with a narrowly filtered WM_DROPFILES target
+    # on the main HWND. Normal launches continue using the standard QML DropArea.
+    elevated_drop_filter = None
+    if controller.isRunningElevated:
+        main_window_handle = controller._find_main_window_handle()
+        if main_window_handle:
+            elevated_drop_filter = WindowsElevatedDropFilter(
+                main_window_handle,
+                lambda: controller._break_drop_target_rect,
+                lambda paths: controller.breakMediaDropReceived.emit(paths),
+            )
+            if elevated_drop_filter.install():
+                app.installNativeEventFilter(elevated_drop_filter)
+                controller._set_elevated_drop_available(True)
+            else:
+                controller._set_elevated_drop_available(False)
+                print(
+                    "ELEVATED EXPLORER DROP: NOT AVAILABLE:",
+                    elevated_drop_filter.last_error,
+                )
+        else:
+            print("ELEVATED EXPLORER DROP: main HWND is unavailable")
+
     ui_interaction_logger = _UiInteractionLogger(app)
     interaction_windows = 0
     for root_object in engine.rootObjects():
@@ -5704,6 +5780,29 @@ def main():
         print("DASHBOARD_UI_SMOKE_TEST: PASS")
         print("TRANSFER_PANEL_SIGNAL_SMOKE_TEST: PASS")
         print("HISTORY_SPLIT_UI_SMOKE_TEST: PASS")
+
+        root.setProperty("activePage", "الاستراحة")
+        for _ in range(5):
+            app.processEvents()
+        break_operations_panel = root.findChild(QObject, "breakWindowOperationsPanel")
+        break_operations_list = root.findChild(QObject, "breakWindowOperationsList")
+        break_drop_target = root.findChild(QObject, "breakWindowDropTarget")
+        break_source_panel = root.findChild(QObject, "breakWindowSourcePanel")
+        if any(
+            item is None
+            for item in (
+                break_operations_panel,
+                break_operations_list,
+                break_drop_target,
+                break_source_panel,
+            )
+        ):
+            print(
+                "UI_SMOKE_TEST_FAILED: Break Window split layout or drop target did not load.",
+                file=sys.stderr,
+            )
+            return 10
+        print("BREAK_WINDOW_SPLIT_UI_SMOKE_TEST: PASS")
 
         with tempfile.TemporaryDirectory(prefix="cn-playhub-qr-smoke-") as qr_directory:
             qr_test_path = Path(qr_directory) / "wireless-pairing-test.png"

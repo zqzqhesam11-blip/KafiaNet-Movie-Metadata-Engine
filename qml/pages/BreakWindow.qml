@@ -16,6 +16,10 @@ Item {
     property var devices: []
     property var operations: []
 
+    readonly property bool elevatedDrag: Boolean(
+        appController && appController.isRunningElevated
+    )
+
     function selectedAndroidRows() {
         var result = []
         var selected = root.selectedSerials || []
@@ -60,6 +64,34 @@ Item {
                 result.push(rows[i])
         }
         return result
+    }
+
+    function breakOperationCount(status) {
+        var count = 0
+        var rows = root.breakOperationRows()
+        for (var i = 0; i < rows.length; ++i) {
+            if (status === "active") {
+                if (!Boolean(rows[i].completed))
+                    count += 1
+            } else if (status === "completed") {
+                if (Boolean(rows[i].completed) && !rows[i].error)
+                    count += 1
+            } else if (status === "failed") {
+                if (rows[i].error || String(rows[i].status || "").indexOf("فشل") >= 0)
+                    count += 1
+            }
+        }
+        return count
+    }
+
+    function statusColor(status, hasError) {
+        if (hasError || String(status || "").indexOf("فشل") >= 0)
+            return "#FF8C8C"
+        if (status === "اكتمل" || status === "مكتمل" || status === "تم النسخ")
+            return "#42D995"
+        if (status === "ملغي")
+            return "#FFC56E"
+        return "#67C7F2"
     }
 
     function folderLeafName(path) {
@@ -133,444 +165,279 @@ Item {
             root.statusText += " تعذر قراءة " + inspected.rejectedCount + " عناصر."
     }
 
+    function updateNativeDropBounds() {
+        if (!appController || !root.elevatedDrag)
+            return
+        if (!root.visible || !dropTarget.visible || dropTarget.width <= 0
+                || dropTarget.height <= 0) {
+            appController.setBreakDropTargetRect(0, 0, 0, 0, false)
+            return
+        }
+        var point = dropTarget.mapToItem(null, 0, 0)
+        appController.setBreakDropTargetRect(
+            point.x, point.y, dropTarget.width, dropTarget.height, true
+        )
+    }
+
+    function scheduleNativeDropBounds() {
+        Qt.callLater(function() {
+            root.updateNativeDropBounds()
+        })
+    }
+
     Rectangle {
         anchors.fill: parent
         color: "#070910"
     }
 
-    ScrollView {
-        id: pageScroll
+    ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 22
-        clip: true
-        ScrollBar.vertical.policy: ScrollBar.AsNeeded
+        anchors.margins: 26
+        spacing: 14
 
-        ColumnLayout {
-            id: pageContent
-            width: pageScroll.availableWidth
-            spacing: 14
+        // Same heading geometry and typography as Transfer History.
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 44
+            spacing: 12
 
-            // Page heading
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 13
-
-                Rectangle {
-                    Layout.preferredWidth: 50
-                    Layout.preferredHeight: 50
-                    radius: 13
-                    color: "#132A35"
-                    border.color: "#24596A"
-                    Text {
-                        anchors.centerIn: parent
-                        text: "☕"
-                        font.pixelSize: 25
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 3
-                    Text {
-                        text: "الاستراحة"
-                        color: "#F4F7FB"
-                        font.pixelSize: 22
-                        font.bold: true
-                    }
-                }
-
-            }
-
-            // Source and destination settings
-            GridLayout {
-                Layout.fillWidth: true
-                columns: pageScroll.availableWidth >= 980 ? 2 : 1
-                columnSpacing: 14
-                rowSpacing: 14
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 236
-                    radius: 15
-                    color: "#101722"
-                    border.color: "#26394A"
-                    border.width: 1
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 17
-                        spacing: 11
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 9
-                            Rectangle {
-                                Layout.preferredWidth: 27
-                                Layout.preferredHeight: 27
-                                radius: 8
-                                color: "#173543"
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "1"
-                                    color: "#65DDF2"
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                }
-                            }
-                            Text {
-                                text: "اسحب الملفات والمجلدات"
-                                color: "#EAF0F8"
-                                font.pixelSize: 15
-                                font.bold: true
-                            }
-                            Item { Layout.fillWidth: true }
-                            Text {
-                                text: "المصدر"
-                                color: "#71849A"
-                                font.pixelSize: 10
-                            }
-                        }
-
-                        TextField {
-                            id: sourceField
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 43
-                            readOnly: true
-                            text: root.sourcePath
-                            placeholderText: "العناصر التي أسقطتها هنا"
-                            color: "#DCE5F1"
-                            font.pixelSize: 11
-                            selectByMouse: true
-                            background: Rectangle {
-                                radius: 8
-                                color: "#090F17"
-                                border.color: sourceField.activeFocus ? "#3A9AB0" : "#2A3A4D"
-                                border.width: 1
-                            }
-                        }
-
-                        Rectangle {
-                            id: dropTarget
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 104
-                            radius: 11
-                            color: dropArea.containsDrag ? "#153D39" : "#0C1823"
-                            border.color: dropArea.containsDrag ? "#43D7AE" : "#2F7185"
-                            border.width: dropArea.containsDrag ? 2 : 1
-
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: 13
-                                spacing: 6
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: dropArea.containsDrag
-                                          ? "أفلت الملفات والمجلدات هنا"
-                                          : "اسحب الملفات أو المجلدات وأفلتها هنا"
-                                    color: dropArea.containsDrag ? "#8FFFE0" : "#DDF8FF"
-                                    font.pixelSize: 13
-                                    font.bold: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: "يمكن إسقاط عدة ملفات ومجلدات معاً من مستكشف Windows أو من مجلد شبكة"
-                                    color: "#8191A6"
-                                    font.pixelSize: 10
-                                    wrapMode: Text.Wrap
-                                    horizontalAlignment: Text.AlignHCenter
-                                }
-                            }
-
-                            DropArea {
-                                id: dropArea
-                                anchors.fill: parent
-                                onDropped: function(drop) {
-                                    if (!drop.hasUrls) {
-                                        drop.accepted = false
-                                        root.statusText = "اسحب ملفات أو مجلدات من مستكشف Windows."
-                                        return
-                                    }
-                                    var droppedUrls = []
-                                    for (var i = 0; i < drop.urls.length; ++i)
-                                        droppedUrls.push(String(drop.urls[i]))
-                                    drop.acceptProposedAction()
-                                    root.acceptDroppedUrls(droppedUrls)
-                                }
-                            }
-                        }
-
-
-                    }
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 236
-                    radius: 15
-                    color: "#101722"
-                    border.color: "#26394A"
-                    border.width: 1
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 17
-                        spacing: 10
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 9
-                            Rectangle {
-                                Layout.preferredWidth: 27
-                                Layout.preferredHeight: 27
-                                radius: 8
-                                color: "#173543"
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "2"
-                                    color: "#65DDF2"
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                }
-                            }
-                            Text {
-                                text: "مجلد الهاتف"
-                                color: "#EAF0F8"
-                                font.pixelSize: 15
-                                font.bold: true
-                            }
-                            Item { Layout.fillWidth: true }
-                            Text {
-                                text: "الوجهة"
-                                color: "#71849A"
-                                font.pixelSize: 10
-                            }
-                        }
-
-                        Text {
-                            text: root.selectedFolderPaths.length > 0
-                                  ? "سيُحفظ كل مجلد باسمه الأصلي"
-                                  : "اسم المجلد الذي سيظهر داخل كافية نت"
-                            color: "#9AA9BC"
-                            font.pixelSize: 10
-                        }
-
-                        TextField {
-                            id: folderNameField
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 43
-                            visible: root.selectedFilePaths.length > 0
-                            text: root.folderName
-                            placeholderText: "اسم المجلد الذي ستوضع بداخله الملفات"
-                            selectByMouse: true
-                            color: "#FFFFFF"
-                            selectionColor: "#187F70"
-                            selectedTextColor: "#FFFFFF"
-                            font.pixelSize: 12
-                            onTextEdited: root.folderName = text
-                            background: Rectangle {
-                                radius: 8
-                                color: "#090F17"
-                                border.color: folderNameField.activeFocus ? "#35D6B4" : "#2A3A4D"
-                                border.width: 1
-                            }
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 40
-                            radius: 8
-                            color: "#0C211B"
-                            border.color: "#285642"
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 11
-                                anchors.rightMargin: 11
-                                spacing: 7
-                                Text {
-                                    text: "مسار الحفظ"
-                                    color: "#83A99A"
-                                    font.pixelSize: 10
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: root.selectedFolderPaths.length > 0 && root.selectedFilePaths.length === 0
-                                          ? "/sdcard/كافية نت/ (كل مجلد باسمه)"
-                                          : root.selectedFolderPaths.length > 0
-                                            ? "/sdcard/كافية نت/ (مجلدات بأسمائها + ملفات داخل " + root.folderName.trim() + ")"
-                                            : "/sdcard/كافية نت/" + (root.folderName.trim().length > 0 ? root.folderName.trim() : "اسم المجلد")
-                                    color: "#56DDA4"
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                    elide: Text.ElideMiddle
-                                    horizontalAlignment: Text.AlignRight
-                                }
-                            }
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: root.selectedDevicesSummary()
-                            color: root.selectedAndroidRows().length > 0 ? "#6BDDAE" : "#E5B86C"
-                            font.pixelSize: 10
-                            wrapMode: Text.Wrap
-                        }
-                    }
-                }
-            }
-
-            // Start action and status
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 70
-                radius: 13
-                color: "#101722"
-                border.color: "#26394A"
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.margins: 12
-                    spacing: 12
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 3
-                        Text {
-                            text: root.statusText
-                            color: "#D4DFEC"
-                            font.pixelSize: 11
-                            wrapMode: Text.Wrap
-                        }
-                        Text {
-                            visible: root.hasSelectedUsb()
-                            text: "تنبيه: أزل تحديد الفلاشات؛ هذه العملية مخصصة لهواتف Android."
-                            color: "#F0A36B"
-                            font.pixelSize: 10
-                        }
-                    }
-
-                    Button {
-                        id: startButton
-                        Layout.preferredWidth: 220
-                        Layout.preferredHeight: 44
-                        text: "بدء النسخ إلى الهاتف"
-                        enabled: Boolean(appController)
-                                 && root.selectedPaths.length > 0
-                                 && (root.selectedFilePaths.length === 0 || root.folderName.trim().length > 0)
-                                 && root.selectedAndroidRows().length > 0
-                                 && !root.hasSelectedUsb()
-                        onClicked: {
-                            if (!appController)
-                                return
-                            var started = appController.startBreakCopySelection(
-                                root.selectedPaths, root.folderName
-                            )
-                            if (started) {
-                                // The operation model now owns this batch. Clear
-                                // the drop area so the next batch starts cleanly.
-                                root.selectedPaths = []
-                                root.selectedFilePaths = []
-                                root.selectedFolderPaths = []
-                                root.sourcePath = ""
-                                root.folderName = ""
-                                root.statusText = "بدأ نسخ العناصر بالتتابع. تابع حالة النقل في سجل العمليات أدناه."
-                            }
-                        }
-                        background: Rectangle {
-                            radius: 9
-                            color: !startButton.enabled ? "#26333D"
-                                  : startButton.down ? "#14775D" : "#17654F"
-                            border.color: !startButton.enabled ? "#3A4854" : "#36A783"
-                            border.width: 1
-                        }
-                        contentItem: Text {
-                            text: startButton.text
-                            color: startButton.enabled ? "#F1FFF8" : "#8A9AA8"
-                            font.pixelSize: 11
-                            font.bold: true
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-                }
-            }
-
-            // Independent progress history for this feature
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: 2
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    Text {
-                        text: "عمليات الاستراحة"
-                        color: "#EAF0F8"
-                        font.pixelSize: 14
-                        font.bold: true
-                    }
-                    Text {
-                        text: "(" + root.breakOperationRows().length + ")"
-                        color: "#6D8299"
-                        font.pixelSize: 11
-                    }
-                    Item { Layout.fillWidth: true }
-                    Text {
-                        text: "الحالة لكل هاتف"
-                        color: "#71849A"
-                        font.pixelSize: 10
-                    }
+                Text {
+                    text: "الاستراحة"
+                    color: "#FFFFFF"
+                    font.pixelSize: 23
+                    font.bold: true
                 }
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.max(
-                        116,
-                        Math.min(230, root.breakOperationRows().length * 88 + 18)
-                    )
-                    radius: 13
-                    color: "#0D141E"
-                    border.color: "#243447"
+                Text {
+                    text: "تجميع المجلدات والأفلام والحلقات ثم نسخها إلى الهاتف"
+                    color: "#7F8A9D"
+                    font.pixelSize: 11
+                }
+            }
+
+            Text {
+                text: root.selectedAndroidRows().length
+                      + " هاتف محدد  •  " + root.selectedPaths.length + " عنصر"
+                color: "#42D995"
+                font.pixelSize: 11
+                font.bold: true
+                horizontalAlignment: Text.AlignRight
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: "قائمة الاستراحة: " + root.selectedFolderPaths.length + " مجلدات"
+                  + " • " + root.selectedFilePaths.length + " ملفات منفردة"
+                  + " • " + root.breakOperationRows().length + " عملية نسخ مسجلة"
+            color: "#77869B"
+            font.pixelSize: 10
+        }
+
+        // Summary cards follow the same layout rhythm and visual style as the
+        // Transfer History summary cards, but retain Break Window-specific data.
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 82
+            spacing: 10
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 12
+                color: "#111722"
+                border.width: 1
+                border.color: "#28516A"
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 4
+                    Text { text: "إجمالي العناصر"; color: "#91A7B4"; font.pixelSize: 10 }
+                    Text {
+                        text: root.selectedPaths.length
+                        color: "#67C7F2"
+                        font.pixelSize: 23
+                        font.bold: true
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 12
+                color: "#111722"
+                border.width: 1
+                border.color: "#245C49"
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 4
+                    Text { text: "المجلدات"; color: "#91A29E"; font.pixelSize: 10 }
+                    Text {
+                        text: root.selectedFolderPaths.length
+                        color: "#42D995"
+                        font.pixelSize: 23
+                        font.bold: true
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 12
+                color: "#111722"
+                border.width: 1
+                border.color: "#28516A"
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 4
+                    Text { text: "الملفات"; color: "#91A7B4"; font.pixelSize: 10 }
+                    Text {
+                        text: root.selectedFilePaths.length
+                        color: "#67C7F2"
+                        font.pixelSize: 23
+                        font.bold: true
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 12
+                color: "#111722"
+                border.width: 1
+                border.color: "#245C49"
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 4
+                    Text { text: "هواتف محددة"; color: "#91A29E"; font.pixelSize: 10 }
+                    Text {
+                        text: root.selectedAndroidRows().length
+                        color: "#42D995"
+                        font.pixelSize: 23
+                        font.bold: true
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 12
+                color: "#111722"
+                border.width: 1
+                border.color: "#765A2B"
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 4
+                    Text { text: "عمليات نشطة"; color: "#B7A58A"; font.pixelSize: 10 }
+                    Text {
+                        text: root.breakOperationCount("active")
+                        color: "#FFC56E"
+                        font.pixelSize: 23
+                        font.bold: true
+                    }
+                }
+            }
+        }
+
+        // Mirrored split-panel structure of Transfer History. The operations
+        // panel occupies the former left-side drop/source position; the source
+        // drop target and destination controls live in the right-side panel.
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 260
+            spacing: 12
+
+            Rectangle {
+                objectName: "breakWindowOperationsPanel"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 1
+                radius: 12
+                color: "#0E141E"
+                border.width: 1
+                border.color: "#263548"
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "حالة الأجهزة والعمليات"
+                        color: "#00D9FF"
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "متابعة النسخ لكل هاتف وإلغاء العملية عند الحاجة"
+                        color: "#77869B"
+                        font.pixelSize: 10
+                    }
+
                     ListView {
                         id: breakOperationsList
-                        anchors.fill: parent
-                        anchors.margins: 9
+                        objectName: "breakWindowOperationsList"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
                         clip: true
                         spacing: 7
                         model: root.breakOperationRows()
+                        boundsBehavior: Flickable.StopAtBounds
+                        reuseItems: true
+
+                        ScrollBar.vertical: ScrollBar {
+                            policy: ScrollBar.AsNeeded
+                            width: 9
+                        }
 
                         delegate: Rectangle {
                             required property var modelData
                             width: breakOperationsList.width
                             height: 78
                             radius: 9
-                            color: "#131E2A"
-                            border.color: "#293B4E"
+                            color: "#111722"
                             border.width: 1
+                            border.color: root.statusColor(
+                                modelData.status, Boolean(modelData.error)
+                            )
 
-                            ColumnLayout {
+                            RowLayout {
                                 anchors.fill: parent
-                                anchors.margins: 9
-                                spacing: 4
+                                anchors.margins: 10
+                                spacing: 9
 
-                                RowLayout {
+                                ColumnLayout {
                                     Layout.fillWidth: true
-                                    spacing: 8
+                                    spacing: 4
+
                                     Text {
                                         Layout.fillWidth: true
                                         text: String(modelData.game || "مجلد الاستراحة")
                                               + "  •  "
                                               + String(modelData.model || modelData.serial || "")
-                                        color: "#E0E8F2"
-                                        font.pixelSize: 10
+                                        color: "#EDF3FA"
+                                        font.pixelSize: 11
                                         font.bold: true
-                                        elide: Text.ElideMiddle
+                                        elide: Text.ElideRight
                                     }
-                                }
 
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelData.error
@@ -581,17 +448,38 @@ Item {
                                                 : String(modelData.status || modelData.operation || "")
                                                   + " • " + String(modelData.speed || "0 B/s")
                                                   + " • ETA " + String(modelData.eta || "--")
-                                        color: modelData.error ? "#F0A36B" : "#91A2B8"
+                                        color: modelData.error ? "#F0A36B" : "#8996AA"
                                         font.pixelSize: 9
                                         elide: Text.ElideRight
                                     }
+                                }
+
+                                ColumnLayout {
+                                    Layout.preferredWidth: 72
+                                    spacing: 4
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: String(modelData.status || "انتظار")
+                                        color: root.statusColor(
+                                            modelData.status, Boolean(modelData.error)
+                                        )
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.Wrap
+                                    }
+
                                     Button {
                                         visible: !Boolean(modelData.completed)
+                                        Layout.fillWidth: true
                                         Layout.preferredHeight: 25
                                         text: "إلغاء"
                                         onClicked: {
                                             if (appController)
-                                                appController.cancelDevice(String(modelData.serial || ""))
+                                                appController.cancelDevice(
+                                                    String(modelData.serial || "")
+                                                )
                                         }
                                         background: Rectangle {
                                             radius: 6
@@ -612,30 +500,323 @@ Item {
                     }
 
                     Text {
-                        anchors.centerIn: parent
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
                         visible: root.breakOperationRows().length === 0
-                        text: "لا توجد عمليات بعد — ستظهر هنا حالة النقل عند بدء النسخ."
-                        color: "#71849A"
-                        font.pixelSize: 11
+                        text: "لا توجد عمليات بعد — ستظهر هنا حالة كل هاتف عند بدء النسخ."
+                        color: "#6E7A8E"
+                        font.pixelSize: 12
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
                     }
                 }
             }
 
-            Text {
+            Rectangle {
+                objectName: "breakWindowSourcePanel"
                 Layout.fillWidth: true
-                text: "يُنشأ مجلد «كافية نت» تلقائياً. يستخدم النقل ADB --sync لدمج الملفات دون حذف ملفات الهاتف الإضافية الموجودة داخل الوجهة."
-                color: "#71849A"
-                font.pixelSize: 10
-                wrapMode: Text.Wrap
+                Layout.fillHeight: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 1
+                radius: 12
+                color: "#0E141E"
+                border.width: 1
+                border.color: "#285642"
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "الملفات والمجلدات والوجهة"
+                            color: "#42D995"
+                            font.pixelSize: 13
+                            font.bold: true
+                        }
+
+                        Text {
+                            text: "المصدر"
+                            color: "#77869B"
+                            font.pixelSize: 10
+                        }
+                    }
+
+                    TextField {
+                        id: sourceField
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 38
+                        readOnly: true
+                        text: root.sourcePath
+                        placeholderText: "العناصر التي أسقطتها هنا"
+                        color: "#DCE5F1"
+                        font.pixelSize: 10
+                        selectByMouse: true
+                        background: Rectangle {
+                            radius: 8
+                            color: "#090F17"
+                            border.color: sourceField.activeFocus ? "#3A9AB0" : "#2A3A4D"
+                            border.width: 1
+                        }
+                    }
+
+                    Rectangle {
+                        id: dropTarget
+                        objectName: "breakWindowDropTarget"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 112
+                        radius: 11
+                        color: dropArea.containsDrag ? "#153D39" : "#0C1823"
+                        border.color: dropArea.containsDrag ? "#43D7AE" : "#2F7185"
+                        border.width: dropArea.containsDrag ? 2 : 1
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 6
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.elevatedDrag
+                                      ? "اسحب الملفات أو المجلدات وأفلتها هنا"
+                                      : (dropArea.containsDrag
+                                         ? "أفلت الملفات والمجلدات هنا"
+                                         : "اسحب الملفات أو المجلدات وأفلتها هنا")
+                                color: dropArea.containsDrag ? "#8FFFE0" : "#DDF8FF"
+                                font.pixelSize: 13
+                                font.bold: true
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.elevatedDrag
+                                      ? (appController && appController.elevatedDropAvailable
+                                         ? "استقبال Windows مفعّل مع تشغيل التطبيق كمسؤول"
+                                         : "تعذر تهيئة استقبال السحب في وضع المسؤول")
+                                      : "يمكن إسقاط عدة ملفات ومجلدات من مستكشف Windows أو مجلد شبكة"
+                                color: root.elevatedDrag
+                                       ? (appController && appController.elevatedDropAvailable
+                                          ? "#56DDA4" : "#F0A36B")
+                                       : "#8191A6"
+                                font.pixelSize: 10
+                                wrapMode: Text.Wrap
+                                horizontalAlignment: Text.AlignHCenter
+                            }
+                        }
+
+                        // Qt OLE DropArea is used for standard launches only.
+                        // Elevated launches use the window-scoped WM_DROPFILES
+                        // bridge so Explorer does not have to cross the UIPI
+                        // boundary through Qt's IDropTarget registration.
+                        DropArea {
+                            id: dropArea
+                            anchors.fill: parent
+                            enabled: !root.elevatedDrag
+                            onDropped: function(drop) {
+                                if (!drop.hasUrls) {
+                                    drop.accepted = false
+                                    root.statusText = "اسحب ملفات أو مجلدات من مستكشف Windows."
+                                    return
+                                }
+                                var droppedUrls = []
+                                for (var i = 0; i < drop.urls.length; ++i)
+                                    droppedUrls.push(String(drop.urls[i]))
+                                drop.acceptProposedAction()
+                                root.acceptDroppedUrls(droppedUrls)
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.selectedFolderPaths.length > 0
+                              ? "سيُحفظ كل مجلد باسمه الأصلي داخل كافية نت"
+                              : "اسم المجلد الذي ستوضع بداخله الملفات المنفردة"
+                        color: "#9AA9BC"
+                        font.pixelSize: 10
+                    }
+
+                    TextField {
+                        id: folderNameField
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 38
+                        visible: root.selectedFilePaths.length > 0
+                        text: root.folderName
+                        placeholderText: "اسم مجلد الملفات"
+                        selectByMouse: true
+                        color: "#FFFFFF"
+                        selectionColor: "#187F70"
+                        selectedTextColor: "#FFFFFF"
+                        font.pixelSize: 11
+                        onTextEdited: root.folderName = text
+                        background: Rectangle {
+                            radius: 8
+                            color: "#090F17"
+                            border.color: folderNameField.activeFocus ? "#35D6B4" : "#2A3A4D"
+                            border.width: 1
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        radius: 8
+                        color: "#0C211B"
+                        border.color: "#285642"
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 7
+                            Text {
+                                text: "مسار الحفظ"
+                                color: "#83A99A"
+                                font.pixelSize: 10
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.selectedFolderPaths.length > 0
+                                      && root.selectedFilePaths.length === 0
+                                      ? "/sdcard/كافية نت/ (كل مجلد باسمه)"
+                                      : root.selectedFolderPaths.length > 0
+                                        ? "/sdcard/كافية نت/ (مجلدات بأسمائها + ملفات داخل "
+                                          + root.folderName.trim() + ")"
+                                        : "/sdcard/كافية نت/"
+                                          + (root.folderName.trim().length > 0
+                                             ? root.folderName.trim() : "اسم المجلد")
+                                color: "#56DDA4"
+                                font.pixelSize: 10
+                                font.bold: true
+                                elide: Text.ElideMiddle
+                                horizontalAlignment: Text.AlignRight
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.selectedDevicesSummary()
+                        color: root.selectedAndroidRows().length > 0 ? "#6BDDAE" : "#E5B86C"
+                        font.pixelSize: 10
+                        wrapMode: Text.Wrap
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: root.hasSelectedUsb()
+                        text: "تنبيه: أزل تحديد الفلاشات؛ هذه العملية مخصصة لهواتف Android."
+                        color: "#F0A36B"
+                        font.pixelSize: 10
+                        wrapMode: Text.Wrap
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.statusText
+                            color: "#D4DFEC"
+                            font.pixelSize: 10
+                            wrapMode: Text.Wrap
+                        }
+
+                        Button {
+                            id: startButton
+                            Layout.preferredWidth: 160
+                            Layout.preferredHeight: 40
+                            text: "بدء النسخ إلى الهاتف"
+                            enabled: Boolean(appController)
+                                     && root.selectedPaths.length > 0
+                                     && (root.selectedFilePaths.length === 0
+                                         || root.folderName.trim().length > 0)
+                                     && root.selectedAndroidRows().length > 0
+                                     && !root.hasSelectedUsb()
+                            onClicked: {
+                                if (!appController)
+                                    return
+                                var started = appController.startBreakCopySelection(
+                                    root.selectedPaths, root.folderName
+                                )
+                                if (started) {
+                                    root.selectedPaths = []
+                                    root.selectedFilePaths = []
+                                    root.selectedFolderPaths = []
+                                    root.sourcePath = ""
+                                    root.folderName = ""
+                                    root.statusText = "بدأ نسخ العناصر بالتتابع. تابع حالة النقل في لوحة الأجهزة والعمليات."
+                                }
+                            }
+                            background: Rectangle {
+                                radius: 9
+                                color: !startButton.enabled ? "#26333D"
+                                      : startButton.down ? "#14775D" : "#17654F"
+                                border.color: !startButton.enabled ? "#3A4854" : "#36A783"
+                                border.width: 1
+                            }
+                            contentItem: Text {
+                                text: startButton.text
+                                color: startButton.enabled ? "#F1FFF8" : "#8A9AA8"
+                                font.pixelSize: 10
+                                font.bold: true
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                    }
+                }
             }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: "يُنشأ مجلد «كافية نت» تلقائياً. يستخدم النقل ADB --sync لدمج الملفات دون حذف ملفات الهاتف الإضافية الموجودة داخل الوجهة."
+            color: "#71849A"
+            font.pixelSize: 10
+            wrapMode: Text.Wrap
         }
     }
 
     Connections {
         target: appController
+
         function onMessageChanged(message) {
             if (message)
                 root.statusText = String(message)
         }
+
+        function onBreakMediaDropReceived(paths) {
+            root.acceptDroppedUrls(paths || [])
+        }
+
+        function onElevatedDropAvailableChanged(available) {
+            if (root.elevatedDrag && !available)
+                root.statusText = "تعذر تهيئة استقبال السحب والإفلات في وضع المسؤول."
+        }
+    }
+
+    Component.onCompleted: root.scheduleNativeDropBounds()
+    Component.onDestruction: {
+        if (appController && root.elevatedDrag)
+            appController.setBreakDropTargetRect(0, 0, 0, 0, false)
+    }
+    onVisibleChanged: root.scheduleNativeDropBounds()
+    onWidthChanged: root.scheduleNativeDropBounds()
+    onHeightChanged: root.scheduleNativeDropBounds()
+
+    Connections {
+        target: dropTarget
+        function onXChanged() { root.scheduleNativeDropBounds() }
+        function onYChanged() { root.scheduleNativeDropBounds() }
+        function onWidthChanged() { root.scheduleNativeDropBounds() }
+        function onHeightChanged() { root.scheduleNativeDropBounds() }
     }
 }
