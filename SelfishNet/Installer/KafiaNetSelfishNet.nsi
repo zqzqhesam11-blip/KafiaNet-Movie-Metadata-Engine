@@ -8,6 +8,9 @@ Unicode true
 !ifndef STARTUP_SCRIPT
   !error "STARTUP_SCRIPT must point to KafiaNetStartup.ps1."
 !endif
+!ifndef SERVICE_SCRIPT
+  !error "SERVICE_SCRIPT must point to KafiaNetService.ps1."
+!endif
 !ifndef README_PATH
   !error "README_PATH must point to SelfishNet README.md."
 !endif
@@ -50,6 +53,7 @@ Section "KafiaNet SelfishNet" SEC_MAIN
   SetOutPath "$INSTDIR"
   File /r "${APP_DIR}\*.*"
   File /oname=KafiaNetStartup.ps1 "${STARTUP_SCRIPT}"
+  File /oname=KafiaNetService.ps1 "${SERVICE_SCRIPT}"
   File /oname=README.md "${README_PATH}"
   File /oname=SOURCE-NOTES.md "${SOURCE_NOTES_PATH}"
 
@@ -70,12 +74,29 @@ Section "KafiaNet SelfishNet" SEC_MAIN
   DetailPrint "Registering a per-user logon task..."
   ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\KafiaNetStartup.ps1" -Mode Install -Executable "$INSTDIR\KafiaNetSelfishNet.exe"' $0
   ${If} $0 != 0
-    MessageBox MB_ICONEXCLAMATION|MB_OK "The program was installed, but the automatic logon task could not be registered. Run the startup helper from the installation folder as Administrator to retry."
+    MessageBox MB_ICONSTOP|MB_OK "Could not register the SelfishNet logon task. Setup will stop."
+    Abort
+  ${EndIf}
+
+  DetailPrint "Installing the independent Windows packet-engine service..."
+  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\KafiaNetService.ps1" -Mode Install -Executable "$INSTDIR\KafiaNetSelfishNetService.exe"' $0
+  ${If} $0 != 0
+    ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\KafiaNetService.ps1" -Mode Remove'
+    ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\KafiaNetStartup.ps1" -Mode Remove'
+    MessageBox MB_ICONSTOP|MB_OK "Could not install the KafiaNet background engine service. Setup will stop."
+    Abort
   ${EndIf}
 SectionEnd
 
 Section "Uninstall"
   SetShellVarContext all
+  IfFileExists "$INSTDIR\KafiaNetService.ps1" removeService removeServiceDone
+  removeService:
+    ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\KafiaNetService.ps1" -Mode Remove' $0
+    ${If} $0 != 0
+      MessageBox MB_ICONEXCLAMATION|MB_OK "The background engine service could not be removed automatically. Remove KafiaNetSelfishNetEngine from Windows Services before deleting the installation folder."
+    ${EndIf}
+  removeServiceDone:
   IfFileExists "$INSTDIR\KafiaNetStartup.ps1" removeTask removeTaskDone
   removeTask:
     ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\KafiaNetStartup.ps1" -Mode Remove'
