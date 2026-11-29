@@ -26,6 +26,11 @@ namespace SelfishNet
 
         private CPcapNet pcapredirect;
 
+        private Task arpListenerTask;
+        private Task discoveryTask;
+        private Task redirectorTask;
+        private readonly Action<string> errorReporter;
+
         private readonly object accessPolicySync = new object();
 
         private HashSet<string> allowedIpv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -56,8 +61,9 @@ namespace SelfishNet
 
         public byte[] broadcastMac;
 
-        public CArp(NetworkInterface networkInterface, PcList pclist)
+        public CArp(NetworkInterface networkInterface, PcList pclist, Action<string> errorHandler = null)
         {
+            errorReporter = errorHandler;
             pcList = pclist;
             this.networkInterface = networkInterface;
             int num = 0;
@@ -100,6 +106,17 @@ namespace SelfishNet
             isListeningArp = false;
             isDiscovering = false;
             isRedirecting = false;
+        }
+
+        private void ReportError(string message)
+        {
+            if (errorReporter != null)
+            {
+                errorReporter(message);
+                return;
+            }
+
+            MessageBox.Show(message, "SelfishNet", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         /// <summary>
@@ -148,7 +165,7 @@ namespace SelfishNet
                 return device.redirect;
             }
         }
-        private async void arpListener()
+        private async Task arpListener()
         {
             byte[] numArray = null;
             packet_headers packetHeader = null;
@@ -241,7 +258,7 @@ namespace SelfishNet
             }
         }
 
-        private async void Discoverer()
+        private async Task Discoverer()
         {
             int num;
             int num1;
@@ -371,7 +388,7 @@ namespace SelfishNet
             }
             else
             {
-                MessageBox.Show(str);
+                ReportError(string.IsNullOrWhiteSpace(str) ? "Could not open the selected network adapter for ARP discovery." : str);
             }
         }
 
@@ -468,29 +485,52 @@ namespace SelfishNet
             }
             else
             {
-                MessageBox.Show("no router found to redirect packet");
+                ReportError("No gateway was found on the selected network adapter.");
                 isRedirecting = false;
+            }
+        }
+
+        private static void WaitForLoop(Task task)
+        {
+            if (task == null)
+            {
+                return;
+            }
+
+            try
+            {
+                task.Wait(TimeSpan.FromSeconds(3));
+            }
+            catch (AggregateException)
+            {
+                // A stopped capture loop may complete with a native-driver error.
             }
         }
 
         private void _007ECArp()
         {
-            if (isDiscovering)
+            isDiscovering = false;
+            isListeningArp = false;
+            isRedirecting = false;
+
+            WaitForLoop(discoveryTask);
+            WaitForLoop(arpListenerTask);
+            WaitForLoop(redirectorTask);
+
+            if (pcaparp != null && pcaparp.nicHandle != IntPtr.Zero)
             {
-                isDiscovering = false;
-                //discovererThreadTerminated.WaitOne();
+                try { completeUnspoof(); }
+                catch (Exception ex) { ReportError("Could not restore ARP entries during shutdown: " + ex.Message); }
             }
-            if (isListeningArp)
+
+            if (pcaparp != null && pcaparp.nicHandle != IntPtr.Zero)
             {
-                isListeningArp = false;
-                //arpListenerThreadTerminated.WaitOne();
+                pcaparp.pcapnet_close();
             }
-            if (isRedirecting)
+            if (pcapredirect != null && pcapredirect.nicHandle != IntPtr.Zero)
             {
-                isRedirecting = false;
-                //redirectorThreadTerminated.WaitOne();
+                pcapredirect.pcapnet_close();
             }
-            completeUnspoof();
         }
 
         public void Spoof(IPAddress ip1, IPAddress ip2)
@@ -515,7 +555,7 @@ namespace SelfishNet
             string str = null;
             if (pcaparp.nicHandle == IntPtr.Zero && !pcaparp.pcapnet_openLive(networkInterface.Id, 65535, 0, 1, str))
             {
-                MessageBox.Show(str);
+                ReportError(string.IsNullOrWhiteSpace(str) ? "Could not open the selected network adapter for ARP listening." : str);
                 return -1;
             }
             if (!isDiscovering)
@@ -524,9 +564,11 @@ namespace SelfishNet
                 //Thread thread = new Thread(new ThreadStart(discoverer));
                 //discoveringThread = thread;
                 //thread.Start();
-                var task = new Task(() => Discoverer(),
-                    TaskCreationOptions.LongRunning);
-                task.Start();
+                discoveryTask = Task.Factory.StartNew(
+                    () => Discoverer(),
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default).Unwrap();
             }
             return 0;
         }
@@ -536,7 +578,7 @@ namespace SelfishNet
             string str = null;
             if (pcaparp.nicHandle == IntPtr.Zero && !pcaparp.pcapnet_openLive(networkInterface.Id, 65535, 0, 1, str))
             {
-                MessageBox.Show(str);
+                ReportError(string.IsNullOrWhiteSpace(str) ? "Could not open the selected network adapter for packet forwarding." : str);
                 return -1;
             }
             if (pcaparp.pcapnet_setFilter("arp", uint.MaxValue) != 0)
@@ -550,8 +592,11 @@ namespace SelfishNet
                 //arpListenerThread = thread;
                 //thread.Start();
 
-                var task = new Task(() => arpListener(), TaskCreationOptions.LongRunning);
-                task.Start();
+                arpListenerTask = Task.Factory.StartNew(
+                    () => arpListener(),
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default).Unwrap();
             }
             return 0;
         }
@@ -561,7 +606,7 @@ namespace SelfishNet
             string str = null;
             if (pcapredirect.nicHandle == IntPtr.Zero && !pcapredirect.pcapnet_openLive(networkInterface.Id, 65535, 0, 1, str))
             {
-                MessageBox.Show(str);
+                ReportError(string.IsNullOrWhiteSpace(str) ? "Could not open the selected network adapter for packet capture." : str);
                 return -1;
             }
             if (pcapredirect.pcapnet_setFilter("ip", uint.MaxValue) != 0) // review
@@ -575,8 +620,11 @@ namespace SelfishNet
                 //redirectorThread = thread;
                 //thread.Start();
 
-                var task = new Task(() => redirector(), TaskCreationOptions.LongRunning);
-                task.Start();
+                redirectorTask = Task.Factory.StartNew(
+                    redirector,
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default);
             }
             return 0;
         }
