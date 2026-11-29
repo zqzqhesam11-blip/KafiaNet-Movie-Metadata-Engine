@@ -5,7 +5,7 @@
     <ProjectGuid>{B2E7E08B-DB99-4DD9-9C17-0AAE55F8EDCA}</ProjectGuid>
     <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
     <Platform Condition=" '$(Platform)' == '' ">x86</Platform>
-    <AssemblyName>SelfishNet1.0</AssemblyName>
+    <AssemblyName>KafiaNetSelfishNet</AssemblyName>
     <OutputType>WinExe</OutputType>
     <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
     <TargetFrameworkProfile />
