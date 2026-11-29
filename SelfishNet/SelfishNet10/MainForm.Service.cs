@@ -270,10 +270,46 @@ namespace SelfishNet
             if (showBlockedButton == null)
                 return;
 
-            int count = blockedDevicesForm == null || blockedDevicesForm.IsDisposed
-                ? 0
-                : blockedDevicesForm.DeviceCount;
+            int count = blockedDevicesForm != null && !blockedDevicesForm.IsDisposed
+                ? blockedDevicesForm.DeviceCount
+                : GetBlockedDeviceCountFromConfiguration();
             showBlockedButton.Text = "Blocked (" + count + ")";
+        }
+
+        private int GetBlockedDeviceCountFromConfiguration()
+        {
+            try
+            {
+                Dictionary<string, string> values = ReadServiceConfiguration();
+                if (!IsServiceConfigurationForSelectedNetwork(values))
+                    return 0;
+
+                HashSet<string> addresses = ReadServiceAddressSet(values, "BlockedIPv4", true);
+                string enabled;
+                bool allowlistEnabled = IsAllowlistModeEnabled &&
+                    values.TryGetValue("AllowlistEnabled", out enabled) && enabled == "1";
+
+                if (allowlistEnabled && pcs != null)
+                {
+                    lock (pcs.pclist.SyncRoot)
+                    {
+                        foreach (PC device in pcs.pclist)
+                        {
+                            if (device == null || device.ip == null || device.isGateway || device.isLocalPc)
+                                continue;
+                            string ipv4 = device.ip.ToString();
+                            if (!allowedIpv4.Contains(ipv4))
+                                addresses.Add(ipv4);
+                        }
+                    }
+                }
+
+                return addresses.Count;
+            }
+            catch
+            {
+                return 0;
+            }
         }
 
         private void ShowBlockedDevicesWindow()
