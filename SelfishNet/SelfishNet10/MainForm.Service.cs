@@ -246,22 +246,25 @@ namespace SelfishNet
             if (!TryNormalizeIpv4(ipv4, out normalized))
                 return false;
 
+            // In allowlist mode, membership in the allowlist is authoritative.
+            // This mirrors CArp.ShouldForward and prevents stale per-device Block
+            // records from hiding an address that the operator has just allowed.
+            if (IsAllowlistModeEnabled)
+                return !allowedIpv4.Contains(normalized);
+
             try
             {
                 Dictionary<string, string> values = ReadServiceConfiguration();
                 if (!IsServiceConfigurationForSelectedNetwork(values))
-                    return IsAllowlistModeEnabled && !allowedIpv4.Contains(normalized);
+                    return false;
 
                 HashSet<string> blocked = ReadServiceAddressSet(values, "BlockedIPv4", true);
-                if (blocked.Contains(normalized))
-                    return true;
-
-                return IsAllowlistModeEnabled && !allowedIpv4.Contains(normalized);
+                return blocked.Contains(normalized);
             }
             catch
             {
-                // An unreadable old service file must not hide a newly discovered client.
-                return IsAllowlistModeEnabled && !allowedIpv4.Contains(normalized);
+                // An unreadable service file must not hide clients in normal mode.
+                return false;
             }
         }
 
@@ -280,31 +283,32 @@ namespace SelfishNet
         {
             try
             {
+                if (IsAllowlistModeEnabled)
+                {
+                    HashSet<string> notAllowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (pcs != null)
+                    {
+                        lock (pcs.pclist.SyncRoot)
+                        {
+                            foreach (PC device in pcs.pclist)
+                            {
+                                if (device == null || device.ip == null || device.isGateway || device.isLocalPc)
+                                    continue;
+
+                                string ipv4 = device.ip.ToString();
+                                if (!allowedIpv4.Contains(ipv4))
+                                    notAllowed.Add(ipv4);
+                            }
+                        }
+                    }
+                    return notAllowed.Count;
+                }
+
                 Dictionary<string, string> values = ReadServiceConfiguration();
                 if (!IsServiceConfigurationForSelectedNetwork(values))
                     return 0;
 
-                HashSet<string> addresses = ReadServiceAddressSet(values, "BlockedIPv4", true);
-                string enabled;
-                bool allowlistEnabled = IsAllowlistModeEnabled &&
-                    values.TryGetValue("AllowlistEnabled", out enabled) && enabled == "1";
-
-                if (allowlistEnabled && pcs != null)
-                {
-                    lock (pcs.pclist.SyncRoot)
-                    {
-                        foreach (PC device in pcs.pclist)
-                        {
-                            if (device == null || device.ip == null || device.isGateway || device.isLocalPc)
-                                continue;
-                            string ipv4 = device.ip.ToString();
-                            if (!allowedIpv4.Contains(ipv4))
-                                addresses.Add(ipv4);
-                        }
-                    }
-                }
-
-                return addresses.Count;
+                return ReadServiceAddressSet(values, "BlockedIPv4", true).Count;
             }
             catch
             {
@@ -341,9 +345,13 @@ namespace SelfishNet
                 return;
 
             HashSet<string> blocked = ReadServiceAddressSet(values, "BlockedIPv4", true);
-            string enabled;
-            bool allowlistEnabled = IsAllowlistModeEnabled &&
-                values.TryGetValue("AllowlistEnabled", out enabled) && enabled == "1";
+            bool allowlistEnabled = IsAllowlistModeEnabled;
+
+            if (allowlistEnabled)
+            {
+                // Old per-device block records are ignored while allowlist mode is active.
+                blocked.RemoveWhere(address => allowedIpv4.Contains(address));
+            }
 
             if (pcs != null)
             {
@@ -355,8 +363,7 @@ namespace SelfishNet
                             continue;
 
                         string ipv4 = device.ip.ToString();
-                        if (blocked.Contains(ipv4) ||
-                            (allowlistEnabled && !allowedIpv4.Contains(ipv4)))
+                        if (allowlistEnabled ? !allowedIpv4.Contains(ipv4) : blocked.Contains(ipv4))
                             blockedDevicesForm.AddOrUpdateDevice(device, ipv4);
                     }
                 }
