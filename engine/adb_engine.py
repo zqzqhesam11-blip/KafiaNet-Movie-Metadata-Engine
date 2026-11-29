@@ -1088,7 +1088,6 @@ class ADBEngine(QObject):
             # captured and parsed, so neither LAN nor local HDD loses progress.
             stdout_chunks = []
             stderr_chunks = []
-            progress_stop = threading.Event()
             progress_lock = threading.Lock()
             start_time = time.monotonic()
             progress_state = {
@@ -1425,8 +1424,6 @@ class ADBEngine(QObject):
 
             # Drain both pipes while the real adb.exe process is running.
             return_code = process.wait()
-            progress_stop.set()
-            progress_thread.join(timeout=1.0)
             stdout_reader.join(timeout=2.0)
             stderr_reader.join(timeout=2.0)
 

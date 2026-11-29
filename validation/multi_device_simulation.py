@@ -3259,7 +3259,8 @@ def test_paths_and_ui():
     # Percentage must come from ADB's remote-file progress, not local disk reads.
     assert "self._require_native_transfer_progress" not in engine_source
     assert "target=monitor_adb_io" not in engine_source
-    assert "progress_thread.start()" not in engine_source
+    assert "progress_thread" not in engine_source
+    assert "progress_stop" not in engine_source
     assert "_local_file_for_remote_progress" in engine_source
     assert "native_file_progress_bytes" in engine_source
     assert "engine._require_native_transfer_progress" not in current
