@@ -330,7 +330,7 @@ Item {
                         }
 
                         Text {
-                            text: "اسم المجلد الذي سيظهر داخل KafiaNet"
+                            text: "اسم المجلد الذي سيظهر داخل كافية نت"
                             color: "#9AA9BC"
                             font.pixelSize: 10
                         }
@@ -373,7 +373,7 @@ Item {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: "/sdcard/KafiaNet/" + (root.folderName.trim().length > 0 ? root.folderName.trim() : "اسم المجلد")
+                                    text: "/sdcard/كافية نت/" + (root.folderName.trim().length > 0 ? root.folderName.trim() : "اسم المجلد")
                                     color: "#56DDA4"
                                     font.pixelSize: 11
                                     font.bold: true
@@ -534,7 +534,9 @@ Item {
                                         elide: Text.ElideMiddle
                                     }
                                     Text {
-                                        text: String(modelData.percent || 0) + "%"
+                                        text: Number(modelData.percent) >= 0
+                                              ? String(modelData.percent) + "%"
+                                              : "بانتظار نسبة ADB الفعلية"
                                         color: "#56DDA4"
                                         font.pixelSize: 10
                                         font.bold: true
@@ -546,6 +548,7 @@ Item {
                                     Layout.preferredHeight: 7
                                     from: 0
                                     to: 100
+                                    indeterminate: Number(modelData.percent) < 0
                                     value: Math.max(0, Math.min(100, Number(modelData.percent || 0)))
                                 }
 
@@ -554,7 +557,14 @@ Item {
                                     spacing: 8
                                     Text {
                                         Layout.fillWidth: true
-                                        text: String(modelData.error || modelData.status || modelData.operation || "")
+                                        text: modelData.error
+                                              ? String(modelData.error)
+                                              : Number(modelData.percent) < 0
+                                                ? "يجري النقل؛ لم تصل نسبة فعلية من ADB بعد"
+                                                  + " • " + String(modelData.status || modelData.operation || "")
+                                                : String(modelData.status || modelData.operation || "")
+                                                  + " • " + String(modelData.speed || "0 B/s")
+                                                  + " • ETA " + String(modelData.eta || "--")
                                         color: modelData.error ? "#F0A36B" : "#91A2B8"
                                         font.pixelSize: 9
                                         elide: Text.ElideRight
@@ -597,7 +607,7 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: "يُنشأ مجلد KafiaNet تلقائياً. يستخدم النقل ADB --sync لدمج الملفات دون حذف ملفات الهاتف الإضافية الموجودة داخل الوجهة."
+                text: "يُنشأ مجلد «كافية نت» تلقائياً. يستخدم النقل ADB --sync لدمج الملفات دون حذف ملفات الهاتف الإضافية الموجودة داخل الوجهة."
                 color: "#71849A"
                 font.pixelSize: 10
                 wrapMode: Text.Wrap
