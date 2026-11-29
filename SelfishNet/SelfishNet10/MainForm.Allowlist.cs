@@ -23,6 +23,11 @@ namespace SelfishNet
         private Label allowlistStatusLabel;
         private ToolTip allowlistToolTip;
         private bool loadingAllowlistSettings;
+        private TableLayoutPanel mainLayoutPanel;
+        private ToolStripButton blockSelectedButton;
+        private ToolStripButton showBlockedButton;
+        private ToolStripButton hideApplicationButton;
+        private BlockedDevicesForm blockedDevicesForm;
 
         private bool IsAllowlistModeEnabled
         {
@@ -43,8 +48,8 @@ namespace SelfishNet
         private void InitializeAllowlistControls()
         {
             allowlistPanel = new Panel();
-            allowlistPanel.Dock = DockStyle.Top;
-            allowlistPanel.Height = 64;
+            allowlistPanel.Dock = DockStyle.Fill;
+            allowlistPanel.Margin = Padding.Empty;
             allowlistPanel.Padding = new Padding(6);
             allowlistPanel.BackColor = SystemColors.Control;
 
@@ -94,11 +99,61 @@ namespace SelfishNet
             allowlistPanel.Controls.Add(changePasswordButton);
             allowlistPanel.Controls.Add(allowlistStatusLabel);
 
+            blockSelectedButton = new ToolStripButton("Block selected");
+            blockSelectedButton.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            blockSelectedButton.ToolTipText = "Move the selected allowed device to the blocked list";
+            blockSelectedButton.Click += blockSelectedButton_Click;
+
+            showBlockedButton = new ToolStripButton("Blocked (0)");
+            showBlockedButton.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            showBlockedButton.Alignment = ToolStripItemAlignment.Right;
+            showBlockedButton.ToolTipText = "Open the separate list of blocked devices";
+            showBlockedButton.Click += showBlockedButton_Click;
+
+            hideApplicationButton = new ToolStripButton("Hide");
+            hideApplicationButton.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            hideApplicationButton.Alignment = ToolStripItemAlignment.Right;
+            hideApplicationButton.ToolTipText =
+                "Hide the application completely. Restore with Ctrl + Alt + Shift + F9 and enter the unlock password.";
+            hideApplicationButton.Click += hideApplicationButton_Click;
+
+            this.toolStrip1.Items.Add(new ToolStripSeparator());
+            this.toolStrip1.Items.Add(blockSelectedButton);
+            this.toolStrip1.Items.Add(showBlockedButton);
+            this.toolStrip1.Items.Add(hideApplicationButton);
+
+            // The Block column is replaced by a separate blocked-devices window.
+            this.ColBlock.Visible = false;
+            this.ViewMenuBlock.Visible = false;
             this.treeGridView1.DataError += treeGridView1_DataError;
-            this.Controls.Add(allowlistPanel);
-            this.Controls.SetChildIndex(this.toolStrip1, 0);
-            this.Controls.SetChildIndex(allowlistPanel, 1);
-            this.Controls.SetChildIndex(this.treeGridView1, 2);
+
+            // Put each docked control in its own row. This prevents the allowlist
+            // panel from covering the top rows of the device grid.
+            this.Controls.Remove(this.toolStrip1);
+            this.Controls.Remove(this.treeGridView1);
+
+            mainLayoutPanel = new TableLayoutPanel();
+            mainLayoutPanel.Dock = DockStyle.Fill;
+            mainLayoutPanel.Margin = Padding.Empty;
+            mainLayoutPanel.Padding = Padding.Empty;
+            mainLayoutPanel.ColumnCount = 1;
+            mainLayoutPanel.RowCount = 3;
+            mainLayoutPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 39F));
+            mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 64F));
+            mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            this.toolStrip1.Dock = DockStyle.Fill;
+            this.toolStrip1.Margin = Padding.Empty;
+            allowlistPanel.Margin = Padding.Empty;
+            this.treeGridView1.Dock = DockStyle.Fill;
+            this.treeGridView1.Margin = Padding.Empty;
+
+            mainLayoutPanel.Controls.Add(this.toolStrip1, 0, 0);
+            mainLayoutPanel.Controls.Add(allowlistPanel, 0, 1);
+            mainLayoutPanel.Controls.Add(this.treeGridView1, 0, 2);
+            this.Controls.Add(mainLayoutPanel);
+            mainLayoutPanel.BringToFront();
         }
 
         private void LoadAllowlistSettings()
