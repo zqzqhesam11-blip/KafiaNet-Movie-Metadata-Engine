@@ -3332,7 +3332,20 @@ def test_paths_and_ui():
     assert 'def startBreakCopySelection(self, source_paths, folder_name)' in current
     assert "def chooseBreakMediaSelection(self)" not in current
     assert "def _pick_multiple_folders_native_windows(" not in current
-    assert "import ctypes" not in current
+    # ctypes is required only for the HWND client-coordinate conversion
+    # used by the elevated Explorer drop bridge, not for native file picking.
+    assert "import ctypes" in current
+    drop_mapping_start = current.index("def setBreakDropTargetRect")
+    drop_mapping_end = current.index("def __init__(self):", drop_mapping_start)
+    drop_mapping = current[drop_mapping_start:drop_mapping_end]
+    ctypes_usage = [
+        line.strip() for line in current.splitlines() if "ctypes." in line
+    ]
+    assert ctypes_usage and all(line in drop_mapping for line in ctypes_usage)
+    assert 'ctypes.WinDLL("user32", use_last_error=True)' in drop_mapping
+    assert "ScreenToClient" in drop_mapping
+    assert "mapToGlobal" in drop_mapping
+
     assert "DropArea {" in break_window_qml
     assert "drop.hasUrls" in break_window_qml
     assert "drop.urls" in break_window_qml
