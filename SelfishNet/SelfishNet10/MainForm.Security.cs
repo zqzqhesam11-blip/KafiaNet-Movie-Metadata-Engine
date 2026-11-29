@@ -13,6 +13,8 @@ namespace SelfishNet
     public partial class MainForm
     {
         private const int WmHotKey = 0x0312;
+        private const int WmNcLButtonDown = 0x00A1;
+        private const int HtCaption = 0x0002;
         private const int UnlockHotKeyId = 0x4B4E;
         private const uint ModAlt = 0x0001;
         private const uint ModControl = 0x0002;
@@ -63,6 +65,40 @@ namespace SelfishNet
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int message, IntPtr wParam, IntPtr lParam);
+
+        private void titleBar_MouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+                return;
+
+            ReleaseCapture();
+            SendMessage(Handle, WmNcLButtonDown, (IntPtr)HtCaption, IntPtr.Zero);
+        }
+
+        private void closeWindowButton_Click(object sender, EventArgs e)
+        {
+            // The normal close path keeps the existing password confirmation.
+            Close();
+        }
+
+        private void minimizeWindowButton_Click(object sender, EventArgs e)
+        {
+            // A normal minimize remains available from the taskbar.
+            ShowInTaskbar = true;
+            WindowState = FormWindowState.Minimized;
+        }
+
+        private void hideWindowButton_Click(object sender, EventArgs e)
+        {
+            // Deliberate full hiding has no password prompt on this button.
+            HideWindowSecurely();
+        }
 
         protected override void OnHandleCreated(EventArgs e)
         {
