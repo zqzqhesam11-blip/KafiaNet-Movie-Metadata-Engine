@@ -40,6 +40,18 @@ def main():
         episode_folder = root / "Episode Source"
         episode_folder.mkdir()
         (episode_folder / "episode.mkv").write_bytes(b"video")
+        (episode_folder / "trailer.mp4").write_bytes(b"trailer")
+        file_plan = AppController._break_copy_file_batch_plan([
+            str(movie_file),
+            str(episode_folder / "trailer.mp4"),
+        ], "Selected Media")
+        assert [Path(item["source"]).name for item in file_plan] == [
+            "Film 2026.mkv", "trailer.mp4"
+        ]
+        assert all(
+            item["destination"] == "/sdcard/كافية نت/Selected Media"
+            for item in file_plan
+        )
         (episode_folder / "episode.srt").write_text("subtitle", encoding="utf-8")
         folder_sources, folder_destination = ADBEngine._adb_source_plan(
             episode_folder, "/sdcard/كافية نت/Season 1 Episode 3"
@@ -87,6 +99,16 @@ def main():
             pass
         else:
             raise AssertionError("Duplicate selected folders must be rejected.")
+
+        try:
+            AppController._break_copy_file_batch_plan([
+                str(movie_file),
+                str(movie_file),
+            ], "Selected Media")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Duplicate selected files must be rejected.")
 
         try:
             AppController._break_copy_batch_plan([
