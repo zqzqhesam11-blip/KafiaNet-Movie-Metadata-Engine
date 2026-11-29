@@ -13,6 +13,8 @@ import zipfile
 import logging
 import tempfile
 import subprocess
+import ctypes
+import uuid
 from logging.handlers import RotatingFileHandler
 from datetime import datetime
 from pathlib import Path
@@ -30,22 +32,10 @@ os.environ["QT_QUICK_CONTROLS_STYLE"] = "Fusion"
 
 from PySide6.QtCore import (
     QObject, Signal, Slot, Property, QTimer, QUrl,
-    QEvent, Qt, QDir, QPointF, QtMsgType, qInstallMessageHandler,
+    QEvent, Qt, QPointF, QtMsgType, qInstallMessageHandler,
 )
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
-from PySide6.QtWidgets import (
-    QApplication,
-    QFileDialog,
-    QDialog,
-    QVBoxLayout,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QListView,
-    QFileSystemModel,
-    QAbstractItemView,
-)
+from PySide6.QtWidgets import QApplication, QFileDialog
 from PySide6.QtQml import QQmlApplicationEngine
 
 
@@ -1485,206 +1475,269 @@ class AppController(QObject):
                 continue
         return str(Path.home())
 
-    @Slot(result=str)
-    def chooseBreakMediaFile(self):
-        """Open a native Windows picker; it can browse UNC shares and network shortcuts."""
+    @staticmethod
+    def _pick_multiple_folders_native_windows(title, start_directory, owner=None):
+        """Use the real Windows IFileOpenDialog in native multi-folder mode."""
+        if os.name != "nt":
+            raise OSError("اختيار عدة مجلدات يتطلب نافذة Windows الأصلية.")
+
+        class GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", ctypes.c_uint32),
+                ("Data2", ctypes.c_uint16),
+                ("Data3", ctypes.c_uint16),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        def guid(value):
+            return GUID.from_buffer_copy(uuid.UUID(value).bytes_le)
+
+        def call_com(interface, index, result_type, argument_types, *arguments):
+            table = ctypes.cast(
+                interface,
+                ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
+            ).contents
+            function_type = ctypes.WINFUNCTYPE(
+                result_type, ctypes.c_void_p, *argument_types
+            )
+            function = function_type(table[index])
+            return function(interface, *arguments)
+
+        def check_hresult(result, operation):
+            if int(result) < 0:
+                raise OSError(
+                    operation + " فشل برمز HRESULT "
+                    + hex(ctypes.c_uint32(result).value)
+                )
+
+        ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        ole32.CoUninitialize.argtypes = []
+        ole32.CoCreateInstance.argtypes = [
+            ctypes.POINTER(GUID), ctypes.c_void_p, ctypes.c_uint32,
+            ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p),
+        ]
+        ole32.CoCreateInstance.restype = ctypes.c_long
+        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        ole32.CoTaskMemFree.restype = None
+
+        initialized = False
+        dialog = ctypes.c_void_p()
+        shell_folder = ctypes.c_void_p()
+        results = ctypes.c_void_p()
+        shell32.SHCreateItemFromParsingName.argtypes = [
+            ctypes.c_wchar_p, ctypes.c_void_p,
+            ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p),
+        ]
+        shell32.SHCreateItemFromParsingName.restype = ctypes.c_long
+
+        try:
+            init_result = int(ole32.CoInitializeEx(None, 0x2))
+            if init_result == -2147417850:
+                raise OSError(
+                    "نافذة اختيار المجلدات الأصلية تحتاج إلى Windows COM STA."
+                )
+            check_hresult(init_result, "تهيئة نافذة اختيار المجلدات")
+            initialized = True
+
+            clsid_file_open_dialog = guid(
+                "DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7"
+            )
+            iid_file_open_dialog = guid(
+                "D57C7288-D4AD-4768-BE02-9D969532D960"
+            )
+            iid_shell_item = guid(
+                "43826D1E-E718-42EE-BC55-A1E261C37BFE"
+            )
+
+            check_hresult(
+                ole32.CoCreateInstance(
+                    ctypes.byref(clsid_file_open_dialog),
+                    None,
+                    1,
+                    ctypes.byref(iid_file_open_dialog),
+                    ctypes.byref(dialog),
+                ),
+                "إنشاء نافذة Windows الأصلية",
+            )
+
+            # IFileDialog::GetOptions / SetOptions.
+            options = ctypes.c_uint32()
+            check_hresult(
+                call_com(
+                    dialog, 10, ctypes.c_long,
+                    [ctypes.POINTER(ctypes.c_uint32)],
+                    ctypes.byref(options),
+                ),
+                "قراءة خيارات نافذة Windows",
+            )
+            folder_flags = 0x20 | 0x200 | 0x40 | 0x800 | 0x8
+            check_hresult(
+                call_com(
+                    dialog, 9, ctypes.c_long, [ctypes.c_uint32],
+                    ctypes.c_uint32(options.value | folder_flags),
+                ),
+                "تفعيل تحديد مجلدات متعددة",
+            )
+            call_com(
+                dialog, 17, ctypes.c_long, [ctypes.c_wchar_p], title
+            )
+            call_com(
+                dialog, 18, ctypes.c_long, [ctypes.c_wchar_p], "اختيار المجلدات"
+            )
+
+            if start_directory and Path(start_directory).is_dir():
+                folder_result = shell32.SHCreateItemFromParsingName(
+                    str(start_directory), None,
+                    ctypes.byref(iid_shell_item),
+                    ctypes.byref(shell_folder),
+                )
+                if folder_result >= 0 and shell_folder:
+                    call_com(
+                        dialog, 11, ctypes.c_long, [ctypes.c_void_p],
+                        shell_folder,
+                    )
+
+            owner_handle = 0
+            if owner is not None:
+                try:
+                    owner_handle = int(owner.winId())
+                except (AttributeError, RuntimeError, TypeError, ValueError):
+                    owner_handle = 0
+
+            show_result = int(call_com(
+                dialog, 3, ctypes.c_long, [ctypes.c_void_p],
+                ctypes.c_void_p(owner_handle),
+            ))
+            if show_result == -2147023673:  # HRESULT_FROM_WIN32(ERROR_CANCELLED)
+                return []
+            check_hresult(show_result, "عرض نافذة اختيار المجلدات")
+
+            check_hresult(
+                call_com(
+                    dialog, 27, ctypes.c_long,
+                    [ctypes.POINTER(ctypes.c_void_p)],
+                    ctypes.byref(results),
+                ),
+                "استرجاع المجلدات المحددة",
+            )
+            count = ctypes.c_uint32()
+            check_hresult(
+                call_com(
+                    results, 7, ctypes.c_long,
+                    [ctypes.POINTER(ctypes.c_uint32)],
+                    ctypes.byref(count),
+                ),
+                "قراءة عدد المجلدات المحددة",
+            )
+
+            selected = []
+            seen = set()
+            for index in range(count.value):
+                item = ctypes.c_void_p()
+                check_hresult(
+                    call_com(
+                        results, 8, ctypes.c_long,
+                        [ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)],
+                        ctypes.c_uint32(index), ctypes.byref(item),
+                    ),
+                    "قراءة مجلد محدد",
+                )
+                display_name = ctypes.c_void_p()
+                try:
+                    check_hresult(
+                        call_com(
+                            item, 5, ctypes.c_long,
+                            [ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)],
+                            ctypes.c_uint32(0x80058000),
+                            ctypes.byref(display_name),
+                        ),
+                        "قراءة مسار المجلد المحدد",
+                    )
+                    path = ctypes.wstring_at(display_name.value)
+                    resolved = Path(path).resolve(strict=True)
+                    if resolved.is_dir():
+                        key = os.path.normcase(str(resolved))
+                        if key not in seen:
+                            seen.add(key)
+                            selected.append(str(resolved))
+                finally:
+                    if display_name:
+                        ole32.CoTaskMemFree(display_name)
+                    if item:
+                        call_com(item, 2, ctypes.c_ulong, [])
+            return sorted(selected, key=str.casefold)
+        finally:
+            if results:
+                call_com(results, 2, ctypes.c_ulong, [])
+            if shell_folder:
+                call_com(shell_folder, 2, ctypes.c_ulong, [])
+            if dialog:
+                call_com(dialog, 2, ctypes.c_ulong, [])
+            if initialized:
+                ole32.CoUninitialize()
+
+    @Slot(result="QVariantMap")
+    def chooseBreakMediaSelection(self):
+        """Open one native Windows picker: multi-files, or Shift-click for multi-folders."""
+        start_directory = self._break_dialog_start_directory()
+        modifiers = QApplication.keyboardModifiers()
+        folder_mode = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+
+        if folder_mode:
+            try:
+                selected = self._pick_multiple_folders_native_windows(
+                    "اختيار مجلدات الأفلام أو الحلقات",
+                    start_directory,
+                    QApplication.activeWindow(),
+                )
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                self.messageChanged.emit(
+                    "تعذر فتح نافذة اختيار المجلدات الأصلية: " + str(exc)
+                )
+                return {"kind": "folders", "paths": []}
+
+            if not selected:
+                return {"kind": "folders", "paths": []}
+            self._break_last_source_path = selected[0]
+            return {"kind": "folders", "paths": selected}
+
         media_filter = (
             "ملفات الفيديو والترجمة "
             "(*.mp4 *.mkv *.avi *.mov *.wmv *.m4v *.mpg *.mpeg *.ts "
             "*.m2ts *.webm *.flv *.3gp *.vob *.srt *.ass *.ssa);;"
             "كل الملفات (*)"
         )
-        selected, _ = QFileDialog.getOpenFileName(
+        selected, _ = QFileDialog.getOpenFileNames(
             None,
-            "اختيار ملف فيلم أو حلقة من الشبكة المحلية",
-            self._break_dialog_start_directory(),
+            "اختيار ملفات الأفلام أو الحلقات",
+            start_directory,
             media_filter,
         )
         if not selected:
-            return ""
-        try:
-            source = Path(selected).resolve(strict=True)
-            if not source.is_file():
-                raise ValueError("المسار المحدد ليس ملفاً.")
-        except (OSError, RuntimeError, ValueError) as exc:
-            self.messageChanged.emit("تعذر فتح الملف المحدد: " + str(exc))
-            return ""
-        self._break_last_source_path = str(source)
-        return str(source)
+            return {"kind": "files", "paths": []}
 
-    @Slot(result=str)
-    def chooseBreakMediaFolder(self):
-        """Choose a complete movie/episode folder, including a network-share folder."""
-        selected = QFileDialog.getExistingDirectory(
-            None,
-            "اختيار مجلد الفيلم أو الحلقة من الشبكة المحلية",
-            self._break_dialog_start_directory(),
-        )
-        if not selected:
-            return ""
-        try:
-            source = Path(selected).resolve(strict=True)
-            if not source.is_dir():
-                raise ValueError("المسار المحدد ليس مجلداً.")
-        except (OSError, RuntimeError, ValueError) as exc:
-            self.messageChanged.emit("تعذر فتح المجلد المحدد: " + str(exc))
-            return ""
-        self._break_last_source_path = str(source)
-        return str(source)
-
-    @Slot(result="QVariantList")
-    def chooseBreakMediaFolders(self):
-        """Browse local or UNC folders and return all selected sibling folders."""
-        start_directory = self._break_dialog_start_directory()
-        dialog = QDialog(QApplication.activeWindow())
-        dialog.setWindowTitle("اختيار عدة مجلدات أفلام أو حلقات")
-        dialog.setModal(True)
-        dialog.resize(900, 610)
-        dialog.setMinimumSize(680, 440)
-
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(9)
-
-        heading = QLabel(
-            "افتح مجلد السنة أو الموسم، ثم حدد المجلدات المطلوبة باستخدام Ctrl أو Shift."
-        )
-        heading.setWordWrap(True)
-        layout.addWidget(heading)
-
-        navigation = QHBoxLayout()
-        up_button = QPushButton("↑ أعلى")
-        path_field = QLineEdit(start_directory)
-        path_field.setClearButtonEnabled(False)
-        go_button = QPushButton("انتقال")
-        navigation.addWidget(up_button)
-        navigation.addWidget(path_field, 1)
-        navigation.addWidget(go_button)
-        layout.addLayout(navigation)
-
-        model = QFileSystemModel(dialog)
-        model.setReadOnly(True)
-        model.setFilter(QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot)
-        model.setRootPath(start_directory)
-
-        folder_view = QListView(dialog)
-        folder_view.setModel(model)
-        folder_view.setRootIndex(model.index(start_directory))
-        folder_view.setSelectionMode(
-            QAbstractItemView.SelectionMode.ExtendedSelection
-        )
-        folder_view.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
-        )
-        folder_view.setUniformItemSizes(True)
-        model.sort(0, Qt.SortOrder.AscendingOrder)
-        layout.addWidget(folder_view, 1)
-
-        current_path_label = QLabel("المجلد الحالي: " + start_directory)
-        current_path_label.setWordWrap(True)
-        layout.addWidget(current_path_label)
-
-        selected_label = QLabel("لم يتم تحديد مجلدات")
-        layout.addWidget(selected_label)
-
-        footer = QHBoxLayout()
-        footer.addStretch(1)
-        cancel_button = QPushButton("إلغاء")
-        choose_button = QPushButton("اختيار المجلدات المحددة")
-        choose_button.setEnabled(False)
-        footer.addWidget(cancel_button)
-        footer.addWidget(choose_button)
-        layout.addLayout(footer)
-
-        current_directory = {"path": start_directory}
-        selected_paths = []
-
-        def navigate_to_directory(raw_path):
-            candidate_text = os.path.expandvars(
-                os.path.expanduser(str(raw_path or "").strip().strip('"'))
-            )
-            if not candidate_text:
-                return
-            candidate = Path(candidate_text)
+        valid_paths = []
+        seen = set()
+        for raw_path in selected:
             try:
-                if not candidate.is_dir():
-                    selected_label.setText("المسار غير متاح أو ليس مجلداً.")
-                    return
-                normalized = str(candidate.resolve(strict=True))
-            except (OSError, RuntimeError, ValueError) as exc:
-                selected_label.setText("تعذر فتح المسار: " + str(exc))
-                return
-
-            current_directory["path"] = normalized
-            model.setRootPath(normalized)
-            folder_view.setRootIndex(model.index(normalized))
-            folder_view.clearSelection()
-            path_field.setText(normalized)
-            current_path_label.setText("المجلد الحالي: " + normalized)
-            update_selection_count()
-
-        def navigate_up():
-            current = Path(current_directory["path"])
-            parent = current.parent
-            if parent != current:
-                navigate_to_directory(str(parent))
-
-        def update_selection_count(*_args):
-            selection = folder_view.selectionModel()
-            count = len(selection.selectedRows(0)) if selection is not None else 0
-            if count:
-                selected_label.setText("تم تحديد " + str(count) + " مجلد.")
-                choose_button.setText("اختيار " + str(count) + " مجلد")
-                choose_button.setEnabled(True)
-            else:
-                selected_label.setText("لم يتم تحديد مجلدات")
-                choose_button.setText("اختيار المجلدات المحددة")
-                choose_button.setEnabled(False)
-
-        def enter_folder(index):
-            candidate = model.filePath(index)
-            if candidate and Path(candidate).is_dir():
-                navigate_to_directory(candidate)
-
-        def accept_selected_folders():
-            selection = folder_view.selectionModel()
-            indexes = selection.selectedRows(0) if selection is not None else []
-            resolved_paths = []
-            seen = set()
-            for index in indexes:
-                try:
-                    candidate = Path(model.filePath(index)).resolve(strict=True)
-                    if not candidate.is_dir():
-                        continue
-                    key = os.path.normcase(str(candidate))
-                    if key not in seen:
-                        seen.add(key)
-                        resolved_paths.append(str(candidate))
-                except (OSError, RuntimeError, ValueError):
+                source = Path(raw_path).resolve(strict=True)
+                if not source.is_file():
                     continue
+                key = os.path.normcase(str(source))
+                if key not in seen:
+                    seen.add(key)
+                    valid_paths.append(str(source))
+            except (OSError, RuntimeError, ValueError):
+                continue
 
-            if not resolved_paths:
-                selected_label.setText("حدد مجلداً واحداً على الأقل.")
-                return
-
-            resolved_paths.sort(key=str.casefold)
-            selected_paths.extend(resolved_paths)
-            self._break_last_source_path = resolved_paths[0]
-            dialog.accept()
-
-        up_button.clicked.connect(navigate_up)
-        go_button.clicked.connect(lambda: navigate_to_directory(path_field.text()))
-        path_field.returnPressed.connect(
-            lambda: navigate_to_directory(path_field.text())
-        )
-        folder_view.doubleClicked.connect(enter_folder)
-        folder_view.selectionModel().selectionChanged.connect(update_selection_count)
-        choose_button.clicked.connect(accept_selected_folders)
-        cancel_button.clicked.connect(dialog.reject)
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return []
-        return selected_paths
+        if not valid_paths:
+            self.messageChanged.emit("لم يتم اختيار ملفات صالحة.")
+            return {"kind": "files", "paths": []}
+        self._break_last_source_path = str(Path(valid_paths[0]).parent)
+        return {"kind": "files", "paths": valid_paths}
 
     @staticmethod
     def _break_copy_batch_plan(source_paths):
@@ -1727,6 +1780,49 @@ class AppController(QObject):
 
         if not plans:
             raise ValueError("حدد مجلد فيلم أو حلقة واحداً على الأقل.")
+        return plans
+
+    @staticmethod
+    def _break_copy_file_batch_plan(source_paths, folder_name):
+        """Copy selected files with original filenames into one named phone folder."""
+        name = AppController._validate_break_folder_name(folder_name)
+        if isinstance(source_paths, (str, bytes)):
+            source_paths = [source_paths]
+
+        plans = []
+        seen_paths = set()
+        seen_names = set()
+        destination = AppController._break_phone_destination(name)
+        for raw_path in list(source_paths or []):
+            source_text = str(raw_path or "").strip()
+            if not source_text:
+                raise ValueError("أحد مسارات الملفات المحددة فارغ.")
+            source = Path(source_text).resolve(strict=True)
+            if not source.is_file():
+                raise ValueError("وضع الملفات يقبل الملفات فقط: " + source_text)
+
+            path_key = os.path.normcase(str(source))
+            if path_key in seen_paths:
+                raise ValueError("تم تحديد الملف نفسه أكثر من مرة: " + source.name)
+            seen_paths.add(path_key)
+
+            name_key = source.name.casefold()
+            if name_key in seen_names:
+                raise ValueError(
+                    "يوجد ملفان بالاسم نفسه؛ لا يمكن حفظهما دون استبدال: "
+                    + source.name
+                )
+            seen_names.add(name_key)
+
+            plans.append({
+                "source": str(source),
+                "destination": destination,
+                "folder_name": name,
+                "label": source.name,
+            })
+
+        if not plans:
+            raise ValueError("حدد ملفاً واحداً على الأقل.")
         return plans
 
     @Slot(str, result=str)
@@ -1848,13 +1944,26 @@ class AppController(QObject):
         return True
 
 
-    @Slot("QVariantList", result=bool)
-    def startBreakCopyBatch(self, source_paths):
-        """Copy multiple selected media folders sequentially as one phone operation."""
+    @Slot("QVariantList", str, str, result=bool)
+    def startBreakCopySelection(self, source_paths, selection_kind, folder_name):
+        """Copy selected files together, or selected folders independently, to the phone."""
         try:
-            parts = self._break_copy_batch_plan(source_paths)
+            if selection_kind == "folders":
+                parts = self._break_copy_batch_plan(source_paths)
+                folder_names = [part["folder_name"] for part in parts]
+                game_label = "مجلدات: " + "، ".join(folder_names)
+                break_folder_name = "، ".join(folder_names)
+            elif selection_kind == "files":
+                parts = self._break_copy_file_batch_plan(
+                    source_paths, folder_name
+                )
+                folder_names = [str(folder_name).strip()]
+                game_label = "ملفات داخل: " + folder_names[0]
+                break_folder_name = folder_names[0]
+            else:
+                raise ValueError("نوع الاختيار غير معروف.")
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            self._reject_operation("تعذر تجهيز المجلدات المحددة: " + str(exc))
+            self._reject_operation("تعذر تجهيز العناصر المحددة: " + str(exc))
             return False
 
         selected_serials = list(self.selected_devices)
@@ -1896,13 +2005,17 @@ class AppController(QObject):
             )
             return False
 
-        folder_names = [part["folder_name"] for part in parts]
-        game_label = "مجلدات: " + "، ".join(folder_names)
         if len(game_label) > 180:
-            game_label = str(len(parts)) + " مجلدات محددة"
+            game_label = (
+                str(len(parts)) + " ملفات محددة"
+                if selection_kind == "files"
+                else str(len(parts)) + " مجلدات محددة"
+            )
 
         try:
-            source_root = Path(os.path.commonpath([part["source"] for part in parts]))
+            source_root = Path(os.path.commonpath([
+                str(Path(part["source"]).parent) for part in parts
+            ]))
         except ValueError:
             source_root = Path(parts[0]["source"]).parent
 
@@ -1930,7 +2043,7 @@ class AppController(QObject):
                 "source": first_part["source"],
                 "source_root": str(source_root),
                 "destination": first_part["destination"],
-                "break_folder_name": "، ".join(folder_names),
+                "break_folder_name": break_folder_name,
                 "break_folder_names": folder_names,
                 "copy_parts": parts,
                 "copy_part_index": 0,
@@ -1953,9 +2066,16 @@ class AppController(QObject):
             self._reject_operation("لم يبدأ نسخ نافذة الاستراحة؛ تحقق من اتصال الهاتف.")
             return False
 
+        if selection_kind == "folders":
+            description = str(len(parts)) + " مجلدات"
+            destination_hint = "سيُحفظ كل مجلد باسمه الأصلي"
+        else:
+            description = str(len(parts)) + " ملفات"
+            destination_hint = "في المجلد " + break_folder_name
+
         self.messageChanged.emit(
-            "بدأ نسخ " + str(len(parts)) + " مجلدات إلى /sdcard/كافية نت/ "
-            + "بالتتابع على " + str(started) + " هاتف. سيُحفظ كل مجلد باسمه الأصلي."
+            "بدأ نسخ " + description + " إلى /sdcard/كافية نت/ "
+            + "بالتتابع على " + str(started) + " هاتف. " + destination_hint + "."
         )
         return True
 
