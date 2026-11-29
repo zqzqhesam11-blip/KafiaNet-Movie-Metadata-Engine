@@ -1,5 +1,6 @@
 using PcapNet;
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
@@ -24,6 +25,12 @@ namespace SelfishNet
         private CPcapNet pcaparp;
 
         private CPcapNet pcapredirect;
+
+        private readonly object accessPolicySync = new object();
+
+        private HashSet<string> allowedIpv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private bool blockAllExceptAllowed;
 
         //private Thread arpListenerThread;
 
@@ -95,6 +102,52 @@ namespace SelfishNet
             isRedirecting = false;
         }
 
+        /// <summary>
+        /// Configures the optional IPv4 allowlist. When enabled, the packet
+        /// forwarder passes only listed client addresses. The local PC and
+        /// detected gateway are never blocked by this policy.
+        /// </summary>
+        public void SetAccessPolicy(bool enabled, IEnumerable<IPAddress> allowedAddresses)
+        {
+            HashSet<string> nextAllowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (allowedAddresses != null)
+            {
+                foreach (IPAddress address in allowedAddresses)
+                {
+                    if (address != null && address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                    {
+                        nextAllowed.Add(address.ToString());
+                    }
+                }
+            }
+
+            lock (accessPolicySync)
+            {
+                allowedIpv4 = nextAllowed;
+                blockAllExceptAllowed = enabled;
+            }
+        }
+
+        private bool ShouldForward(PC device)
+        {
+            if (device == null || device.isGateway || device.isLocalPc)
+            {
+                return true;
+            }
+
+            lock (accessPolicySync)
+            {
+                if (blockAllExceptAllowed)
+                {
+                    return allowedIpv4.Contains(device.ip.ToString());
+                }
+            }
+
+            lock (device)
+            {
+                return device.redirect;
+            }
+        }
         private async void arpListener()
         {
             byte[] numArray = null;
@@ -374,7 +427,7 @@ namespace SelfishNet
                                 continue;
                             }
                             int num = pCFromMac.CapUp;
-                            if (num != 0 && num <= pCFromMac.nbPacketSentSinceLastReset || !pCFromMac.redirect)
+                            if (num != 0 && num <= pCFromMac.nbPacketSentSinceLastReset || !ShouldForward(pCFromMac))
                             {
                                 continue;
                             }
@@ -394,7 +447,7 @@ namespace SelfishNet
                                     continue;
                                 }
                                 int num1 = pCFromIP.CapDown;
-                                if (num1 != 0 && num1 <= pCFromIP.nbPacketReceivedSinceLastReset || !pCFromIP.redirect)
+                                if (num1 != 0 && num1 <= pCFromIP.nbPacketReceivedSinceLastReset || !ShouldForward(pCFromIP))
                                 {
                                     continue;
                                 }

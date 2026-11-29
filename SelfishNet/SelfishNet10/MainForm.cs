@@ -1,4 +1,4 @@
-﻿using AdvancedDataGridView;
+using AdvancedDataGridView;
 using PcapNet;
 using System;
 using System.Diagnostics;
@@ -34,6 +34,8 @@ namespace SelfishNet
             try
             {
                 this.InitializeComponent();
+                this.InitializeAllowlistControls();
+                this.LoadAllowlistSettings();
                 //this.imageList1.ImageStream = (ImageListStreamer)componentResourceManager.GetObject("imageList1.ImageStream");
                 //this.imageList1.Images.SetKeyName(0, "pc.png");
                 //this.imageList1.Images.SetKeyName(1, "Vista-network_local.png");
@@ -230,6 +232,7 @@ namespace SelfishNet
             /* modopt(System.Runtime.CompilerServices.IsConst) */
             CArp cArp = new CArp(nic, this.pcs);
             this.cArp = cArp;
+            this.UpdateEngineAccessPolicy();
             cArp.startArpListener();
             this.cArp.findMacRouter();
             PC pC = new PC()
@@ -338,24 +341,45 @@ namespace SelfishNet
         private void timerSpoof_Tick(object sender, EventArgs e)
         {
             this.timerSpoof.Interval = 5000;
-            int num = 0;
-            if (0 < this.treeGridView1.Nodes[0].Nodes.Count)
+            if (this.cArp == null || this.cArp.routerIP == null || this.pcs == null || this.treeGridView1.Nodes.Count == 0)
             {
-                do
-                {
-                    if (this.treeGridView1.Nodes[0].Nodes[num].Cells[8].Value.ToString().CompareTo("True") == 0)
-                    {
-                        IPAddress ipAddress = tools.getIpAddress(this.treeGridView1.Nodes[0].Nodes[num].Cells[1].Value.ToString());
-                        PC pCFromIP = this.pcs.getPCFromIP(ipAddress.GetAddressBytes());
-                        if (!pCFromIP.isLocalPc)
-                        {
-                            this.cArp.Spoof(pCFromIP.ip, new IPAddress(this.cArp.routerIP));
-                        }
-                    }
-                    num++;
-                }
-                while (num < this.treeGridView1.Nodes[0].Nodes.Count);
+                return;
             }
+
+            bool enforceAllowlist = IsAllowlistModeEnabled;
+            this.UpdateEngineAccessPolicy();
+
+            for (int index = 0; index < this.treeGridView1.Nodes[0].Nodes.Count; index++)
+            {
+                TreeGridNode node = this.treeGridView1.Nodes[0].Nodes[index];
+                if (node.Cells[1].Value == null)
+                {
+                    continue;
+                }
+
+                IPAddress address;
+                if (!IPAddress.TryParse(node.Cells[1].Value.ToString(), out address) ||
+                    address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+                {
+                    continue;
+                }
+
+                PC device = this.pcs.getPCFromIP(address.GetAddressBytes());
+                if (device == null || device.isLocalPc || device.isGateway)
+                {
+                    continue;
+                }
+
+                // Allowlist mode must poison every discovered client so the
+                // original forwarding loop can pass or drop its traffic.
+                bool shouldSpoof = enforceAllowlist || Convert.ToBoolean(node.Cells[8].Value);
+                if (shouldSpoof)
+                {
+                    this.cArp.Spoof(device.ip, new IPAddress(this.cArp.routerIP));
+                }
+            }
+
+            UpdateAllowlistStatus();
         }
 
         private void toolStripButton1_Click(object sender, EventArgs e)
@@ -367,15 +391,37 @@ namespace SelfishNet
         {
             if (!this.toolStripButton2.Checked)
             {
-                this.cArp.startRedirector();
+                if (this.cArp == null)
+                {
+                    MessageBox.Show(this, "Select a network adapter first.", "SelfishNet", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (this.cArp.routerIP == null || this.cArp.routerMAC == null || this.pcs == null || this.pcs.getRouter() == null)
+                {
+                    MessageBox.Show(this, "The gateway has not been discovered on this adapter yet. Run Network Discovery, then try Start again.",
+                        "Gateway not found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                this.UpdateEngineAccessPolicy();
+                int startResult = this.cArp.startRedirector();
+                if (startResult != 0)
+                {
+                    MessageBox.Show(this, "The ARP packet forwarder could not start. Error code: " + startResult,
+                        "SelfishNet", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+
                 this.toolStripButton2.Checked = true;
                 this.timer1.Interval = 1000;
                 this.timer1.Start();
-                this.timerSpoof.Start();
                 this.timerSpoof.Interval = 1000;
-                this.toolStripButton2.Checked = true;
+                this.timerSpoof.Start();
                 this.toolStripButton2.Enabled = false;
                 this.timerDiscovery.Start();
+                this.ApplyAccessPolicyToKnownDevices();
+                this.UpdateAllowlistStatus();
             }
         }
 
@@ -401,6 +447,7 @@ namespace SelfishNet
                 this.toolStripButton2.Checked = false;
                 this.toolStripButton2.Enabled = true;
                 this.timerDiscovery.Stop();
+                this.UpdateAllowlistStatus();
             }
         }
 
@@ -466,15 +513,21 @@ namespace SelfishNet
                     if (this.treeGridView1.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
                     {
                         PC pC = this.pcs.getPCFromIP(ipAddress1.GetAddressBytes());
-                        if (pC != null)
+                        if (pC != null && !IsAllowlistModeEnabled)
                         {
-                            Monitor.Enter(pC);
-                            pC.redirect = !pC.redirect;
-                            Monitor.Exit(pC);
+                            lock (pC)
+                            {
+                                // The Block checkbox is the inverse of the engine's
+                                // packet-forwarding flag. Read its value rather than
+                                // toggling state, so repeated edits stay consistent.
+                                pC.redirect = !Convert.ToBoolean(this.treeGridView1.Rows[e.RowIndex].Cells[7].Value);
+                            }
                         }
                     }
                 }
-                if (e.ColumnIndex == 8 && e.RowIndex >= 2 && this.treeGridView1.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
+                if (e.ColumnIndex == 8 && e.RowIndex >= 2 &&
+                    this.treeGridView1.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0 &&
+                    !IsAllowlistModeEnabled)
                 {
                     IPAddress pAddress1 = tools.getIpAddress(this.treeGridView1.Rows[e.RowIndex].Cells[1].Value.ToString());
                     if (this.treeGridView1.Rows[e.RowIndex].Cells[8].Value.ToString().CompareTo("False") == 0)
