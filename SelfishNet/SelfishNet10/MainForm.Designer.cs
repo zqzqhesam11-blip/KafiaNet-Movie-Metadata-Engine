@@ -1,4 +1,4 @@
-﻿using AdvancedDataGridView;
+using AdvancedDataGridView;
 using DataGridViewNumericUpDownElements;
 using System;
 using System.ComponentModel;
@@ -311,6 +311,7 @@ namespace SelfishNet
             0,
             0});
             this.ColDownCap.Name = "ColDownCap";
+            this.ColDownCap.ValueType = typeof(decimal);
             this.ColDownCap.ThousandsSeparator = true;
             // 
             // ColUploadCap
@@ -322,28 +323,29 @@ namespace SelfishNet
             0,
             0});
             this.ColUploadCap.Name = "ColUploadCap";
+            this.ColUploadCap.ValueType = typeof(decimal);
             this.ColUploadCap.ThousandsSeparator = true;
             // 
             // ColBlock
             // 
             this.ColBlock.AutoSizeMode = System.Windows.Forms.DataGridViewAutoSizeColumnMode.Fill;
-            this.ColBlock.FalseValue = "False";
+            this.ColBlock.FalseValue = false;
             this.ColBlock.FillWeight = 48.2451F;
             this.ColBlock.HeaderText = "Block";
             this.ColBlock.MinimumWidth = 10;
             this.ColBlock.Name = "ColBlock";
             this.ColBlock.Resizable = System.Windows.Forms.DataGridViewTriState.True;
-            this.ColBlock.TrueValue = "True";
+            this.ColBlock.TrueValue = true;
             // 
             // ColSpoof
             // 
             this.ColSpoof.AutoSizeMode = System.Windows.Forms.DataGridViewAutoSizeColumnMode.Fill;
-            this.ColSpoof.FalseValue = "False";
+            this.ColSpoof.FalseValue = false;
             this.ColSpoof.HeaderText = "Spoof";
             this.ColSpoof.MinimumWidth = 10;
             this.ColSpoof.Name = "ColSpoof";
             this.ColSpoof.Resizable = System.Windows.Forms.DataGridViewTriState.True;
-            this.ColSpoof.TrueValue = "True";
+            this.ColSpoof.TrueValue = true;
             this.ColSpoof.Visible = false;
             // 
             // ContextMenuViews

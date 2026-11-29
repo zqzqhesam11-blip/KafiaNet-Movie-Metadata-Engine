@@ -85,6 +85,7 @@ namespace SelfishNet
             allowlistPanel.Controls.Add(removeIpButton);
             allowlistPanel.Controls.Add(allowlistStatusLabel);
 
+            this.treeGridView1.DataError += treeGridView1_DataError;
             this.Controls.Add(allowlistPanel);
             this.Controls.SetChildIndex(this.toolStrip1, 0);
             this.Controls.SetChildIndex(allowlistPanel, 1);
@@ -369,6 +370,38 @@ namespace SelfishNet
             }
         }
 
+        private void treeGridView1_DataError(object sender, DataGridViewDataErrorEventArgs e)
+        {
+            string detail = e.Exception == null ? "Unknown DataGridView error." : e.Exception.ToString();
+            try
+            {
+                string directory = Path.GetDirectoryName(AllowlistSettingsPath);
+                Directory.CreateDirectory(directory);
+                string logPath = Path.Combine(directory, "datagrid-errors.log");
+                File.AppendAllText(logPath,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") +
+                    " | row=" + e.RowIndex +
+                    " | column=" + e.ColumnIndex +
+                    " | context=" + e.Context +
+                    Environment.NewLine + detail + Environment.NewLine +
+                    "----------------------------------------" + Environment.NewLine,
+                    Encoding.UTF8);
+            }
+            catch
+            {
+            }
+
+            if (allowlistStatusLabel != null)
+            {
+                allowlistStatusLabel.ForeColor = Color.DarkRed;
+                allowlistStatusLabel.Text = "Grid data error at row " + e.RowIndex +
+                    ", column " + e.ColumnIndex + ". Details saved to " +
+                    AllowlistSettingsPath + ".";
+            }
+
+            // Keep the window usable; the complete exception is retained in the log.
+            e.ThrowException = false;
+        }
         private void UpdateAllowlistStatus()
         {
             if (allowlistStatusLabel == null)

@@ -74,14 +74,14 @@ namespace SelfishNet
                 this.treeGridView1.Nodes[0].Cells[6].ReadOnly = true;
                 this.treeGridView1.Nodes[0].Cells[7].ReadOnly = true;
                 this.treeGridView1.Nodes[0].Cells[8].ReadOnly = true;
-                this.treeGridView1.Nodes[0].Cells[5].Value = 0;
-                this.treeGridView1.Nodes[0].Cells[6].Value = 0;
+                this.treeGridView1.Nodes[0].Cells[5].Value = 0m;
+                this.treeGridView1.Nodes[0].Cells[6].Value = 0m;
                 this.treeGridView1.Nodes[0].Cells[7].ReadOnly = true;
                 this.treeGridView1.Nodes[0].Cells[8].ReadOnly = true;
             }
             else if (!pc.isLocalPc)
             {
-                object[] objArray = new object[] { "", pc.ip, pc.mac.ToString(), "", "", 0, 0, false, true };
+                object[] objArray = new object[] { "", pc.ip.ToString(), pc.mac.ToString(), "", "", 0m, 0m, false, true };
                 treeGridNode = this.treeGridView1.Nodes[0].Nodes.Add(objArray);
                 treeGridNode.ImageIndex = 0;
                 treeGridNode.Cells[5].ReadOnly = false;
@@ -89,11 +89,11 @@ namespace SelfishNet
             }
             else
             {
-                object[] objArray1 = new object[] { "Your PC", pc.ip, pc.mac.ToString() };
+                object[] objArray1 = new object[] { "Your PC", pc.ip.ToString(), pc.mac.ToString() };
                 treeGridNode = this.treeGridView1.Nodes[0].Nodes.Add(objArray1);
                 treeGridNode.ImageIndex = 0;
-                treeGridNode.Cells[5].Value = 0;
-                treeGridNode.Cells[6].Value = 0;
+                treeGridNode.Cells[5].Value = 0m;
+                treeGridNode.Cells[6].Value = 0m;
                 treeGridNode.Cells[5].ReadOnly = true;
                 treeGridNode.Cells[6].ReadOnly = true;
                 treeGridNode.Cells[7].Value = false;
