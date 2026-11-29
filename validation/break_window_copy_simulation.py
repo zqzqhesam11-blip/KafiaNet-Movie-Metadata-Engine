@@ -40,10 +40,11 @@ def main():
         episode_folder = root / "Episode Source"
         episode_folder.mkdir()
         (episode_folder / "episode.mkv").write_bytes(b"video")
-        (episode_folder / "trailer.mp4").write_bytes(b"trailer")
+        trailer_file = root / "trailer.mp4"
+        trailer_file.write_bytes(b"trailer")
         file_plan = AppController._break_copy_file_batch_plan([
             str(movie_file),
-            str(episode_folder / "trailer.mp4"),
+            str(trailer_file),
         ], "Selected Media")
         assert [Path(item["source"]).name for item in file_plan] == [
             "Film 2026.mkv", "trailer.mp4"
@@ -79,7 +80,7 @@ def main():
             str(batch_parent / "Film 1"),
             str(movie_file),
             str(batch_parent / "Film 2"),
-            str(episode_folder / "trailer.mp4"),
+            str(trailer_file),
         ], "Dropped Files")
         assert [Path(item["source"]).name for item in mixed_plan] == [
             "Film 1", "Film 2026.mkv", "Film 2", "trailer.mp4"
