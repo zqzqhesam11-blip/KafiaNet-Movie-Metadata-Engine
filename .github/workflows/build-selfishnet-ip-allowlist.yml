@@ -1,4 +1,4 @@
-name: KafiaNet SelfishNet - Windows Build
+﻿name: KafiaNet SelfishNet - Original Windows Build
 
 on:
   push:
@@ -13,12 +13,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: kafianet-selfishnet-windows-build
+  group: kafianet-selfishnet-original-windows-build
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Test and publish standalone Windows package
+    name: Build original SelfishNet v0.3 (Windows x86)
     runs-on: windows-latest
     timeout-minutes: 30
 
@@ -26,54 +26,55 @@ jobs:
       - name: Checkout selected feature branch
         uses: actions/checkout@v4
 
-      - name: Set up .NET 8
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
 
-      - name: Restore solution
+      - name: Build original .NET Framework solution
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet restore SelfishNet/NetControl.sln
-          if ($LASTEXITCODE -ne 0) { throw 'SelfishNet solution restore failed.' }
-
-      - name: Run upstream and KafiaNet policy unit tests
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          dotnet test SelfishNet/NetControl.sln -c Release --no-restore
-          if ($LASTEXITCODE -ne 0) { throw 'SelfishNet unit tests failed.' }
-
-      - name: Publish self-contained Windows x64 application
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $output = Join-Path $env:RUNNER_TEMP 'kafianet-selfishnet-win-x64'
-          dotnet publish SelfishNet/NetControl/NetControl.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -o $output
-          if ($LASTEXITCODE -ne 0) { throw 'SelfishNet Windows publish failed.' }
-
-          $exe = Join-Path $output 'KafiaNetSelfishNet.exe'
-          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-            throw "Expected Windows executable was not produced: $exe"
+          $solution = 'SelfishNet/SelfishNetv0.3.sln'
+          if (-not (Test-Path -LiteralPath $solution)) {
+            throw "Original SelfishNet solution is missing: $solution"
           }
 
-          $zip = Join-Path $env:RUNNER_TEMP 'KafiaNetSelfishNet-Windows-x64.zip'
-          Compress-Archive -Path (Join-Path $output '*') -DestinationPath $zip -CompressionLevel Optimal -Force
+          msbuild $solution /m /t:Rebuild /p:Configuration=Release /p:Platform=x86 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Original SelfishNet build failed.' }
+
+          $exe = 'SelfishNet/bin/Release/SelfishNet1.0.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw "Expected executable was not produced: $exe"
+          }
+
+      - name: Package original Windows application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = 'SelfishNet/bin/Release'
+          $stage = Join-Path $env:RUNNER_TEMP 'kafianet-selfishnet-original-win-x86'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item -Path (Join-Path $output '*') -Destination $stage -Recurse -Force
+          Copy-Item 'SelfishNet/README.md' $stage -Force
+          Copy-Item 'SelfishNet/SOURCE-NOTES.md' $stage -Force
+
+          $artifacts = 'artifacts'
+          New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
+          $zip = Join-Path $artifacts 'KafiaNet-SelfishNet-Original-Windows-x86.zip'
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal -Force
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          "SHA256  KafiaNetSelfishNet-Windows-x64.zip  $hash" |
-            Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'KafiaNetSelfishNet-Windows-x64-SHA256.txt') -Encoding ascii
+          "SHA256  KafiaNet-SelfishNet-Original-Windows-x86.zip  $hash" |
+            Set-Content -LiteralPath (Join-Path $artifacts 'KafiaNet-SelfishNet-Original-Windows-x86-SHA256.txt') -Encoding ascii
 
           Write-Host "Windows package: $zip"
           Write-Host "Package size: $((Get-Item -LiteralPath $zip).Length) bytes"
           Write-Host "SHA256: $hash"
 
-      - name: Upload standalone Windows package
+      - name: Upload original Windows package
         uses: actions/upload-artifact@v4
         with:
-          name: KafiaNet-SelfishNet-Windows-x64
+          name: KafiaNet-SelfishNet-Original-Windows-x86
           path: |
-            ${{ runner.temp }}/KafiaNetSelfishNet-Windows-x64.zip
-            ${{ runner.temp }}/KafiaNetSelfishNet-Windows-x64-SHA256.txt
+            artifacts/KafiaNet-SelfishNet-Original-Windows-x86.zip
+            artifacts/KafiaNet-SelfishNet-Original-Windows-x86-SHA256.txt
           if-no-files-found: error
           retention-days: 14
