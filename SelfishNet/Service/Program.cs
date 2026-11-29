@@ -1,0 +1,456 @@
+using SelfishNet;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.ServiceProcess;
+using System.Threading;
+
+namespace KafiaNet.SelfishNetService
+{
+    internal sealed class EngineConfiguration
+    {
+        internal bool Enabled;
+        internal bool AllowlistEnabled;
+        internal string AdapterId = "";
+        internal string LocalIPv4 = "";
+        internal string GatewayIPv4 = "";
+        internal readonly HashSet<string> AllowedIPv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        internal readonly HashSet<string> BlockedIPv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        internal readonly HashSet<string> NoSpoofIPv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        internal string NetworkKey
+        {
+            get { return AdapterId + "|" + LocalIPv4 + "|" + GatewayIPv4; }
+        }
+
+        internal string PolicyKey
+        {
+            get
+            {
+                return (AllowlistEnabled ? "1" : "0") + "|" +
+                    string.Join(";", AllowedIPv4.OrderBy(x => x, StringComparer.Ordinal)) + "|" +
+                    string.Join(";", BlockedIPv4.OrderBy(x => x, StringComparer.Ordinal)) + "|" +
+                    string.Join(";", NoSpoofIPv4.OrderBy(x => x, StringComparer.Ordinal));
+            }
+        }
+
+        internal static string ConfigPath
+        {
+            get
+            {
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "KafiaNet", "SelfishNet", "engine.cfg");
+            }
+        }
+
+        internal static EngineConfiguration Load()
+        {
+            EngineConfiguration result = new EngineConfiguration();
+            if (!File.Exists(ConfigPath))
+                return result;
+
+            Dictionary<string, string> values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in File.ReadAllLines(ConfigPath))
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                    continue;
+                int split = raw.IndexOf('=');
+                if (split <= 0)
+                    continue;
+                values[raw.Substring(0, split).Trim()] = raw.Substring(split + 1).Trim();
+            }
+
+            string value;
+            if (values.TryGetValue("Enabled", out value)) result.Enabled = value == "1";
+            if (values.TryGetValue("AllowlistEnabled", out value)) result.AllowlistEnabled = value == "1";
+            if (values.TryGetValue("AdapterId", out value)) result.AdapterId = value;
+            if (values.TryGetValue("LocalIPv4", out value)) result.LocalIPv4 = value;
+            if (values.TryGetValue("GatewayIPv4", out value)) result.GatewayIPv4 = value;
+            ReadAddresses(values, "AllowedIPv4", result.AllowedIPv4);
+            ReadAddresses(values, "BlockedIPv4", result.BlockedIPv4);
+            ReadAddresses(values, "NoSpoofIPv4", result.NoSpoofIPv4);
+            return result;
+        }
+
+        private static void ReadAddresses(Dictionary<string, string> values, string key, HashSet<string> output)
+        {
+            string text;
+            if (!values.TryGetValue(key, out text) || string.IsNullOrWhiteSpace(text))
+                return;
+
+            foreach (string item in text.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                IPAddress address;
+                if (IPAddress.TryParse(item.Trim(), out address) &&
+                    address.AddressFamily == AddressFamily.InterNetwork)
+                    output.Add(address.ToString());
+            }
+        }
+    }
+
+    internal static class ServiceLog
+    {
+        private static readonly object Sync = new object();
+
+        internal static void Write(string message)
+        {
+            try
+            {
+                string directory = Path.GetDirectoryName(EngineConfiguration.ConfigPath);
+                Directory.CreateDirectory(directory);
+                string path = Path.Combine(directory, "service.log");
+                lock (Sync)
+                {
+                    File.AppendAllText(path,
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " | " +
+                        message + Environment.NewLine);
+                }
+            }
+            catch
+            {
+                // Logging must not crash the packet engine.
+            }
+        }
+    }
+
+    internal sealed class NetworkEngine : IDisposable
+    {
+        private readonly PcList _devices = new PcList();
+        private readonly CArp _arp;
+        private EngineConfiguration _configuration;
+        private readonly HashSet<string> _currentlySpoofed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private DateTime _nextSpoofUtc = DateTime.MinValue;
+        private DateTime _nextNetworkValidationUtc = DateTime.MinValue;
+        private bool _disposed;
+
+        private NetworkEngine(NetworkInterface adapter, EngineConfiguration configuration)
+        {
+            _configuration = configuration;
+            _arp = new CArp(adapter, _devices, ServiceLog.Write);
+
+            IPAddress local = new IPAddress(_arp.localIP);
+            PhysicalAddress mac = adapter.GetPhysicalAddress();
+            _devices.addPcToList(new PC
+            {
+                ip = local,
+                mac = mac,
+                CapDown = 0,
+                CapUp = 0,
+                isLocalPc = true,
+                isGateway = false,
+                name = Environment.MachineName,
+                redirect = false,
+                timeSinceLastRarp = DateTime.Now
+            });
+        }
+
+        internal static NetworkEngine Start(EngineConfiguration configuration, WaitHandle stopSignal)
+        {
+            if (string.IsNullOrWhiteSpace(configuration.AdapterId) ||
+                string.IsNullOrWhiteSpace(configuration.LocalIPv4) ||
+                string.IsNullOrWhiteSpace(configuration.GatewayIPv4))
+                throw new InvalidOperationException("No validated adapter, local IPv4 address, or gateway is saved.");
+
+            if (configuration.AllowlistEnabled && configuration.AllowedIPv4.Count == 0)
+                throw new InvalidOperationException("The IPv4 allowlist is empty. Enforcement was not started.");
+
+            NetworkInterface adapter = NetworkInterface.GetAllNetworkInterfaces()
+                .FirstOrDefault(x => string.Equals(x.Id, configuration.AdapterId, StringComparison.OrdinalIgnoreCase));
+
+            if (adapter == null || adapter.OperationalStatus != OperationalStatus.Up)
+                throw new InvalidOperationException("The saved network adapter is unavailable or disconnected.");
+
+            NetworkEngine engine = new NetworkEngine(adapter, configuration);
+            try
+            {
+                engine.ValidateExpectedNetwork(adapter, configuration);
+                engine._arp.SetAccessPolicy(configuration.AllowlistEnabled,
+                    configuration.AllowedIPv4.Select(IPAddress.Parse).ToArray());
+
+                int listener = engine._arp.startArpListener();
+                if (listener != 0)
+                    throw new InvalidOperationException("ARP listener could not start. Error code: " + listener);
+
+                engine._arp.findMacRouter();
+                int discovery = engine._arp.startArpDiscovery();
+                if (discovery != 0)
+                    throw new InvalidOperationException("Network discovery could not start. Error code: " + discovery);
+
+                DateTime deadline = DateTime.UtcNow.AddSeconds(20);
+                while (DateTime.UtcNow < deadline && !stopSignal.WaitOne(200))
+                {
+                    PC gateway = engine._devices.getRouter();
+                    if (gateway != null && engine._arp.routerMAC != null)
+                        break;
+                }
+
+                if (stopSignal.WaitOne(0))
+                    throw new OperationCanceledException("Service is stopping.");
+
+                PC discoveredGateway = engine._devices.getRouter();
+                if (discoveredGateway == null || engine._arp.routerMAC == null)
+                    throw new InvalidOperationException("The saved gateway did not answer ARP discovery; enforcement remains off.");
+
+                int redirector = engine._arp.startRedirector();
+                if (redirector != 0)
+                    throw new InvalidOperationException("The packet forwarder could not start. Error code: " + redirector);
+
+                ServiceLog.Write("Packet engine active on adapter " + adapter.Name +
+                    " (" + configuration.LocalIPv4 + " -> " + configuration.GatewayIPv4 + ").");
+                return engine;
+            }
+            catch
+            {
+                engine.Dispose();
+                throw;
+            }
+        }
+
+        private static void ValidateExpectedNetwork(NetworkInterface adapter, EngineConfiguration configuration)
+        {
+            IPInterfaceProperties properties = adapter.GetIPProperties();
+            IPAddress local = properties.UnicastAddresses
+                .Select(x => x.Address)
+                .FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork);
+            IPAddress gateway = properties.GatewayAddresses
+                .Select(x => x.Address)
+                .FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork &&
+                    !x.Equals(IPAddress.Any));
+
+            if (local == null || gateway == null)
+                throw new InvalidOperationException("The saved adapter does not currently have an IPv4 address and gateway.");
+
+            if (!string.Equals(local.ToString(), configuration.LocalIPv4, StringComparison.Ordinal) ||
+                !string.Equals(gateway.ToString(), configuration.GatewayIPv4, StringComparison.Ordinal))
+                throw new InvalidOperationException("The adapter IPv4 address or gateway changed. Select and verify the adapter again before starting enforcement.");
+        }
+
+        internal void UpdateConfiguration(EngineConfiguration configuration)
+        {
+            if (_disposed)
+                return;
+
+            if (!string.Equals(_configuration.NetworkKey, configuration.NetworkKey, StringComparison.Ordinal))
+                throw new InvalidOperationException("The selected adapter or gateway changed while the service was active.");
+
+            if (configuration.AllowlistEnabled && configuration.AllowedIPv4.Count == 0)
+                throw new InvalidOperationException("The IPv4 allowlist became empty. Enforcement was stopped.");
+
+            if (!string.Equals(_configuration.PolicyKey, configuration.PolicyKey, StringComparison.Ordinal))
+            {
+                _configuration = configuration;
+                _arp.SetAccessPolicy(configuration.AllowlistEnabled,
+                    configuration.AllowedIPv4.Select(IPAddress.Parse).ToArray());
+                ServiceLog.Write("Updated allowlist and per-device forwarding policy.");
+            }
+        }
+
+        internal void Tick()
+        {
+            if (_disposed)
+                return;
+
+            if (DateTime.UtcNow >= _nextNetworkValidationUtc)
+            {
+                NetworkInterface adapter = NetworkInterface.GetAllNetworkInterfaces()
+                    .FirstOrDefault(x => string.Equals(x.Id, _configuration.AdapterId, StringComparison.OrdinalIgnoreCase));
+                if (adapter == null || adapter.OperationalStatus != OperationalStatus.Up)
+                    throw new InvalidOperationException("The selected network adapter disconnected.");
+                ValidateExpectedNetwork(adapter, _configuration);
+                _nextNetworkValidationUtc = DateTime.UtcNow.AddSeconds(10);
+            }
+
+            if (DateTime.UtcNow < _nextSpoofUtc)
+                return;
+
+            _nextSpoofUtc = DateTime.UtcNow.AddSeconds(4);
+            PC gateway = _devices.getRouter();
+            if (gateway == null)
+                throw new InvalidOperationException("The gateway disappeared from ARP discovery.");
+
+            ArrayList snapshot;
+            lock (_devices.pclist.SyncRoot)
+                snapshot = new ArrayList(_devices.pclist);
+
+            foreach (object item in snapshot)
+            {
+                PC device = item as PC;
+                if (device == null || device.isGateway || device.isLocalPc || device.ip == null)
+                    continue;
+
+                string address = device.ip.ToString();
+                bool blocked = _configuration.BlockedIPv4.Contains(address);
+                lock (device)
+                    device.redirect = !blocked;
+
+                bool shouldSpoof = _configuration.AllowlistEnabled ||
+                    !_configuration.NoSpoofIPv4.Contains(address);
+
+                if (shouldSpoof)
+                {
+                    _arp.Spoof(device.ip, gateway.ip);
+                    _currentlySpoofed.Add(address);
+                }
+                else if (_currentlySpoofed.Remove(address))
+                {
+                    _arp.UnSpoof(device.ip, gateway.ip);
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            try
+            {
+                _arp.Dispose();
+            }
+            catch (Exception ex)
+            {
+                ServiceLog.Write("Engine cleanup error: " + ex.Message);
+            }
+            _devices.Dispose();
+            ServiceLog.Write("Packet engine stopped and ARP cleanup requested.");
+        }
+    }
+
+    internal sealed class KafiaNetSelfishNetWindowsService : ServiceBase
+    {
+        private readonly ManualResetEvent _stop = new ManualResetEvent(false);
+        private Thread _worker;
+
+        internal KafiaNetSelfishNetWindowsService()
+        {
+            ServiceName = "KafiaNetSelfishNetEngine";
+            CanStop = true;
+            CanShutdown = true;
+            AutoLog = false;
+        }
+
+        protected override void OnStart(string[] args)
+        {
+            _stop.Reset();
+            _worker = new Thread(WorkerLoop)
+            {
+                IsBackground = true,
+                Name = "KafiaNet SelfishNet engine supervisor"
+            };
+            _worker.Start();
+            ServiceLog.Write("Windows service started; waiting for saved engine configuration.");
+        }
+
+        protected override void OnStop()
+        {
+            _stop.Set();
+            if (_worker != null)
+                _worker.Join(TimeSpan.FromSeconds(15));
+            ServiceLog.Write("Windows service stopped.");
+        }
+
+        protected override void OnShutdown()
+        {
+            OnStop();
+            base.OnShutdown();
+        }
+
+        private void WorkerLoop()
+        {
+            NetworkEngine engine = null;
+            string activeNetworkKey = null;
+            string activePolicyKey = null;
+            DateTime retryAfterUtc = DateTime.MinValue;
+
+            while (!_stop.WaitOne(1000))
+            {
+                EngineConfiguration configuration;
+                try
+                {
+                    configuration = EngineConfiguration.Load();
+                }
+                catch (Exception ex)
+                {
+                    ServiceLog.Write("Could not read engine configuration: " + ex.Message);
+                    continue;
+                }
+
+                if (!configuration.Enabled)
+                {
+                    if (engine != null)
+                    {
+                        engine.Dispose();
+                        engine = null;
+                        activeNetworkKey = null;
+                        activePolicyKey = null;
+                    }
+                    continue;
+                }
+
+                if (engine == null)
+                {
+                    if (DateTime.UtcNow < retryAfterUtc)
+                        continue;
+
+                    try
+                    {
+                        engine = NetworkEngine.Start(configuration, _stop);
+                        activeNetworkKey = configuration.NetworkKey;
+                        activePolicyKey = configuration.PolicyKey;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        ServiceLog.Write("Engine start failed; retrying safely: " + ex.Message);
+                        retryAfterUtc = DateTime.UtcNow.AddSeconds(10);
+                    }
+                    continue;
+                }
+
+                try
+                {
+                    if (!string.Equals(activeNetworkKey, configuration.NetworkKey, StringComparison.Ordinal))
+                        throw new InvalidOperationException("The network adapter or gateway configuration changed.");
+
+                    if (!string.Equals(activePolicyKey, configuration.PolicyKey, StringComparison.Ordinal))
+                    {
+                        engine.UpdateConfiguration(configuration);
+                        activePolicyKey = configuration.PolicyKey;
+                    }
+
+                    engine.Tick();
+                }
+                catch (Exception ex)
+                {
+                    ServiceLog.Write("Engine stopped after a safety or runtime error: " + ex.Message);
+                    engine.Dispose();
+                    engine = null;
+                    activeNetworkKey = null;
+                    activePolicyKey = null;
+                    retryAfterUtc = DateTime.UtcNow.AddSeconds(10);
+                }
+            }
+
+            if (engine != null)
+                engine.Dispose();
+        }
+    }
+
+    internal static class Program
+    {
+        private static void Main()
+        {
+            ServiceBase.Run(new KafiaNetSelfishNetWindowsService());
+        }
+    }
+}
