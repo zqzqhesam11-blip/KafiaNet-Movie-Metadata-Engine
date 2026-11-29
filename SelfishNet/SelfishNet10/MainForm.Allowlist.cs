@@ -256,13 +256,10 @@ namespace SelfishNet
 
             if (IsAllowlistModeEnabled && allowedIpv4.Count == 1 && allowedIpv4.Contains(normalized))
             {
-                DialogResult answer = MessageBox.Show(this,
-                    "Removing this address will leave the allowlist empty and block every discovered client when ARP enforcement is active. Continue?",
-                    "Remove the last allowed IP", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                if (answer != DialogResult.Yes)
-                {
-                    return;
-                }
+                MessageBox.Show(this,
+                    "The background engine uses an empty allowlist as a safety stop. Add another allowed IPv4 address or turn off allowlist mode before removing the last address.",
+                    "Keep at least one allowed IP", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
             if (allowedIpv4.Remove(normalized))
             {
@@ -283,15 +280,12 @@ namespace SelfishNet
 
             if (IsAllowlistModeEnabled && allowedIpv4.Count == 0)
             {
-                DialogResult answer = MessageBox.Show(this,
-                    "The allowlist is empty. When ARP enforcement starts, all discovered client devices will be blocked. Continue?",
-                    "Empty IPv4 allowlist", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                if (answer != DialogResult.Yes)
-                {
-                    loadingAllowlistSettings = true;
-                    blockAllExceptAllowedCheckBox.Checked = false;
-                    loadingAllowlistSettings = false;
-                }
+                MessageBox.Show(this,
+                    "Add at least one allowed IPv4 address before enabling the allowlist. An empty list makes the background engine stop safely.",
+                    "Empty IPv4 allowlist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                loadingAllowlistSettings = true;
+                blockAllExceptAllowedCheckBox.Checked = false;
+                loadingAllowlistSettings = false;
             }
 
             SaveAllowlistSettings();
@@ -417,8 +411,8 @@ namespace SelfishNet
             if (IsAllowlistModeEnabled)
             {
                 modeText = this.toolStripButton2.Checked
-                    ? "ACTIVE: only listed IPv4 clients pass; gateway and this PC are excluded; IPv4 on this LAN"
-                    : "ARMED: press Start to enforce the allowlist";
+                    ? "ENABLED: the background service is configured to pass only listed IPv4 clients; gateway and this PC are excluded"
+                    : "ARMED: press Start to enable the background service allowlist";
                 allowlistStatusLabel.ForeColor = this.toolStripButton2.Checked
                     ? Color.DarkGreen
                     : Color.DarkOrange;
