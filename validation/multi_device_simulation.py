@@ -3314,7 +3314,17 @@ def test_paths_and_ui():
     assert "os.add_dll_directory" in bootstrap
     assert "QT_QPA_PLATFORM_PLUGIN_PATH" in bootstrap
     assert 'importlib.import_module("app_qml")' in bootstrap
-    assert "from PySide6.QtWidgets import QApplication" in current
+    # QApplication is imported from the expanded QtWidgets import block,
+    # alongside the multi-folder Break Window picker components.
+    assert "from PySide6.QtWidgets import (" in current
+    assert "    QApplication," in current
+    assert "    QFileDialog," in current
+    assert "    QDialog," in current
+    assert "    QFileSystemModel," in current
+    assert "SelectionMode.ExtendedSelection" in current
+    assert "def chooseBreakMediaFolders(self)" in current
+    assert '    @Slot("QVariantList", result=bool)' in current
+    assert "def startBreakCopyBatch(self, source_paths)" in current
     assert "QTWIDGETS_QAPPLICATION_SMOKE_TEST: PASS" in current
     assert "OEM_DIAGNOSTICS_SETTINGS_UI_SMOKE_TEST: PASS" in current
     assert "pyside_parts < (6, 10, 1)" in current
