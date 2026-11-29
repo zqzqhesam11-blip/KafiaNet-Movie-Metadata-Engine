@@ -169,7 +169,7 @@ namespace KafiaNet.SelfishNetService
             NetworkEngine engine = new NetworkEngine(adapter, configuration);
             try
             {
-                engine.ValidateExpectedNetwork(adapter, configuration);
+                ValidateExpectedNetwork(adapter, configuration);
                 engine._arp.SetAccessPolicy(configuration.AllowlistEnabled,
                     configuration.AllowedIPv4.Select(IPAddress.Parse).ToArray());
 
