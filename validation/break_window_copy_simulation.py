@@ -62,6 +62,15 @@ def main():
         assert "--sync" in command
         assert command[-1] == "/sdcard/KafiaNet/Film 2026"
 
+        spaced_destination = "/sdcard/KafiaNet/Season 1 Episode 3"
+        apostrophe_destination = "/sdcard/KafiaNet/John's Episode"
+        assert ADBEngine._shell_quote(spaced_destination) == (
+            "'/sdcard/KafiaNet/Season 1 Episode 3'"
+        )
+        assert ADBEngine._shell_quote(apostrophe_destination) == (
+            "'/sdcard/KafiaNet/John'\\''s Episode'"
+        )
+
         # ADB must receive the complete shell command as ONE argument.
         # Splitting it into "sh", "-c", "mkdir", "-p", path makes mkdir see no path.
         mkdir_argv = ADBEngine._adb_mkdir_command(
@@ -80,14 +89,6 @@ def main():
         )
         assert apostrophe_mkdir_argv[-1] == (
             "mkdir -p '/sdcard/KafiaNet/John'\\''s Episode'"
-        )
-        spaced_destination = "/sdcard/KafiaNet/Season 1 Episode 3"
-        assert ADBEngine._shell_quote(spaced_destination) == (
-            "'/sdcard/KafiaNet/Season 1 Episode 3'"
-        )
-        apostrophe_destination = "/sdcard/KafiaNet/John's Episode"
-        assert ADBEngine._shell_quote(apostrophe_destination) == (
-            "'/sdcard/KafiaNet/John'\\''s Episode'"
         )
 
     today = datetime.now().astimezone().isoformat(timespec="seconds")
