@@ -341,11 +341,13 @@ namespace SelfishNet
 
             Dictionary<string, string> values = ReadServiceConfiguration();
             bool sameNetwork = IsServiceConfigurationForSelectedNetwork(values);
-            if (!sameNetwork)
+            bool allowlistEnabled = IsAllowlistModeEnabled;
+            if (!sameNetwork && !allowlistEnabled)
                 return;
 
-            HashSet<string> blocked = ReadServiceAddressSet(values, "BlockedIPv4", true);
-            bool allowlistEnabled = IsAllowlistModeEnabled;
+            HashSet<string> blocked = sameNetwork
+                ? ReadServiceAddressSet(values, "BlockedIPv4", true)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             if (allowlistEnabled)
             {
