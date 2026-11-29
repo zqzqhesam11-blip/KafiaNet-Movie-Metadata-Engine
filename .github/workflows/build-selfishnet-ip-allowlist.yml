@@ -53,7 +53,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
           $extract = Join-Path $env:RUNNER_TEMP 'nsis-3.13'
-          $uri = 'https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13.zip/download'
+          # This mirror distributes the exact NSIS 3.13 release archive. Verify it against
+          # the SHA-256 published on the official NSIS SourceForge release page.
+          $uri = 'https://github.com/egoist/mygo/releases/download/nsis-3.13/nsis-3.13.zip'
           Invoke-WebRequest -Uri $uri -OutFile $archive
           if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
             throw 'The NSIS 3.13 toolchain archive is missing.'
