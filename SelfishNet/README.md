@@ -29,7 +29,7 @@ original SelfishNet packet-forwarding engine.
    should retain Internet access. Use **Remove IP** to revoke an address.
 3. Enable **Block all except allowed IPv4**.
 4. Select **Start redirecting-spoofing** to begin enforcement. The status line
-   says ARMED before the engine starts and ACTIVE only after it starts.
+   says ARMED before Start and ENABLED after the background-service configuration is saved.
 5. Disable the checkbox to return control to the original per-device **Block**
    column.
 
