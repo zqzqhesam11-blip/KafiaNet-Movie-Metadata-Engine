@@ -36,22 +36,15 @@ namespace SelfishNet
         public MainForm(bool startHiddenOnLaunch)
         {
             this._startHiddenOnLaunch = startHiddenOnLaunch;
-            try
-            {
-                this.InitializeComponent();
-                this.InitializeAllowlistControls();
-                this.LoadAllowlistSettings();
-                //this.imageList1.ImageStream = (ImageListStreamer)componentResourceManager.GetObject("imageList1.ImageStream");
-                //this.imageList1.Images.SetKeyName(0, "pc.png");
-                //this.imageList1.Images.SetKeyName(1, "Vista-network_local.png");
-                this.timerStatCount = 0;
-                this.driver = new Driver();
-                instance = this;
-            }
-            catch
-            {
-
-            }
+            this.InitializeComponent();
+            this.InitializeAllowlistControls();
+            this.LoadAllowlistSettings();
+            //this.imageList1.ImageStream = (ImageListStreamer)componentResourceManager.GetObject("imageList1.ImageStream");
+            //this.imageList1.Images.SetKeyName(0, "pc.png");
+            //this.imageList1.Images.SetKeyName(1, "Vista-network_local.png");
+            this.timerStatCount = 0;
+            this.driver = new Driver();
+            instance = this;
         }
 
         //private void ArpForm()
@@ -138,7 +131,17 @@ namespace SelfishNet
             }
 
             IntPtr hGlobalAnsi = Marshal.StringToHGlobalAnsi("npf");
-            if (driver.openDeviceDriver((sbyte*)hGlobalAnsi) != null)
+            bool driverReady;
+            try
+            {
+                driverReady = driver.openDeviceDriver((sbyte*)hGlobalAnsi) != null;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(hGlobalAnsi);
+            }
+
+            if (driverReady)
             {
                 // Restore the last selected adapter, or ask for one if it is unavailable.
                 if (!TryRestoreSavedAdapter())
