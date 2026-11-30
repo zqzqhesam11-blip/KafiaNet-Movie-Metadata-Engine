@@ -71,7 +71,6 @@
     <Compile Include="SelfishNet10\MainForm.Allowlist.cs" />
     <Compile Include="SelfishNet10\MainForm.Security.cs" />
     <Compile Include="SelfishNet10\MainForm.Service.cs" />
-    <Compile Include="SelfishNet10\BlockedDevicesForm.cs" />
     <Compile Include="SelfishNet10\MainForm.cs">
       <SubType>Form</SubType>
     </Compile>
