@@ -3246,8 +3246,19 @@ def test_paths_and_ui():
     assert "process = _AdbPtyProcess.spawn(command, cwd=str(BASE_DIR))" in engine_source
     assert 'args=(process.stdout, stdout_chunks, "stdout")' in engine_source
     push_method = engine_source[wait_start:engine_source.index("@Slot(str, str, str)", wait_start)]
-    assert "subprocess.Popen(" not in push_method
-    assert "stdout=subprocess.PIPE" not in push_method
+    adb_launch_start = engine_source.index(
+        "process = _AdbPtyProcess.spawn(command, cwd=str(BASE_DIR))",
+        wait_start,
+    )
+    adb_reader_start = engine_source.index(
+        "stdout_reader = threading.Thread",
+        adb_launch_start,
+    )
+    adb_launch_block = engine_source[adb_launch_start:adb_reader_start]
+    # ADB itself must use ConPTY; unrelated secure-mkdir subprocess.run calls
+    # elsewhere in _push_thread may legitimately capture stdout/stderr pipes.
+    assert "subprocess.Popen(" not in adb_launch_block
+    assert "stdout=subprocess.PIPE" not in adb_launch_block
     assert "stderr_reader.start()" not in push_method
     assert "combined_output = stdout_text" in push_method
     assert "def _parse_adb_progress_details(line)" in engine_source
