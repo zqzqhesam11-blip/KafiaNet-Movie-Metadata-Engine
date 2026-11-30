@@ -3233,20 +3233,23 @@ def test_paths_and_ui():
     assert "def _remote_directory_exists(" in engine_source
     assert "تمت إعادة توصيل الهاتف" in engine_source
 
-    # Protect against ADB stderr pipe deadlocks and false 100% completion.
+    # ADB must receive a real hidden console so its Windows LinePrinter emits
+    # every native screen-buffer progress update while the transfer is running.
     wait_start = engine_source.index("def _push_thread")
-    stderr_start = engine_source.index("stderr_reader.start()", wait_start)
     stdout_start = engine_source.index("stdout_reader.start()", wait_start)
     wait_call = engine_source.index("return_code = process.wait()", wait_start)
-    assert stderr_start < wait_call
     assert stdout_start < wait_call
-    assert "stderr_reader.join(timeout=2.0)" in engine_source
-    assert "stdout_reader.join(timeout=2.0)" in engine_source
-    assert "stdout=subprocess.PIPE" in engine_source[wait_start:]
+    assert "stdout_reader.join(timeout=5.0)" in engine_source
+    assert "class _AdbPtyProcess:" in engine_source
+    assert "PtyProcess.spawn(" in engine_source
+    assert "backend=Backend.ConPTY" in engine_source
+    assert "process = _AdbPtyProcess.spawn(command, cwd=str(BASE_DIR))" in engine_source
     assert 'args=(process.stdout, stdout_chunks, "stdout")' in engine_source
     push_method = engine_source[wait_start:engine_source.index("@Slot(str, str, str)", wait_start)]
-    assert "stdout=subprocess.PIPE" in push_method
-    assert "stdout=subprocess.DEVNULL" not in push_method
+    assert "subprocess.Popen(" not in push_method
+    assert "stdout=subprocess.PIPE" not in push_method
+    assert "stderr_reader.start()" not in push_method
+    assert "combined_output = stdout_text" in push_method
     assert "def _parse_adb_progress_details(line)" in engine_source
     assert "self._parse_adb_progress_details(line)" in engine_source
     assert "if overall_percent is None and not has_file_progress:" in engine_source
