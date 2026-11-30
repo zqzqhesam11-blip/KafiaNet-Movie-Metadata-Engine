@@ -8,6 +8,7 @@ on:
       - feature/selfishnet-windows-service-20261130
       - fix/selfishnet-ui-deadlock-20261130
       - fix/selfishnet-service-clr-activation-policy-20261130
+      - fix/selfishnet-three-view-device-management-20261130
     paths:
       - 'SelfishNet/**'
       - '.github/workflows/build-selfishnet-ip-allowlist.yml'
@@ -133,6 +134,12 @@ jobs:
           Write-Host "Verified official NSIS archive SHA-256: $archiveHash"
           Write-Host "NSIS launcher: $($nsisExe.FullName)"
           Write-Host "NSIS compiler: $($compiler.FullName)"
+
+      - name: Verify embedded device views and category persistence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & 'validation/selfishnet_three_view_source_smoke.ps1'
 
       - name: Validate startup helper syntax
         shell: pwsh
