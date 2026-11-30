@@ -128,6 +128,15 @@ class WindowsElevatedDropFilter(QAbstractNativeEventFilter):
             self._user32 = ctypes.WinDLL("user32", use_last_error=True)
             self._shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 
+            self._user32.IsWindow.argtypes = [wintypes.HWND]
+            self._user32.IsWindow.restype = wintypes.BOOL
+            if not self._user32.IsWindow(wintypes.HWND(self.hwnd)):
+                self.last_error = (
+                    f"IsWindow rejected the main HWND 0x{self.hwnd:X}; "
+                    "the Qt platform window is not ready yet."
+                )
+                return False
+
             self._user32.ChangeWindowMessageFilterEx.argtypes = [
                 wintypes.HWND,
                 wintypes.UINT,
@@ -177,6 +186,25 @@ class WindowsElevatedDropFilter(QAbstractNativeEventFilter):
             self.last_error = f"Could not initialize native Explorer drop: {exc}"
             print("ELEVATED EXPLORER DROP INITIALIZATION FAILED:", repr(exc))
             return False
+
+    def uninstall(self):
+        """Disable shell drop acceptance when the Qt HWND is replaced or exits."""
+        if not self._installed:
+            return
+
+        try:
+            if self._user32 is not None and self._user32.IsWindow(
+                wintypes.HWND(self.hwnd)
+            ):
+                self._shell32.DragAcceptFiles(self.hwnd, False)
+                for message in (WM_DROPFILES, WM_COPYGLOBALDATA):
+                    self._user32.ChangeWindowMessageFilterEx(
+                        self.hwnd, message, 0, None  # MSGFLT_RESET
+                    )
+        except (AttributeError, OSError, TypeError, ValueError) as exc:
+            print("ELEVATED EXPLORER DROP UNINSTALL WARNING:", repr(exc))
+        finally:
+            self._installed = False
 
     def _read_paths(self, hdrop):
         count = int(
