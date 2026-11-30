@@ -17,8 +17,14 @@ namespace SelfishNet
         {
             blockedDeviceIPv4.Clear();
             noInternetDeviceIPv4.Clear();
-            deviceListsLoaded = true;
 
+            if (cArp == null || nicNet == null || cArp.localIP == null || cArp.routerIP == null)
+            {
+                deviceListsLoaded = false;
+                return;
+            }
+
+            deviceListsLoaded = true;
             try
             {
                 Dictionary<string, string> existing = ReadServiceConfiguration();
@@ -39,7 +45,8 @@ namespace SelfishNet
 
         private void EnsureDeviceManagementSettingsLoaded()
         {
-            if (!deviceListsLoaded)
+            if (!deviceListsLoaded && cArp != null && nicNet != null &&
+                cArp.localIP != null && cArp.routerIP != null)
                 LoadDeviceManagementSettings();
         }
 
