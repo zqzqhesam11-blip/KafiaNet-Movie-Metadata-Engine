@@ -15,6 +15,7 @@ from PySide6.QtCore import QAbstractNativeEventFilter
 WM_DROPFILES = 0x0233
 WM_COPYGLOBALDATA = 0x0049
 MSGFLT_ALLOW = 1
+MSGFLT_RESET = 0
 _DROP_INDEX_ALL = 0xFFFFFFFF
 
 
@@ -199,7 +200,7 @@ class WindowsElevatedDropFilter(QAbstractNativeEventFilter):
                 self._shell32.DragAcceptFiles(self.hwnd, False)
                 for message in (WM_DROPFILES, WM_COPYGLOBALDATA):
                     self._user32.ChangeWindowMessageFilterEx(
-                        self.hwnd, message, 0, None  # MSGFLT_RESET
+                        self.hwnd, message, MSGFLT_RESET, None
                     )
         except (AttributeError, OSError, TypeError, ValueError) as exc:
             print("ELEVATED EXPLORER DROP UNINSTALL WARNING:", repr(exc))
