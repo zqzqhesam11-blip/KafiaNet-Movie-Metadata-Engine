@@ -1,4 +1,3 @@
-using AdvancedDataGridView;
 using DataGridViewNumericUpDownElements;
 using System;
 using System.ComponentModel;
@@ -18,7 +17,7 @@ namespace SelfishNet
 
 		private ToolStripButton toolStripButton4;
 
-		private TreeGridColumn ColPCName;
+		private DataGridViewTextBoxColumn ColPCName;
 
 		private DataGridViewTextBoxColumn ColPCIP;
 
@@ -58,7 +57,7 @@ namespace SelfishNet
 
 		private ToolStripSeparator toolStripSeparator2;
 
-		private TreeGridView treeGridView1;
+		private DataGridView deviceGrid;
 
 		private System.Windows.Forms.ContextMenuStrip ContextMenuViews;
 
@@ -102,7 +101,6 @@ namespace SelfishNet
 		public void InitializeComponent()
 		{
             this.components = new System.ComponentModel.Container();
-            AdvancedDataGridView.TreeGridNode treeGridNode1 = new AdvancedDataGridView.TreeGridNode();
             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(MainForm));
             this.toolStrip1 = new System.Windows.Forms.ToolStrip();
             this.toolStripButton1 = new System.Windows.Forms.ToolStripButton();
@@ -111,8 +109,8 @@ namespace SelfishNet
             this.toolStripSeparator2 = new System.Windows.Forms.ToolStripSeparator();
             this.toolStripButton3 = new System.Windows.Forms.ToolStripButton();
             this.toolStripButton4 = new System.Windows.Forms.ToolStripButton();
-            this.treeGridView1 = new AdvancedDataGridView.TreeGridView();
-            this.ColPCName = new AdvancedDataGridView.TreeGridColumn();
+            this.deviceGrid = new System.Windows.Forms.DataGridView();
+            this.ColPCName = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.ColPCIP = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.ColPCMac = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.ColDownload = new System.Windows.Forms.DataGridViewTextBoxColumn();
@@ -136,7 +134,7 @@ namespace SelfishNet
             this.timerSpoof = new System.Windows.Forms.Timer(this.components);
             this.timerDiscovery = new System.Windows.Forms.Timer(this.components);
             this.toolStrip1.SuspendLayout();
-            ((System.ComponentModel.ISupportInitialize)(this.treeGridView1)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.deviceGrid)).BeginInit();
             this.ContextMenuViews.SuspendLayout();
             this.SuspendLayout();
             // 
@@ -206,19 +204,19 @@ namespace SelfishNet
             this.toolStripButton4.Text = "Help";
             this.toolStripButton4.Click += new System.EventHandler(this.toolStripButton4_Click);
             // 
-            // treeGridView1
+            // deviceGrid
             // 
-            this.treeGridView1.AllowUserToAddRows = false;
-            this.treeGridView1.AllowUserToDeleteRows = false;
-            this.treeGridView1.AllowUserToOrderColumns = true;
-            this.treeGridView1.AllowUserToResizeRows = false;
-            this.treeGridView1.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.Fill;
-            this.treeGridView1.AutoSizeRowsMode = System.Windows.Forms.DataGridViewAutoSizeRowsMode.AllCells;
-            this.treeGridView1.BorderStyle = System.Windows.Forms.BorderStyle.Fixed3D;
-            this.treeGridView1.CellBorderStyle = System.Windows.Forms.DataGridViewCellBorderStyle.RaisedHorizontal;
-            this.treeGridView1.ColumnHeadersBorderStyle = System.Windows.Forms.DataGridViewHeaderBorderStyle.Single;
-            this.treeGridView1.ColumnHeadersHeight = 35;
-            this.treeGridView1.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] {
+            this.deviceGrid.AllowUserToAddRows = false;
+            this.deviceGrid.AllowUserToDeleteRows = false;
+            this.deviceGrid.AllowUserToOrderColumns = true;
+            this.deviceGrid.AllowUserToResizeRows = false;
+            this.deviceGrid.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.Fill;
+            this.deviceGrid.AutoSizeRowsMode = System.Windows.Forms.DataGridViewAutoSizeRowsMode.AllCells;
+            this.deviceGrid.BorderStyle = System.Windows.Forms.BorderStyle.Fixed3D;
+            this.deviceGrid.CellBorderStyle = System.Windows.Forms.DataGridViewCellBorderStyle.RaisedHorizontal;
+            this.deviceGrid.ColumnHeadersBorderStyle = System.Windows.Forms.DataGridViewHeaderBorderStyle.Single;
+            this.deviceGrid.ColumnHeadersHeight = 35;
+            this.deviceGrid.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] {
             this.ColPCName,
             this.ColPCIP,
             this.ColPCMac,
@@ -228,30 +226,25 @@ namespace SelfishNet
             this.ColUploadCap,
             this.ColBlock,
             this.ColSpoof});
-            this.treeGridView1.ContextMenuStrip = this.ContextMenuViews;
-            this.treeGridView1.Dock = System.Windows.Forms.DockStyle.Fill;
-            this.treeGridView1.EditMode = System.Windows.Forms.DataGridViewEditMode.EditOnEnter;
-            this.treeGridView1.ImageList = this.imageList1;
-            this.treeGridView1.Location = new System.Drawing.Point(0, 39);
-            this.treeGridView1.Name = "treeGridView1";
-            treeGridNode1.Height = 20;
-            treeGridNode1.ImageIndex = 1;
-            this.treeGridView1.Nodes.Add(treeGridNode1);
-            this.treeGridView1.RowHeadersVisible = false;
-            this.treeGridView1.ShowCellErrors = false;
-            this.treeGridView1.ShowCellToolTips = false;
-            this.treeGridView1.ShowEditingIcon = false;
-            this.treeGridView1.ShowRowErrors = false;
-            this.treeGridView1.Size = new System.Drawing.Size(703, 363);
-            this.treeGridView1.TabIndex = 1;
-            this.treeGridView1.CellPainting += new System.Windows.Forms.DataGridViewCellPaintingEventHandler(this.treeGridView1_CellPainting);
-            this.treeGridView1.CellValueChanged += new System.Windows.Forms.DataGridViewCellEventHandler(this.treeGridView1_CellValueChanged);
-            this.treeGridView1.CurrentCellDirtyStateChanged += new System.EventHandler(this.treeGridView1_CurrentCellDirtyStateChanged);
+            this.deviceGrid.ContextMenuStrip = this.ContextMenuViews;
+            this.deviceGrid.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.deviceGrid.EditMode = System.Windows.Forms.DataGridViewEditMode.EditOnEnter;
+            this.deviceGrid.Location = new System.Drawing.Point(0, 39);
+            this.deviceGrid.Name = "deviceGrid";
+            this.deviceGrid.RowHeadersVisible = false;
+            this.deviceGrid.ShowCellErrors = false;
+            this.deviceGrid.ShowCellToolTips = false;
+            this.deviceGrid.ShowEditingIcon = false;
+            this.deviceGrid.ShowRowErrors = false;
+            this.deviceGrid.Size = new System.Drawing.Size(703, 363);
+            this.deviceGrid.TabIndex = 1;
+            this.deviceGrid.CellPainting += new System.Windows.Forms.DataGridViewCellPaintingEventHandler(this.deviceGrid_CellPainting);
+            this.deviceGrid.CellValueChanged += new System.Windows.Forms.DataGridViewCellEventHandler(this.deviceGrid_CellValueChanged);
+            this.deviceGrid.CurrentCellDirtyStateChanged += new System.EventHandler(this.deviceGrid_CurrentCellDirtyStateChanged);
             // 
             // ColPCName
             // 
             this.ColPCName.AutoSizeMode = System.Windows.Forms.DataGridViewAutoSizeColumnMode.Fill;
-            this.ColPCName.DefaultNodeImage = null;
             this.ColPCName.FillWeight = 180.4366F;
             this.ColPCName.HeaderText = "PC Name";
             this.ColPCName.MinimumWidth = 40;
@@ -466,18 +459,18 @@ namespace SelfishNet
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.ClientSize = new System.Drawing.Size(703, 402);
-            this.Controls.Add(this.treeGridView1);
+            this.Controls.Add(this.deviceGrid);
             this.Controls.Add(this.toolStrip1);
             this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
             this.MaximizeBox = false;
             this.Name = "MainForm";
-            this.Text = "KafiaNet SelfishNet v1.1.0";
+            this.Text = "KafiaNet SelfishNet v1.3.0";
             this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.MainForm_FormClosing);
             this.Load += new System.EventHandler(this.MainForm_Load);
             this.Resize += new System.EventHandler(this.MainForm_Resize);
             this.toolStrip1.ResumeLayout(false);
             this.toolStrip1.PerformLayout();
-            ((System.ComponentModel.ISupportInitialize)(this.treeGridView1)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.deviceGrid)).EndInit();
             this.ContextMenuViews.ResumeLayout(false);
             this.ResumeLayout(false);
             this.PerformLayout();

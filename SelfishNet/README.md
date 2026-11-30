@@ -71,3 +71,12 @@ The installer now adds a separate Windows service named **KafiaNetSelfishNetEngi
 The UI still starts in background mode at user logon and can be restored with **Ctrl + Alt + Shift + F9**. Its password prompt protects against accidental access or closure; it is not an operating-system security boundary. A local administrator can stop the service, change its configuration, or uninstall the program. The application does not disable Task Manager, Windows shortcuts, or administrator controls.
 
 **Network scope remains IPv4 on the selected adapter's local Ethernet segment.** The service does not provide IPv6 filtering or router/VLAN-level isolation. Test on the intended LAN before relying on it for production enforcement.
+
+
+## Device lists and automatic blocking (v1.3.0)
+
+The main Devices view is a flat Windows Forms grid with no expandable TreeGridView nodes. Each allowed device has its own **Block** button in its row.
+
+The **Blocked** view contains ordinary blocked devices and offers **Allow** only. The **No Internet** view is the only place with a manual IPv4 entry. Added addresses must belong to the selected adapter's IPv4 subnet and cannot be the local PC or gateway. Permanent entries are saved separately and also included in the service's blocked-address policy.
+
+**Auto-block new devices** is enabled by default. Newly discovered clients are recorded in the blocked list unless they have previously been explicitly allowed. When the background network engine is stopped, those blocks are queued in the saved policy and become effective when the engine is started. Turn the checkbox off to stop auto-blocking future discoveries.

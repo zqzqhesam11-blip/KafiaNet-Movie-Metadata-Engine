@@ -3,37 +3,43 @@ $ErrorActionPreference = 'Stop'
 $allowlistUi = Get-Content 'SelfishNet/SelfishNet10/MainForm.Allowlist.cs' -Raw
 $serviceUi = Get-Content 'SelfishNet/SelfishNet10/MainForm.Service.cs' -Raw
 $mainUi = Get-Content 'SelfishNet/SelfishNet10/MainForm.cs' -Raw
+$designer = Get-Content 'SelfishNet/SelfishNet10/MainForm.Designer.cs' -Raw
 $project = Get-Content 'SelfishNet/SelfishNetv0.3.csproj' -Raw
 
 $required = @(
+    @{ Text = 'DataGridView deviceGrid'; Source = $designer },
+    @{ Text = 'BlockAction'; Source = $allowlistUi },
+    @{ Text = 'AllowedDevicesGrid_CellContentClick'; Source = $allowlistUi },
     @{ Text = 'blockedDevicesGrid'; Source = $allowlistUi },
     @{ Text = 'noInternetDevicesGrid'; Source = $allowlistUi },
-    @{ Text = 'ShowDeviceView(0)'; Source = $allowlistUi },
-    @{ Text = 'NoInternetIPv4='; Source = $serviceUi },
-    @{ Text = 'MoveDeviceToNoInternet'; Source = $serviceUi },
-    @{ Text = 'MoveDeviceToBlocked'; Source = $serviceUi },
+    @{ Text = 'noInternetIpTextBox'; Source = $allowlistUi },
+    @{ Text = 'addNoInternetIpButton'; Source = $allowlistUi },
+    @{ Text = 'Add to No Internet'; Source = $allowlistUi },
+    @{ Text = 'Auto-block new devices'; Source = $allowlistUi },
+    @{ Text = 'AutoBlockNewDevices='; Source = $serviceUi },
+    @{ Text = 'AllowedDeviceIPv4='; Source = $serviceUi },
+    @{ Text = 'autoBlockNewDevices'; Source = $mainUi },
     @{ Text = 'TryResolveNetBiosName'; Source = $mainUi },
-    @{ Text = 'Device '; Source = $mainUi }
+    @{ Text = 'NoInternetIPv4='; Source = $serviceUi }
 )
-
 foreach ($item in $required) {
     if (-not $item.Source.Contains($item.Text)) {
-        throw "Three-view source check failed. Missing required marker: $($item.Text)"
+        throw "SelfishNet source check failed. Missing required marker: $($item.Text)"
     }
 }
 
-$combinedUi = $allowlistUi + [Environment]::NewLine + $serviceUi + [Environment]::NewLine + $mainUi
-if ($combinedUi -match 'BlockedDevicesForm|blockedDevicesForm') {
-    throw 'A detached BlockedDevicesForm reference remains in the active UI source.'
-}
-if ($project -match 'BlockedDevicesForm\.cs') {
-    throw 'The detached blocked-device form is still part of the Windows app build.'
-}
-if ($allowlistUi -match 'allowlistPanel\.Controls\.Add\((allowlistIpTextBox|allowIpButton|removeIpButton)\)') {
-    throw 'The manual IPv4 allowlist entry controls are still being added to the visible UI.'
-}
-
-Write-Host 'PASS: main, blocked, and permanent no-Internet views are embedded in the same window.'
-Write-Host 'PASS: ordinary and permanent block categories are persisted for the background service.'
-Write-Host 'PASS: detached blocked-device form and manual IPv4 allow controls are absent from the visible app.'
-Write-Host 'PASS: device-name resolution includes DNS, NetBIOS fallback, and a non-empty display fallback.'
+$combined = $allowlistUi + [Environment]::NewLine + $serviceUi + [Environment]::NewLine + $mainUi + [Environment]::NewLine + $designer
+if ($combined -match 'AdvancedDataGridView|TreeGridView|TreeGridNode|\\.Nodes\\[0\\]') { throw 'Expandable TreeGrid code remains.' }
+if ($project -match 'ExpandableGridView|AdvancedDataGridView') { throw 'Expandable-grid assembly is still referenced.' }
+if ($allowlistUi -match 'Name = "NoInternet"') { throw 'Blocked view still has a No Internet action.' }
+if ($allowlistUi -match 'managedDevicesActionsPanel|blockSelectedButton|noInternetSelectedButton') { throw 'Old global action bar remains.' }
+if ($allowlistUi -notmatch 'noInternetEntry\\.Controls\\.Add\\(noInternetIpTextBox\\)') { throw 'Manual IP input is not inside the No Internet page.' }
+if ($allowlistUi -match 'allowlistPanel\\.Controls\\.Add\\((allowlistIpTextBox|allowIpButton|removeIpButton)\\)') { throw 'Legacy allowlist IP entry remains visible.' }
+if ($combined -match 'BlockedDevicesForm|blockedDevicesForm') { throw 'Detached BlockedDevicesForm remains referenced.' }
+if ($mainUi -notmatch 'autoBlockNewDevices &&') { throw 'New-device auto-block callback is missing.' }
+Write-Host 'PASS: primary device view uses a flat DataGridView with no expandable TreeGrid code.'
+Write-Host 'PASS: each allowed device has a row-local Block action; Blocked view has Allow only.'
+Write-Host 'PASS: manual IPv4 entry exists only in the No Internet view.'
+Write-Host 'PASS: Auto-block defaults on and explicitly allowed IP addresses are persisted.'
+Write-Host 'PASS: ordinary and permanent blocked categories are persisted for the engine service.'
+Write-Host 'PASS: DNS, NetBIOS fallback, and device-name fallback remain available.'

@@ -1,4 +1,3 @@
-using AdvancedDataGridView;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -6,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Windows.Forms;
 
@@ -24,11 +24,11 @@ namespace SelfishNet
         private ToolTip allowlistToolTip;
         private bool loadingAllowlistSettings;
         private TableLayoutPanel mainLayoutPanel;
-        private Button blockSelectedButton;
         private Button showBlockedButton;
         private Button showMainButton;
         private Button showNoInternetButton;
-        private Button noInternetSelectedButton;
+        private CheckBox autoBlockNewDevicesCheckBox;
+        private bool loadingAutoBlockSetting;
         private Panel titleBarPanel;
         private Label titleBarLabel;
         private FlowLayoutPanel titleBarButtons;
@@ -37,7 +37,10 @@ namespace SelfishNet
         private Button hideWindowButton;
         private Panel allowedDevicesPanel;
         private Panel deviceViewsPanel;
-        private Panel managedDevicesActionsPanel;
+        private Panel noInternetPanel;
+        private Panel noInternetInputPanel;
+        private TextBox noInternetIpTextBox;
+        private Button addNoInternetIpButton;
         private DataGridView blockedDevicesGrid;
         private DataGridView noInternetDevicesGrid;
 
@@ -69,7 +72,7 @@ namespace SelfishNet
 
             titleBarLabel = new Label();
             titleBarLabel.Dock = DockStyle.Fill;
-            titleBarLabel.Text = "KafiaNet SelfishNet v1.2.0";
+            titleBarLabel.Text = "KafiaNet SelfishNet v1.3.0";
             titleBarLabel.TextAlign = ContentAlignment.MiddleLeft;
             titleBarLabel.ForeColor = SystemColors.ControlText;
             titleBarLabel.Font = new Font(SystemFonts.DefaultFont, FontStyle.Bold);
@@ -139,6 +142,13 @@ namespace SelfishNet
             changePasswordButton = CreateNavigationButton("Change password", 122);
             changePasswordButton.Click += changePasswordButton_Click;
 
+            autoBlockNewDevicesCheckBox = new CheckBox();
+            autoBlockNewDevicesCheckBox.AutoSize = true;
+            autoBlockNewDevicesCheckBox.Text = "Auto-block new devices";
+            autoBlockNewDevicesCheckBox.Checked = true;
+            autoBlockNewDevicesCheckBox.Margin = new Padding(12, 7, 4, 2);
+            autoBlockNewDevicesCheckBox.CheckedChanged += autoBlockNewDevicesCheckBox_CheckedChanged;
+
             allowlistStatusLabel = new Label();
             allowlistStatusLabel.AutoSize = false;
             allowlistStatusLabel.Visible = false;
@@ -154,46 +164,86 @@ namespace SelfishNet
             navigation.Controls.Add(showBlockedButton);
             navigation.Controls.Add(showNoInternetButton);
             navigation.Controls.Add(changePasswordButton);
+            navigation.Controls.Add(autoBlockNewDevicesCheckBox);
             allowlistPanel.Controls.Add(navigation);
-
-            blockSelectedButton = CreateNavigationButton("Block", 92);
-            blockSelectedButton.Click += blockSelectedButton_Click;
-
-            noInternetSelectedButton = CreateNavigationButton("No Internet", 116);
-            noInternetSelectedButton.Click += noInternetSelectedButton_Click;
-
-            managedDevicesActionsPanel = new Panel();
-            managedDevicesActionsPanel.Dock = DockStyle.Top;
-            managedDevicesActionsPanel.Height = 40;
-            managedDevicesActionsPanel.Padding = new Padding(6, 4, 6, 4);
-            managedDevicesActionsPanel.Controls.Add(blockSelectedButton);
-            managedDevicesActionsPanel.Controls.Add(noInternetSelectedButton);
-            blockSelectedButton.Location = new Point(6, 4);
-            noInternetSelectedButton.Location = new Point(104, 4);
 
             allowedDevicesPanel = new Panel();
             allowedDevicesPanel.Dock = DockStyle.Fill;
             allowedDevicesPanel.Margin = Padding.Empty;
-            allowedDevicesPanel.Controls.Add(this.treeGridView1);
-            allowedDevicesPanel.Controls.Add(managedDevicesActionsPanel);
-            this.treeGridView1.Dock = DockStyle.Fill;
-            this.treeGridView1.Margin = Padding.Empty;
-            managedDevicesActionsPanel.BringToFront();
+            allowedDevicesPanel.Controls.Add(this.deviceGrid);
+            this.deviceGrid.Dock = DockStyle.Fill;
+            this.deviceGrid.Margin = Padding.Empty;
+            this.deviceGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            this.deviceGrid.MultiSelect = false;
+            this.deviceGrid.AllowUserToAddRows = false;
+            this.deviceGrid.AllowUserToDeleteRows = false;
+            this.deviceGrid.RowHeadersVisible = false;
+            this.deviceGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            this.deviceGrid.BackgroundColor = SystemColors.Window;
+            this.deviceGrid.BorderStyle = BorderStyle.None;
+            this.deviceGrid.ColumnHeadersHeight = 34;
+            this.deviceGrid.RowTemplate.Height = 30;
+            DataGridViewButtonColumn blockActionColumn = new DataGridViewButtonColumn();
+            blockActionColumn.Name = "BlockAction";
+            blockActionColumn.HeaderText = "";
+            blockActionColumn.Text = "Block";
+            blockActionColumn.UseColumnTextForButtonValue = true;
+            blockActionColumn.FillWeight = 52;
+            blockActionColumn.MinimumWidth = 76;
+            this.deviceGrid.Columns.Add(blockActionColumn);
+            blockActionColumn.DisplayIndex = 7;
+            this.deviceGrid.CellContentClick += AllowedDevicesGrid_CellContentClick;
 
             blockedDevicesGrid = CreateManagedDevicesGrid(false);
             noInternetDevicesGrid = CreateManagedDevicesGrid(true);
             blockedDevicesGrid.CellContentClick += ManagedDevicesGrid_CellContentClick;
             noInternetDevicesGrid.CellContentClick += ManagedDevicesGrid_CellContentClick;
 
+            noInternetPanel = new Panel();
+            noInternetPanel.Dock = DockStyle.Fill;
+            noInternetPanel.Margin = Padding.Empty;
+            noInternetPanel.BackColor = SystemColors.Window;
+
+            noInternetInputPanel = new Panel();
+            noInternetInputPanel.Dock = DockStyle.Top;
+            noInternetInputPanel.Height = 46;
+            noInternetInputPanel.Padding = new Padding(8, 7, 8, 5);
+
+            FlowLayoutPanel noInternetEntry = new FlowLayoutPanel();
+            noInternetEntry.Dock = DockStyle.Fill;
+            noInternetEntry.WrapContents = false;
+            noInternetEntry.FlowDirection = FlowDirection.LeftToRight;
+            noInternetEntry.Margin = Padding.Empty;
+
+            Label noInternetIpLabel = new Label();
+            noInternetIpLabel.Text = "Device IPv4:";
+            noInternetIpLabel.AutoSize = true;
+            noInternetIpLabel.Margin = new Padding(2, 7, 6, 0);
+
+            noInternetIpTextBox = new TextBox();
+            noInternetIpTextBox.Width = 190;
+            noInternetIpTextBox.Margin = new Padding(2, 1, 8, 1);
+
+            addNoInternetIpButton = CreateNavigationButton("Add to No Internet", 150);
+            addNoInternetIpButton.Click += addNoInternetIpButton_Click;
+
+            noInternetEntry.Controls.Add(noInternetIpLabel);
+            noInternetEntry.Controls.Add(noInternetIpTextBox);
+            noInternetEntry.Controls.Add(addNoInternetIpButton);
+            noInternetInputPanel.Controls.Add(noInternetEntry);
+            noInternetPanel.Controls.Add(noInternetDevicesGrid);
+            noInternetPanel.Controls.Add(noInternetInputPanel);
+            noInternetInputPanel.BringToFront();
+
             deviceViewsPanel = new Panel();
             deviceViewsPanel.Dock = DockStyle.Fill;
             deviceViewsPanel.Margin = Padding.Empty;
             deviceViewsPanel.Controls.Add(allowedDevicesPanel);
             deviceViewsPanel.Controls.Add(blockedDevicesGrid);
-            deviceViewsPanel.Controls.Add(noInternetDevicesGrid);
+            deviceViewsPanel.Controls.Add(noInternetPanel);
 
             this.Controls.Remove(this.toolStrip1);
-            this.Controls.Remove(this.treeGridView1);
+            this.Controls.Remove(this.deviceGrid);
 
             mainLayoutPanel = new TableLayoutPanel();
             mainLayoutPanel.Dock = DockStyle.Fill;
@@ -219,7 +269,10 @@ namespace SelfishNet
 
             this.ColBlock.Visible = false;
             this.ViewMenuBlock.Visible = false;
-            this.treeGridView1.DataError += treeGridView1_DataError;
+            this.deviceGrid.DataError += deviceGrid_DataError;
+            this.ClientSize = new Size(1000, 620);
+            this.MinimumSize = new Size(860, 500);
+            this.StartPosition = FormStartPosition.CenterScreen;
             ShowDeviceView(0);
         }
 
@@ -305,15 +358,6 @@ namespace SelfishNet
                     FillWeight = 48,
                     MinimumWidth = 72
                 });
-                grid.Columns.Add(new DataGridViewButtonColumn
-                {
-                    Name = "NoInternet",
-                    HeaderText = "",
-                    Text = "No Internet",
-                    UseColumnTextForButtonValue = true,
-                    FillWeight = 65,
-                    MinimumWidth = 100
-                });
             }
             return grid;
         }
@@ -325,11 +369,11 @@ namespace SelfishNet
 
             allowedDevicesPanel.Visible = view == 0;
             blockedDevicesGrid.Visible = view == 1;
-            noInternetDevicesGrid.Visible = view == 2;
+            noInternetPanel.Visible = view == 2;
 
             Control active = view == 0
                 ? (Control)allowedDevicesPanel
-                : view == 1 ? (Control)blockedDevicesGrid : (Control)noInternetDevicesGrid;
+                : view == 1 ? (Control)blockedDevicesGrid : (Control)noInternetPanel;
             active.BringToFront();
             RefreshDeviceViews();
         }
@@ -342,6 +386,110 @@ namespace SelfishNet
         private void showNoInternetButton_Click(object sender, EventArgs e)
         {
             ShowDeviceView(2);
+        }
+
+        private void AllowedDevicesGrid_CellContentClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 ||
+                deviceGrid.Columns[e.ColumnIndex].Name != "BlockAction")
+                return;
+
+            object value = deviceGrid.Rows[e.RowIndex].Cells[1].Value;
+            if (value != null)
+                BlockAllowedDevice(value.ToString());
+        }
+
+        private void autoBlockNewDevicesCheckBox_CheckedChanged(object sender, EventArgs e)
+        {
+            if (loadingAutoBlockSetting || autoBlockNewDevicesCheckBox == null)
+                return;
+
+            if (cArp == null || nicNet == null)
+            {
+                autoBlockNewDevices = autoBlockNewDevicesCheckBox.Checked;
+                return;
+            }
+
+            EnsureDeviceManagementSettingsLoaded();
+            bool previous = autoBlockNewDevices;
+            autoBlockNewDevices = autoBlockNewDevicesCheckBox.Checked;
+            if (!PublishServiceConfiguration())
+            {
+                autoBlockNewDevices = previous;
+                loadingAutoBlockSetting = true;
+                try { autoBlockNewDevicesCheckBox.Checked = previous; }
+                finally { loadingAutoBlockSetting = false; }
+            }
+        }
+
+        private void addNoInternetIpButton_Click(object sender, EventArgs e)
+        {
+            string normalized;
+            if (!TryNormalizeIpv4(noInternetIpTextBox.Text, out normalized))
+            {
+                MessageBox.Show(this, "Enter a valid unicast IPv4 address.",
+                    "Invalid IPv4 address", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                noInternetIpTextBox.Focus();
+                return;
+            }
+
+            if (cArp == null || nicNet == null || cArp.localIP == null || cArp.routerIP == null)
+            {
+                MessageBox.Show(this, "Select a network adapter first.",
+                    "Network adapter required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string local = new IPAddress(cArp.localIP).ToString();
+            string gateway = new IPAddress(cArp.routerIP).ToString();
+            if (string.Equals(normalized, local, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, gateway, StringComparison.OrdinalIgnoreCase) ||
+                !IsAddressInSelectedSubnet(normalized))
+            {
+                MessageBox.Show(this, "The address must belong to this adapter's local IPv4 subnet and cannot be this PC or the gateway.",
+                    "Address outside the selected network", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                noInternetIpTextBox.Focus();
+                return;
+            }
+
+            MoveDeviceToNoInternet(normalized);
+            if (noInternetDeviceIPv4.Contains(normalized))
+            {
+                noInternetIpTextBox.Clear();
+                ShowDeviceView(2);
+            }
+        }
+
+        private bool IsAddressInSelectedSubnet(string ipv4)
+        {
+            IPAddress target;
+            if (!IPAddress.TryParse(ipv4, out target) ||
+                target.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
+                nicNet == null)
+                return false;
+
+            byte[] targetBytes = target.GetAddressBytes();
+            foreach (UnicastIPAddressInformation unicast in nicNet.GetIPProperties().UnicastAddresses)
+            {
+                if (unicast.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
+                    unicast.IPv4Mask == null)
+                    continue;
+
+                byte[] localBytes = unicast.Address.GetAddressBytes();
+                byte[] maskBytes = unicast.IPv4Mask.GetAddressBytes();
+                bool matches = true;
+                for (int i = 0; i < targetBytes.Length; i++)
+                {
+                    if ((targetBytes[i] & maskBytes[i]) != (localBytes[i] & maskBytes[i]))
+                    {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (matches)
+                    return true;
+            }
+            return false;
         }
 
         private void ManagedDevicesGrid_CellContentClick(object sender, DataGridViewCellEventArgs e)
@@ -360,8 +508,6 @@ namespace SelfishNet
             {
                 if (action == "Allow")
                     AllowDeviceFromBlockedWindow(ipv4);
-                else if (action == "NoInternet")
-                    MoveDeviceToNoInternet(ipv4);
             }
             else if (grid == noInternetDevicesGrid)
             {
@@ -435,6 +581,19 @@ namespace SelfishNet
                 object value = row.Cells["IPv4"].Value;
                 if (value != null && string.Equals(value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
                     row.Cells["DeviceName"].Value = name;
+            }
+        }
+
+        private void UpdateAllowedDeviceName(string ipv4, string name)
+        {
+            if (deviceGrid == null || string.IsNullOrWhiteSpace(name))
+                return;
+
+            foreach (DataGridViewRow row in deviceGrid.Rows)
+            {
+                object value = row.Cells[1].Value;
+                if (value != null && string.Equals(value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
+                    row.Cells[0].Value = name;
             }
         }
 
@@ -664,7 +823,7 @@ namespace SelfishNet
 
         private void ApplyAccessPolicyToKnownDevices()
         {
-            if (this.cArp == null || this.pcs == null || this.treeGridView1.Nodes.Count == 0)
+            if (this.cArp == null || this.pcs == null || this.deviceGrid.Rows.Count == 0)
             {
                 return;
             }
@@ -672,9 +831,9 @@ namespace SelfishNet
             bool allowlistEnabled = IsAllowlistModeEnabled;
             UpdateEngineAccessPolicy();
 
-            for (int index = 0; index < this.treeGridView1.Nodes[0].Nodes.Count; index++)
+            for (int index = 0; index < this.deviceGrid.Rows.Count; index++)
             {
-                TreeGridNode node = this.treeGridView1.Nodes[0].Nodes[index];
+                DataGridViewRow node = this.deviceGrid.Rows[index];
                 if (node.Cells[1].Value == null)
                 {
                     continue;
@@ -709,7 +868,7 @@ namespace SelfishNet
                 ReconcileDeviceWindows();
         }
 
-        private void treeGridView1_DataError(object sender, DataGridViewDataErrorEventArgs e)
+        private void deviceGrid_DataError(object sender, DataGridViewDataErrorEventArgs e)
         {
             string detail = e.Exception == null ? "Unknown DataGridView error." : e.Exception.ToString();
             try

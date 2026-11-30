@@ -1,4 +1,3 @@
-using AdvancedDataGridView;
 using PcapNet;
 using System;
 using System.Collections.Generic;
@@ -69,20 +68,24 @@ namespace SelfishNet
                 return;
 
             if (pc.isGateway)
-            {
-                TreeGridNode root = this.treeGridView1.Nodes[0];
-                root.Cells[0].Value = "Allowed devices";
-                root.Cells[1].Value = "";
-                root.Cells[2].Value = "";
-                root.ImageIndex = 1;
                 return;
-            }
 
             if (pc.isLocalPc)
                 return;
 
             string ipv4 = pc.ip.ToString();
             EnsureDeviceManagementSettingsLoaded();
+            if (autoBlockNewDevices &&
+                !allowedDeviceIPv4.Contains(ipv4) &&
+                !blockedDeviceIPv4.Contains(ipv4) &&
+                !noInternetDeviceIPv4.Contains(ipv4))
+            {
+                // Queue the policy even while the engine is stopped. It is enforced
+                // by the service as soon as network control is started.
+                if (blockedDeviceIPv4.Add(ipv4) && !PublishServiceConfiguration())
+                    blockedDeviceIPv4.Remove(ipv4);
+            }
+
             if (IsServiceBlockedAddress(ipv4))
             {
                 RemoveAllowedDeviceRow(ipv4);
@@ -94,12 +97,12 @@ namespace SelfishNet
             RefreshDeviceViews();
         }
 
-        private TreeGridNode FindAllowedDeviceRow(string ipv4)
+        private DataGridViewRow FindAllowedDeviceRow(string ipv4)
         {
-            if (treeGridView1 == null || treeGridView1.Nodes.Count == 0)
+            if (deviceGrid == null)
                 return null;
 
-            foreach (TreeGridNode node in treeGridView1.Nodes[0].Nodes)
+            foreach (DataGridViewRow node in deviceGrid.Rows)
             {
                 object value = node.Cells[1].Value;
                 if (value != null && string.Equals(
@@ -111,10 +114,10 @@ namespace SelfishNet
 
         private void AddOrUpdateAllowedDeviceRow(PC device, string ipv4)
         {
-            if (string.IsNullOrWhiteSpace(ipv4) || treeGridView1.Nodes.Count == 0)
+            if (string.IsNullOrWhiteSpace(ipv4) || deviceGrid == null)
                 return;
 
-            TreeGridNode node = FindAllowedDeviceRow(ipv4);
+            DataGridViewRow node = FindAllowedDeviceRow(ipv4);
             string deviceName = device == null || string.IsNullOrWhiteSpace(device.name) ||
                 string.Equals(device.name, "noname", StringComparison.OrdinalIgnoreCase)
                 ? "Device " + ipv4.Substring(ipv4.LastIndexOf('.') + 1)
@@ -130,8 +133,8 @@ namespace SelfishNet
                 {
                     deviceName, ipv4, macAddress, "", "", 0m, 0m, false, true
                 };
-                node = treeGridView1.Nodes[0].Nodes.Add(values);
-                node.ImageIndex = 0;
+                int rowIndex = deviceGrid.Rows.Add(values);
+                node = deviceGrid.Rows[rowIndex];
                 node.Cells[5].ReadOnly = false;
                 node.Cells[6].ReadOnly = false;
             }
@@ -151,16 +154,16 @@ namespace SelfishNet
 
         private void RemoveAllowedDeviceRow(string ipv4)
         {
-            if (treeGridView1 == null || treeGridView1.Nodes.Count == 0)
+            if (deviceGrid == null)
                 return;
 
-            for (int index = 0; index < treeGridView1.Nodes[0].Nodes.Count; index++)
+            for (int index = 0; index < deviceGrid.Rows.Count; index++)
             {
-                object value = treeGridView1.Nodes[0].Nodes[index].Cells[1].Value;
+                object value = deviceGrid.Rows[index].Cells[1].Value;
                 if (value != null && string.Equals(
                     value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
                 {
-                    treeGridView1.Nodes[0].Nodes.RemoveAt(index);
+                    deviceGrid.Rows.RemoveAt(index);
                     return;
                 }
             }
@@ -447,8 +450,7 @@ namespace SelfishNet
             this.pcs.addPcToList(pC);
             this.timer2.Interval = 5000;
             this.timer2.Start();
-            this.treeGridView1.Nodes[0].Expand();
-            cArp.startArpDiscovery();
+                        cArp.startArpDiscovery();
             SaveSelectedAdapter(nic);
             PublishServiceConfiguration();
             RestoreServiceButtonState();
@@ -461,11 +463,11 @@ namespace SelfishNet
         private void timer1_Tick(object sender, EventArgs e)
         {
             this.timerStatCount++;
-            for (int i = 0; i < this.treeGridView1.Nodes[0].Nodes.Count; i++)
+            for (int i = 0; i < this.deviceGrid.Rows.Count; i++)
             {
                 try
                 {
-                    IPAddress ipAddress = tools.getIpAddress(this.treeGridView1.Nodes[0].Nodes[i].Cells[1].Value.ToString());
+                    IPAddress ipAddress = tools.getIpAddress(this.deviceGrid.Rows[i].Cells[1].Value.ToString());
                     PC pCFromIP = pcs.getPCFromIP(ipAddress.GetAddressBytes());
                     double num = (float)pCFromIP.nbPacketReceivedSinceLastReset * 0.0009765625;
                     float interval = (float)(num / (float)(timer1.Interval / 1000) / (float)timerStatCount);
@@ -485,8 +487,8 @@ namespace SelfishNet
                         string str3 = str1;
                         str1 = str3.Remove(str3.IndexOf(".") + 1, str1.Length + num3);
                     }
-                    this.treeGridView1.Nodes[0].Nodes[i].Cells[3].Value = str;
-                    this.treeGridView1.Nodes[0].Nodes[i].Cells[4].Value = str1;
+                    this.deviceGrid.Rows[i].Cells[3].Value = str;
+                    this.deviceGrid.Rows[i].Cells[4].Value = str1;
                 }
                 catch (Exception)
                 {
@@ -499,11 +501,11 @@ namespace SelfishNet
         private void timer2_Tick(object sender, EventArgs e)
         {
             int num = 0;
-            if (0 < this.treeGridView1.Nodes[0].Nodes.Count)
+            if (0 < this.deviceGrid.Rows.Count)
             {
                 do
                 {
-                    IPAddress ipAddress = tools.getIpAddress(this.treeGridView1.Nodes[0].Nodes[num].Cells[1].Value.ToString());
+                    IPAddress ipAddress = tools.getIpAddress(this.deviceGrid.Rows[num].Cells[1].Value.ToString());
                     PC pCFromIP = this.pcs.getPCFromIP(ipAddress.GetAddressBytes());
                     if (pCFromIP != null && !pCFromIP.isGateway && !pCFromIP.isLocalPc && DateTime.Now.Ticks - ((DateTime)pCFromIP.timeSinceLastRarp).Ticks > 3500000000L)
                     {
@@ -512,14 +514,14 @@ namespace SelfishNet
                     }
                     num++;
                 }
-                while (num < this.treeGridView1.Nodes[0].Nodes.Count);
+                while (num < this.deviceGrid.Rows.Count);
             }
             int num1 = 0;
-            if (0 < this.treeGridView1.Nodes[0].Nodes.Count)
+            if (0 < this.deviceGrid.Rows.Count)
             {
                 do
                 {
-                    IPAddress pAddress = tools.getIpAddress(this.treeGridView1.Nodes[0].Nodes[num1].Cells[1].Value.ToString());
+                    IPAddress pAddress = tools.getIpAddress(this.deviceGrid.Rows[num1].Cells[1].Value.ToString());
                     PC pC = this.pcs.getPCFromIP(pAddress.GetAddressBytes());
                     if (pC != null && DateTime.Now.Ticks - ((DateTime)pC.timeSinceLastRarp).Ticks > (long)200000000)
                     {
@@ -527,14 +529,14 @@ namespace SelfishNet
                     }
                     num1++;
                 }
-                while (num1 < this.treeGridView1.Nodes[0].Nodes.Count);
+                while (num1 < this.deviceGrid.Rows.Count);
             }
         }
 
         private void timerSpoof_Tick(object sender, EventArgs e)
         {
             this.timerSpoof.Interval = 5000;
-            if (this.cArp == null || this.cArp.routerIP == null || this.pcs == null || this.treeGridView1.Nodes.Count == 0)
+            if (this.cArp == null || this.cArp.routerIP == null || this.pcs == null || this.deviceGrid.Rows.Count == 0)
             {
                 return;
             }
@@ -542,9 +544,9 @@ namespace SelfishNet
             bool enforceAllowlist = IsAllowlistModeEnabled;
             this.UpdateEngineAccessPolicy();
 
-            for (int index = 0; index < this.treeGridView1.Nodes[0].Nodes.Count; index++)
+            for (int index = 0; index < this.deviceGrid.Rows.Count; index++)
             {
-                TreeGridNode node = this.treeGridView1.Nodes[0].Nodes[index];
+                DataGridViewRow node = this.deviceGrid.Rows[index];
                 if (node.Cells[1].Value == null)
                 {
                     continue;
@@ -580,21 +582,6 @@ namespace SelfishNet
             RefreshDeviceViews();
         }
 
-        private void blockSelectedButton_Click(object sender, EventArgs e)
-        {
-            DataGridViewRow selected = treeGridView1.SelectedRows.Count > 0
-                ? treeGridView1.SelectedRows[0]
-                : treeGridView1.CurrentRow;
-            if (selected == null || selected.Cells[1].Value == null)
-            {
-                MessageBox.Show(this, "Select an allowed client device first.",
-                    "KafiaNet SelfishNet", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            BlockAllowedDevice(selected.Cells[1].Value.ToString());
-        }
-
         private void BlockAllowedDevice(string ipv4)
         {
             string normalized;
@@ -602,12 +589,15 @@ namespace SelfishNet
                 return;
 
             EnsureDeviceManagementSettingsLoaded();
+            bool wasAllowed = allowedDeviceIPv4.Contains(normalized);
+            allowedDeviceIPv4.Remove(normalized);
             if (!blockedDeviceIPv4.Add(normalized))
                 return;
 
             if (!PublishServiceConfiguration())
             {
                 blockedDeviceIPv4.Remove(normalized);
+                if (wasAllowed) allowedDeviceIPv4.Add(normalized);
                 return;
             }
 
@@ -616,22 +606,6 @@ namespace SelfishNet
             UpdateAllowlistStatus();
         }
 
-
-        private void noInternetSelectedButton_Click(object sender, EventArgs e)
-        {
-            DataGridViewRow selected = treeGridView1.SelectedRows.Count > 0
-                ? treeGridView1.SelectedRows[0]
-                : treeGridView1.CurrentRow;
-            if (selected == null || selected.Cells[1].Value == null)
-            {
-                MessageBox.Show(this, "Select a device first.",
-                    "KafiaNet SelfishNet", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            MoveDeviceToNoInternet(selected.Cells[1].Value.ToString());
-            ShowDeviceView(2);
-        }
 
         private void showBlockedButton_Click(object sender, EventArgs e)
         {
@@ -719,46 +693,46 @@ namespace SelfishNet
             this.Close();
         }
 
-        private void treeGridView1_CellPainting(object sender, DataGridViewCellPaintingEventArgs e)
+        private void deviceGrid_CellPainting(object sender, DataGridViewCellPaintingEventArgs e)
         {
         }
 
-        private void treeGridView1_CellValueChanged(object sender, DataGridViewCellEventArgs e)
+        private void deviceGrid_CellValueChanged(object sender, DataGridViewCellEventArgs e)
         {
             try
             {
-                if (e.ColumnIndex == 5 && e.RowIndex >= 2)
+                if (e.ColumnIndex == 5 && e.RowIndex >= 0)
                 {
-                    IPAddress ipAddress = tools.getIpAddress(this.treeGridView1.Rows[e.RowIndex].Cells[1].Value.ToString());
-                    if (this.treeGridView1.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
+                    IPAddress ipAddress = tools.getIpAddress(this.deviceGrid.Rows[e.RowIndex].Cells[1].Value.ToString());
+                    if (this.deviceGrid.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
                     {
                         PC pCFromIP = this.pcs.getPCFromIP(ipAddress.GetAddressBytes());
                         if (pCFromIP != null)
                         {
                             Monitor.Enter(pCFromIP);
-                            pCFromIP.CapDown = Convert.ToInt32(this.treeGridView1.Rows[e.RowIndex].Cells[5].Value) * 1024;
+                            pCFromIP.CapDown = Convert.ToInt32(this.deviceGrid.Rows[e.RowIndex].Cells[5].Value) * 1024;
                             Monitor.Exit(pCFromIP);
                         }
                     }
                 }
-                if (e.ColumnIndex == 6 && e.RowIndex >= 2)
+                if (e.ColumnIndex == 6 && e.RowIndex >= 0)
                 {
-                    IPAddress pAddress = tools.getIpAddress(this.treeGridView1.Rows[e.RowIndex].Cells[1].Value.ToString());
-                    if (this.treeGridView1.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
+                    IPAddress pAddress = tools.getIpAddress(this.deviceGrid.Rows[e.RowIndex].Cells[1].Value.ToString());
+                    if (this.deviceGrid.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
                     {
                         PC num = this.pcs.getPCFromIP(pAddress.GetAddressBytes());
                         if (num != null)
                         {
                             Monitor.Enter(num);
-                            num.CapUp = Convert.ToInt32(this.treeGridView1.Rows[e.RowIndex].Cells[6].Value) * 1024;
+                            num.CapUp = Convert.ToInt32(this.deviceGrid.Rows[e.RowIndex].Cells[6].Value) * 1024;
                             Monitor.Exit(num);
                         }
                     }
                 }
-                if (e.ColumnIndex == 7 && e.RowIndex >= 2)
+                if (e.ColumnIndex == 7 && e.RowIndex >= 0)
                 {
-                    IPAddress ipAddress1 = tools.getIpAddress(this.treeGridView1.Rows[e.RowIndex].Cells[1].Value.ToString());
-                    if (this.treeGridView1.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
+                    IPAddress ipAddress1 = tools.getIpAddress(this.deviceGrid.Rows[e.RowIndex].Cells[1].Value.ToString());
+                    if (this.deviceGrid.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
                     {
                         PC pC = this.pcs.getPCFromIP(ipAddress1.GetAddressBytes());
                         if (pC != null && !IsAllowlistModeEnabled)
@@ -768,12 +742,12 @@ namespace SelfishNet
                                 // The Block checkbox is the inverse of the engine's
                                 // packet-forwarding flag. Read its value rather than
                                 // toggling state, so repeated edits stay consistent.
-                                pC.redirect = !Convert.ToBoolean(this.treeGridView1.Rows[e.RowIndex].Cells[7].Value);
+                                pC.redirect = !Convert.ToBoolean(this.deviceGrid.Rows[e.RowIndex].Cells[7].Value);
                             }
                         }
                     }
                 }
-                if ((e.ColumnIndex == 7 || e.ColumnIndex == 8) && e.RowIndex >= 2 &&
+                if ((e.ColumnIndex == 7 || e.ColumnIndex == 8) && e.RowIndex >= 0 &&
                     !_loadingServiceDeviceState)
                 {
                     // Forwarding and spoof state are applied by the background service.
@@ -785,11 +759,13 @@ namespace SelfishNet
             }
         }
 
-        private void treeGridView1_CurrentCellDirtyStateChanged(object sender, EventArgs e)
+        private void deviceGrid_CurrentCellDirtyStateChanged(object sender, EventArgs e)
         {
-            if (this.treeGridView1.CurrentCell.ColumnIndex >= 7 || this.treeGridView1.CurrentCell.ColumnIndex >= 8 && this.treeGridView1.IsCurrentCellDirty)
+            if (this.deviceGrid.CurrentCell != null &&
+                this.deviceGrid.IsCurrentCellDirty &&
+                this.deviceGrid.CurrentCell.ColumnIndex >= 7)
             {
-                this.treeGridView1.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                this.deviceGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
             }
         }
 
@@ -803,27 +779,13 @@ namespace SelfishNet
             pc.name = str;
             PostToUiThread(delegate
             {
-                TreeGridNode node = FindAllowedDeviceRow(ipv4);
+                DataGridViewRow node = FindAllowedDeviceRow(ipv4);
                 if (node != null)
                     node.Cells[0].Value = str;
 
+                UpdateAllowedDeviceName(ipv4, str);
                 UpdateManagedDeviceName(blockedDevicesGrid, ipv4, str);
                 UpdateManagedDeviceName(noInternetDevicesGrid, ipv4, str);
-            });
-        }
-
-        private void InvokeTreeGridViewText(TreeGridView treeGridView, string text)
-        {
-            treeGridView.BeginInvoke((MethodInvoker)delegate
-            {
-                treeGridView.Nodes[0].Cells[0].Value = text;
-            });
-        }
-        private void InvokeTreeGridViewImageIndex(TreeGridView treeGridView, int value)
-        {
-            treeGridView.BeginInvoke((MethodInvoker)delegate
-            {
-                treeGridView.Nodes[0].ImageIndex = value;
             });
         }
 

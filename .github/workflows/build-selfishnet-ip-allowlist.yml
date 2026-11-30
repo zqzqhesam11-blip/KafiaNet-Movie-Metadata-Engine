@@ -9,6 +9,7 @@ on:
       - fix/selfishnet-ui-deadlock-20261130
       - fix/selfishnet-service-clr-activation-policy-20261130
       - fix/selfishnet-three-view-device-management-20261130
+      - fix/selfishnet-stable-grid-auto-block-20261130
     paths:
       - 'SelfishNet/**'
       - '.github/workflows/build-selfishnet-ip-allowlist.yml'

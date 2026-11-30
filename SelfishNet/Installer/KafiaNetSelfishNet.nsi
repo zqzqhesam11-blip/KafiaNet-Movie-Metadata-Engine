@@ -31,10 +31,10 @@ SetDatablockOptimize on
 ShowInstDetails show
 ShowUnInstDetails show
 
-!define PRODUCT_VERSION "1.2.0"
+!define PRODUCT_VERSION "1.3.0"
 !define PRODUCT_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KafiaNetSelfishNet"
 
-VIProductVersion "1.2.0.0"
+VIProductVersion "1.3.0.0"
 VIAddVersionKey "ProductName" "KafiaNet SelfishNet"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey "CompanyName" "KafiaNet"

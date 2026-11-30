@@ -47,9 +47,6 @@
     <Reference Include="System.Security" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Windows.Forms" />
-    <Reference Include="ExpandableGridView">
-      <HintPath>.\SelfishNet1.0References\ExpandableGridView.dll</HintPath>
-    </Reference>
     <Reference Include="DataGridViewNumericUpDownElements">
       <HintPath>.\SelfishNet1.0References\DataGridViewNumericUpDownElements.dll</HintPath>
     </Reference>

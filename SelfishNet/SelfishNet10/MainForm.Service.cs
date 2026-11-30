@@ -1,4 +1,3 @@
-using AdvancedDataGridView;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -17,6 +16,7 @@ namespace SelfishNet
         {
             blockedDeviceIPv4.Clear();
             noInternetDeviceIPv4.Clear();
+            allowedDeviceIPv4.Clear();
 
             if (cArp == null || nicNet == null || cArp.localIP == null || cArp.routerIP == null)
             {
@@ -28,11 +28,22 @@ namespace SelfishNet
             try
             {
                 Dictionary<string, string> existing = ReadServiceConfiguration();
+                string autoBlockSetting;
+                autoBlockNewDevices = !existing.TryGetValue("AutoBlockNewDevices", out autoBlockSetting) ||
+                    !string.Equals(autoBlockSetting, "0", StringComparison.Ordinal);
+                if (autoBlockNewDevicesCheckBox != null)
+                {
+                    loadingAutoBlockSetting = true;
+                    try { autoBlockNewDevicesCheckBox.Checked = autoBlockNewDevices; }
+                    finally { loadingAutoBlockSetting = false; }
+                }
+
                 if (!IsServiceConfigurationForSelectedNetwork(existing))
                     return;
 
                 blockedDeviceIPv4.UnionWith(ReadServiceAddressSet(existing, "BlockedIPv4", true));
                 noInternetDeviceIPv4.UnionWith(ReadServiceAddressSet(existing, "NoInternetIPv4", true));
+                allowedDeviceIPv4.UnionWith(ReadServiceAddressSet(existing, "AllowedDeviceIPv4", true));
                 blockedDeviceIPv4.UnionWith(noInternetDeviceIPv4);
             }
             catch
@@ -52,6 +63,8 @@ namespace SelfishNet
 
         private readonly HashSet<string> blockedDeviceIPv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> noInternetDeviceIPv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> allowedDeviceIPv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool autoBlockNewDevices = true;
         private bool deviceListsLoaded;
 
 
@@ -104,7 +117,7 @@ namespace SelfishNet
             return result;
         }
 
-        private void RestoreServiceDeviceState(TreeGridNode node, PC device)
+        private void RestoreServiceDeviceState(DataGridViewRow node, PC device)
         {
             if (node == null || (device != null && (device.isGateway || device.isLocalPc)))
                 return;
@@ -188,9 +201,9 @@ namespace SelfishNet
                 // Keep the original "do not spoof" exceptions without mixing them
                 // with the two user-facing blocked-device categories.
                 HashSet<string> noSpoof = ReadServiceAddressSet(existing, "NoSpoofIPv4", sameNetwork);
-                if (treeGridView1 != null && treeGridView1.Nodes.Count > 0)
+                if (deviceGrid != null && deviceGrid.Rows.Count > 0)
                 {
-                    foreach (TreeGridNode node in treeGridView1.Nodes[0].Nodes)
+                    foreach (DataGridViewRow node in deviceGrid.Rows)
                     {
                         if (node.Cells[1].Value == null)
                             continue;
@@ -214,11 +227,14 @@ namespace SelfishNet
                     }
                 }
 
+                HashSet<string> allowed = new HashSet<string>(allowedDeviceIPv4, StringComparer.OrdinalIgnoreCase);
                 List<string> blockedSorted = new List<string>(blocked);
                 List<string> permanentSorted = new List<string>(permanent);
+                List<string> allowedSorted = new List<string>(allowed);
                 List<string> noSpoofSorted = new List<string>(noSpoof);
                 blockedSorted.Sort(StringComparer.Ordinal);
                 permanentSorted.Sort(StringComparer.Ordinal);
+                allowedSorted.Sort(StringComparer.Ordinal);
                 noSpoofSorted.Sort(StringComparer.Ordinal);
 
                 List<string> lines = new List<string>();
@@ -228,6 +244,8 @@ namespace SelfishNet
                 lines.Add("GatewayIPv4=" + new IPAddress(cArp.routerIP));
                 lines.Add("AllowlistEnabled=0");
                 lines.Add("AllowedIPv4=");
+                lines.Add("AutoBlockNewDevices=" + (autoBlockNewDevices ? "1" : "0"));
+                lines.Add("AllowedDeviceIPv4=" + string.Join(";", allowedSorted.ToArray()));
                 lines.Add("BlockedIPv4=" + string.Join(";", blockedSorted.ToArray()));
                 lines.Add("NoInternetIPv4=" + string.Join(";", permanentSorted.ToArray()));
                 lines.Add("NoSpoofIPv4=" + string.Join(";", noSpoofSorted.ToArray()));
@@ -244,7 +262,8 @@ namespace SelfishNet
 
                 blockedDeviceIPv4.Clear();
                 blockedDeviceIPv4.UnionWith(blocked);
-                noInternetDeviceIPv4.Clear();
+                allowedDeviceIPv4.Clear();
+                allowedDeviceIPv4.UnionWith(allowed);
                 noInternetDeviceIPv4.UnionWith(permanent);
                 return true;
             }
@@ -338,12 +357,15 @@ namespace SelfishNet
 
             bool wasBlocked = blockedDeviceIPv4.Contains(normalized);
             bool wasPermanent = noInternetDeviceIPv4.Contains(normalized);
+            bool wasAllowed = allowedDeviceIPv4.Contains(normalized);
             blockedDeviceIPv4.Remove(normalized);
             noInternetDeviceIPv4.Remove(normalized);
+            allowedDeviceIPv4.Add(normalized);
             if (!PublishServiceConfiguration())
             {
                 if (wasBlocked) blockedDeviceIPv4.Add(normalized);
                 if (wasPermanent) noInternetDeviceIPv4.Add(normalized);
+                if (!wasAllowed) allowedDeviceIPv4.Remove(normalized);
                 return;
             }
 
@@ -360,12 +382,15 @@ namespace SelfishNet
 
             bool wasBlocked = blockedDeviceIPv4.Contains(normalized);
             bool wasPermanent = noInternetDeviceIPv4.Contains(normalized);
+            bool wasAllowed = allowedDeviceIPv4.Contains(normalized);
+            allowedDeviceIPv4.Remove(normalized);
             blockedDeviceIPv4.Add(normalized);
             noInternetDeviceIPv4.Add(normalized);
             if (!PublishServiceConfiguration())
             {
                 if (!wasBlocked) blockedDeviceIPv4.Remove(normalized);
                 if (!wasPermanent) noInternetDeviceIPv4.Remove(normalized);
+                if (wasAllowed) allowedDeviceIPv4.Add(normalized);
                 return;
             }
 
@@ -380,12 +405,15 @@ namespace SelfishNet
 
             bool wasBlocked = blockedDeviceIPv4.Contains(normalized);
             bool wasPermanent = noInternetDeviceIPv4.Contains(normalized);
+            bool wasAllowed = allowedDeviceIPv4.Contains(normalized);
+            allowedDeviceIPv4.Remove(normalized);
             blockedDeviceIPv4.Add(normalized);
             noInternetDeviceIPv4.Remove(normalized);
             if (!PublishServiceConfiguration())
             {
                 if (!wasBlocked) blockedDeviceIPv4.Remove(normalized);
                 if (wasPermanent) noInternetDeviceIPv4.Add(normalized);
+                if (wasAllowed) allowedDeviceIPv4.Add(normalized);
                 return;
             }
 
@@ -417,6 +445,11 @@ namespace SelfishNet
             }
 
             Dictionary<string, PC> known = new Dictionary<string, PC>(StringComparer.OrdinalIgnoreCase);
+            if (deviceGrid != null)
+                deviceGrid.Rows.Clear();
+            blockedDevicesGrid.Rows.Clear();
+            noInternetDevicesGrid.Rows.Clear();
+
             foreach (PC device in snapshot)
             {
                 string ipv4 = device.ip.ToString();
@@ -426,9 +459,6 @@ namespace SelfishNet
                 else
                     AddOrUpdateAllowedDeviceRow(device, ipv4);
             }
-
-            blockedDevicesGrid.Rows.Clear();
-            noInternetDevicesGrid.Rows.Clear();
 
             HashSet<string> ordinaryBlocked = new HashSet<string>(blockedDeviceIPv4, StringComparer.OrdinalIgnoreCase);
             ordinaryBlocked.ExceptWith(noInternetDeviceIPv4);
