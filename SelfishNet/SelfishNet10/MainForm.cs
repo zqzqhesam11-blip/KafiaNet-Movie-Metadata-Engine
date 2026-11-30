@@ -8,6 +8,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -77,26 +78,20 @@ namespace SelfishNet
                 return;
             }
 
-            // The main table is intentionally reserved for clients with access.
-            // The local PC is never blocked and is not shown as a client entry.
             if (pc.isLocalPc)
                 return;
 
             string ipv4 = pc.ip.ToString();
+            EnsureDeviceManagementSettingsLoaded();
             if (IsServiceBlockedAddress(ipv4))
             {
-                if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
-                {
-                    blockedDevicesForm.AddOrUpdateDevice(pc, ipv4);
-                    UpdateBlockedDevicesButtonText();
-                }
+                RemoveAllowedDeviceRow(ipv4);
+                RefreshDeviceViews();
                 return;
             }
 
             AddOrUpdateAllowedDeviceRow(pc, ipv4);
-            if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
-                blockedDevicesForm.RemoveDevice(ipv4);
-            UpdateBlockedDevicesButtonText();
+            RefreshDeviceViews();
         }
 
         private TreeGridNode FindAllowedDeviceRow(string ipv4)
@@ -120,8 +115,9 @@ namespace SelfishNet
                 return;
 
             TreeGridNode node = FindAllowedDeviceRow(ipv4);
-            string deviceName = device == null || string.IsNullOrWhiteSpace(device.name)
-                ? ""
+            string deviceName = device == null || string.IsNullOrWhiteSpace(device.name) ||
+                string.Equals(device.name, "noname", StringComparison.OrdinalIgnoreCase)
+                ? "Device " + ipv4.Substring(ipv4.LastIndexOf('.') + 1)
                 : device.name;
             string macAddress = device == null || device.mac == null ||
                 device.mac.Equals(PhysicalAddress.None)
@@ -141,15 +137,13 @@ namespace SelfishNet
             }
             else
             {
-                if (deviceName.Length > 0)
+                if (!string.IsNullOrWhiteSpace(deviceName))
                     node.Cells[0].Value = deviceName;
                 if (macAddress.Length > 0)
                     node.Cells[2].Value = macAddress;
             }
 
             RestoreServiceDeviceState(node, device);
-            // This helper is used only for the allowed view, including a device
-            // explicitly moved back from the blocked window.
             _loadingServiceDeviceState = true;
             try { node.Cells[7].Value = false; }
             finally { _loadingServiceDeviceState = false; }
@@ -298,10 +292,18 @@ namespace SelfishNet
 
             PostToUiThread(delegate
             {
-                // Preserve the previous ordering: ensure the row exists before DNS
-                // completion can try to update its displayed device name.
                 AddPc(pc);
-                Dns.BeginGetHostEntry(pc.ip.ToString(), new AsyncCallback(this.EndResolvCallBack), pc);
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        Dns.BeginGetHostEntry(pc.ip.ToString(), new AsyncCallback(this.EndResolvCallBack), pc);
+                    }
+                    catch
+                    {
+                        // Some devices do not provide a reverse-DNS record.
+                    }
+                });
             });
         }
 
@@ -314,7 +316,7 @@ namespace SelfishNet
             PostToUiThread(delegate
             {
                 RemoveAllowedDeviceRow(ipv4);
-                UpdateBlockedDevicesButtonText();
+                RefreshDeviceViews();
             });
         }
         private void DownloadCapToolStripMenuItem_CheckStateChanged(object sender, EventArgs e)
@@ -328,26 +330,68 @@ namespace SelfishNet
 
         private void EndResolvCallBack(IAsyncResult re)
         {
+            PC device = re.AsyncState as PC;
+            if (device == null || device.ip == null)
+                return;
+
             string hostName = null;
-            PC asyncState = (PC)re.AsyncState;
             try
             {
                 hostName = Dns.EndGetHostEntry(re).HostName;
             }
-            catch (Exception exception)
+            catch
             {
+                // Phones and many consumer routers do not publish reverse-DNS records.
             }
-            if (hostName == null)
-            {
-                hostName = "noname";
-            }
-            object[] objArray = new object[2];
-            this.resolvState = objArray;
-            objArray[0] = asyncState;
-            this.resolvState[1] = hostName;
-            //Invoke(new DelUpdateName(updateTreeViewNameCallBack), this.resolvState);
 
-            updateTreeViewNameCallBack(asyncState, hostName);
+            IPAddress parsed;
+            if (string.IsNullOrWhiteSpace(hostName) || IPAddress.TryParse(hostName, out parsed))
+                hostName = TryResolveNetBiosName(device.ip.ToString());
+
+            if (string.IsNullOrWhiteSpace(hostName))
+                hostName = "Device " + device.ip.ToString().Substring(device.ip.ToString().LastIndexOf('.') + 1);
+
+            device.name = hostName;
+            updateTreeViewNameCallBack(device, hostName);
+        }
+
+        private string TryResolveNetBiosName(string ipv4)
+        {
+            try
+            {
+                ProcessStartInfo start = new ProcessStartInfo();
+                start.FileName = "nbtstat.exe";
+                start.Arguments = "-A " + ipv4;
+                start.UseShellExecute = false;
+                start.CreateNoWindow = true;
+                start.RedirectStandardOutput = true;
+                start.RedirectStandardError = true;
+
+                using (Process process = Process.Start(start))
+                {
+                    if (process == null)
+                        return null;
+
+                    if (!process.WaitForExit(2500))
+                    {
+                        try { process.Kill(); }
+                        catch { }
+                        return null;
+                    }
+
+                    string output = process.StandardOutput.ReadToEnd();
+                    Match match = Regex.Match(output,
+                        @"^\s*(?<name>[^\\r\\n<]+?)\\s+<00>\\s+UNIQUE",
+                        RegexOptions.Multiline | RegexOptions.IgnoreCase);
+                    if (match.Success)
+                        return match.Groups["name"].Value.Trim();
+                }
+            }
+            catch
+            {
+                // NetBIOS name lookup is optional and must never block discovery.
+            }
+            return null;
         }
 
         public void licenseAccepted()
@@ -530,58 +574,7 @@ namespace SelfishNet
 
         private void ReconcileDeviceWindows()
         {
-            if (pcs == null)
-                return;
-
-            List<PC> snapshot = new List<PC>();
-            lock (pcs.pclist.SyncRoot)
-            {
-                foreach (PC device in pcs.pclist)
-                {
-                    if (device != null && device.ip != null)
-                        snapshot.Add(device);
-                }
-            }
-
-            foreach (PC device in snapshot)
-            {
-                if (device.isGateway || device.isLocalPc)
-                    continue;
-
-                string ipv4 = device.ip.ToString();
-                if (IsServiceBlockedAddress(ipv4))
-                {
-                    RemoveAllowedDeviceRow(ipv4);
-                    if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
-                        blockedDevicesForm.AddOrUpdateDevice(device, ipv4);
-                }
-                else
-                {
-                    AddOrUpdateAllowedDeviceRow(device, ipv4);
-                    if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
-                        blockedDevicesForm.RemoveDevice(ipv4);
-                }
-            }
-
-            // Also clear devices that were hidden only by allowlist mode but are
-            // no longer blocked after the operator turns that mode off.
-            if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
-            {
-                foreach (string ipv4 in blockedDevicesForm.GetDeviceAddresses())
-                {
-                    if (IsServiceBlockedAddress(ipv4))
-                        continue;
-
-                    blockedDevicesForm.RemoveDevice(ipv4);
-                    if (FindAllowedDeviceRow(ipv4) == null)
-                    {
-                        PC device = pcs.getPCFromIP(IPAddress.Parse(ipv4).GetAddressBytes());
-                        AddOrUpdateAllowedDeviceRow(device, ipv4);
-                    }
-                }
-            }
-
-            UpdateBlockedDevicesButtonText();
+            RefreshDeviceViews();
         }
 
         private void blockSelectedButton_Click(object sender, EventArgs e)
@@ -605,58 +598,36 @@ namespace SelfishNet
             if (!TryNormalizeIpv4(ipv4, out normalized))
                 return;
 
-            IPAddress parsed = IPAddress.Parse(normalized);
-            PC device = pcs == null ? null : pcs.getPCFromIP(parsed.GetAddressBytes());
-            TreeGridNode node = FindAllowedDeviceRow(normalized);
-            bool insertedTemporaryRow = node == null;
-            if (insertedTemporaryRow)
-            {
-                AddOrUpdateAllowedDeviceRow(device, normalized);
-                node = FindAllowedDeviceRow(normalized);
-            }
-            if (node == null)
+            EnsureDeviceManagementSettingsLoaded();
+            if (!blockedDeviceIPv4.Add(normalized))
                 return;
-
-            bool removedFromAllowlist = IsAllowlistModeEnabled && allowedIpv4.Remove(normalized);
-            _loadingServiceDeviceState = true;
-            try { node.Cells[7].Value = true; }
-            finally { _loadingServiceDeviceState = false; }
-
-            if (removedFromAllowlist)
-            {
-                SaveAllowlistSettings();
-                UpdateEngineAccessPolicy();
-            }
 
             if (!PublishServiceConfiguration())
             {
-                _loadingServiceDeviceState = true;
-                try { node.Cells[7].Value = false; }
-                finally { _loadingServiceDeviceState = false; }
-
-                if (removedFromAllowlist)
-                {
-                    allowedIpv4.Add(normalized);
-                    SaveAllowlistSettings();
-                    UpdateEngineAccessPolicy();
-                }
-                if (insertedTemporaryRow)
-                    RemoveAllowedDeviceRow(normalized);
+                blockedDeviceIPv4.Remove(normalized);
                 return;
             }
 
             RemoveAllowedDeviceRow(normalized);
-            if (blockedDevicesForm == null || blockedDevicesForm.IsDisposed)
-                blockedDevicesForm = new BlockedDevicesForm(AllowDeviceFromBlockedWindow);
-            blockedDevicesForm.AddOrUpdateDevice(device, normalized);
-            if (!blockedDevicesForm.Visible)
-                blockedDevicesForm.Show(this);
-            else
-                blockedDevicesForm.Activate();
-            blockedDevicesForm.BringToFront();
-
-            UpdateBlockedDevicesButtonText();
+            RefreshDeviceViews();
             UpdateAllowlistStatus();
+        }
+
+
+        private void noInternetSelectedButton_Click(object sender, EventArgs e)
+        {
+            DataGridViewRow selected = treeGridView1.SelectedRows.Count > 0
+                ? treeGridView1.SelectedRows[0]
+                : treeGridView1.CurrentRow;
+            if (selected == null || selected.Cells[1].Value == null)
+            {
+                MessageBox.Show(this, "Select a device first.",
+                    "KafiaNet SelfishNet", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            MoveDeviceToNoInternet(selected.Cells[1].Value.ToString());
+            ShowDeviceView(2);
         }
 
         private void showBlockedButton_Click(object sender, EventArgs e)
@@ -821,23 +792,21 @@ namespace SelfishNet
 
         private void updateTreeViewNameCallBack(PC pc, string str)
         {
-            if (pc == null || pc.ip == null || pc.isGateway || pc.isLocalPc)
+            if (pc == null || pc.ip == null || pc.isGateway || pc.isLocalPc ||
+                string.IsNullOrWhiteSpace(str))
                 return;
 
             string ipv4 = pc.ip.ToString();
-            Action update = delegate
+            pc.name = str;
+            PostToUiThread(delegate
             {
                 TreeGridNode node = FindAllowedDeviceRow(ipv4);
                 if (node != null)
                     node.Cells[0].Value = str;
-                else if (blockedDevicesForm != null && !blockedDevicesForm.IsDisposed)
-                    blockedDevicesForm.UpdateDeviceName(ipv4, str);
-            };
 
-            if (treeGridView1.IsHandleCreated && treeGridView1.InvokeRequired)
-                treeGridView1.BeginInvoke(update);
-            else if (!IsDisposed && !Disposing)
-                update();
+                UpdateManagedDeviceName(blockedDevicesGrid, ipv4, str);
+                UpdateManagedDeviceName(noInternetDevicesGrid, ipv4, str);
+            });
         }
 
         private void InvokeTreeGridViewText(TreeGridView treeGridView, string text)
