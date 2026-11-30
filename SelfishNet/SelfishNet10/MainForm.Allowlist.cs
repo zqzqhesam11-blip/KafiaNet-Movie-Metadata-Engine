@@ -24,19 +24,28 @@ namespace SelfishNet
         private ToolTip allowlistToolTip;
         private bool loadingAllowlistSettings;
         private TableLayoutPanel mainLayoutPanel;
-        private ToolStripButton blockSelectedButton;
-        private ToolStripButton showBlockedButton;
+        private Button blockSelectedButton;
+        private Button showBlockedButton;
+        private Button showMainButton;
+        private Button showNoInternetButton;
+        private Button noInternetSelectedButton;
         private Panel titleBarPanel;
         private Label titleBarLabel;
         private FlowLayoutPanel titleBarButtons;
         private Button closeWindowButton;
         private Button minimizeWindowButton;
         private Button hideWindowButton;
-        private BlockedDevicesForm blockedDevicesForm;
+        private Panel allowedDevicesPanel;
+        private Panel deviceViewsPanel;
+        private Panel managedDevicesActionsPanel;
+        private DataGridView blockedDevicesGrid;
+        private DataGridView noInternetDevicesGrid;
 
+        // This UI now uses explicit per-device Block actions. Legacy manual IPv4
+        // allowlist controls remain hidden only to preserve old settings-file compatibility.
         private bool IsAllowlistModeEnabled
         {
-            get { return blockAllExceptAllowedCheckBox != null && blockAllExceptAllowedCheckBox.Checked; }
+            get { return false; }
         }
 
         private string AllowlistSettingsPath
@@ -104,76 +113,84 @@ namespace SelfishNet
             titleBarPanel.Controls.Add(titleBarButtons);
             titleBarPanel.MouseDown += titleBar_MouseDown;
 
+            // Legacy allowlist controls are intentionally not added to the visible UI.
+            blockAllExceptAllowedCheckBox = new CheckBox();
+            blockAllExceptAllowedCheckBox.Checked = false;
+            allowlistIpTextBox = new TextBox();
+            allowIpButton = new Button();
+            removeIpButton = new Button();
+            allowlistToolTip = new ToolTip(this.components);
+
             allowlistPanel = new Panel();
             allowlistPanel.Dock = DockStyle.Fill;
             allowlistPanel.Margin = Padding.Empty;
-            allowlistPanel.Padding = new Padding(6);
+            allowlistPanel.Padding = new Padding(6, 4, 6, 4);
             allowlistPanel.BackColor = SystemColors.Control;
 
-            blockAllExceptAllowedCheckBox = new CheckBox();
-            blockAllExceptAllowedCheckBox.AutoSize = true;
-            blockAllExceptAllowedCheckBox.Location = new Point(8, 7);
-            blockAllExceptAllowedCheckBox.Text = "Block all except allowed IPv4";
-            blockAllExceptAllowedCheckBox.CheckedChanged += blockAllExceptAllowedCheckBox_CheckedChanged;
+            showMainButton = CreateNavigationButton("Devices", 112);
+            showMainButton.Click += showMainButton_Click;
 
-            allowlistIpTextBox = new TextBox();
-            allowlistIpTextBox.Location = new Point(252, 5);
-            allowlistIpTextBox.Size = new Size(155, 22);
-            allowlistIpTextBox.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-            allowlistToolTip = new ToolTip(this.components);
-            allowlistToolTip.SetToolTip(allowlistIpTextBox, "Enter an IPv4 address, for example 192.168.1.50");
+            showBlockedButton = CreateNavigationButton("Blocked (0)", 132);
+            showBlockedButton.Click += showBlockedButton_Click;
 
-            allowIpButton = new Button();
-            allowIpButton.Location = new Point(414, 3);
-            allowIpButton.Size = new Size(76, 26);
-            allowIpButton.Text = "Allow IP";
-            allowIpButton.Click += allowIpButton_Click;
+            showNoInternetButton = CreateNavigationButton("No Internet (0)", 142);
+            showNoInternetButton.Click += showNoInternetButton_Click;
 
-            removeIpButton = new Button();
-            removeIpButton.Location = new Point(496, 3);
-            removeIpButton.Size = new Size(82, 26);
-            removeIpButton.Text = "Remove IP";
-            removeIpButton.Click += removeIpButton_Click;
-
-            changePasswordButton = new Button();
-            changePasswordButton.Location = new Point(584, 3);
-            changePasswordButton.Size = new Size(105, 26);
-            changePasswordButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            changePasswordButton.Text = "Change password";
+            changePasswordButton = CreateNavigationButton("Change password", 122);
             changePasswordButton.Click += changePasswordButton_Click;
 
             allowlistStatusLabel = new Label();
-            allowlistStatusLabel.Location = new Point(8, 35);
-            allowlistStatusLabel.Size = new Size(675, 22);
-            allowlistStatusLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            allowlistStatusLabel.AutoEllipsis = true;
+            allowlistStatusLabel.AutoSize = false;
+            allowlistStatusLabel.Visible = false;
             allowlistStatusLabel.TextAlign = ContentAlignment.MiddleLeft;
 
-            allowlistPanel.Controls.Add(blockAllExceptAllowedCheckBox);
-            allowlistPanel.Controls.Add(allowlistIpTextBox);
-            allowlistPanel.Controls.Add(allowIpButton);
-            allowlistPanel.Controls.Add(removeIpButton);
-            allowlistPanel.Controls.Add(changePasswordButton);
-            allowlistPanel.Controls.Add(allowlistStatusLabel);
+            FlowLayoutPanel navigation = new FlowLayoutPanel();
+            navigation.Dock = DockStyle.Fill;
+            navigation.Margin = Padding.Empty;
+            navigation.Padding = Padding.Empty;
+            navigation.WrapContents = false;
+            navigation.FlowDirection = FlowDirection.LeftToRight;
+            navigation.Controls.Add(showMainButton);
+            navigation.Controls.Add(showBlockedButton);
+            navigation.Controls.Add(showNoInternetButton);
+            navigation.Controls.Add(changePasswordButton);
+            allowlistPanel.Controls.Add(navigation);
 
-            blockSelectedButton = new ToolStripButton("Block selected");
-            blockSelectedButton.DisplayStyle = ToolStripItemDisplayStyle.Text;
-            blockSelectedButton.ToolTipText = "Move the selected allowed device to the blocked list";
+            blockSelectedButton = CreateNavigationButton("Block", 92);
             blockSelectedButton.Click += blockSelectedButton_Click;
 
-            showBlockedButton = new ToolStripButton("Blocked (0)");
-            showBlockedButton.DisplayStyle = ToolStripItemDisplayStyle.Text;
-            showBlockedButton.Alignment = ToolStripItemAlignment.Right;
-            showBlockedButton.ToolTipText = "Open the separate list of blocked devices";
-            showBlockedButton.Click += showBlockedButton_Click;
+            noInternetSelectedButton = CreateNavigationButton("No Internet", 116);
+            noInternetSelectedButton.Click += noInternetSelectedButton_Click;
 
-            this.toolStrip1.Items.Add(new ToolStripSeparator());
-            this.toolStrip1.Items.Add(blockSelectedButton);
-            this.toolStrip1.Items.Add(showBlockedButton);
+            managedDevicesActionsPanel = new Panel();
+            managedDevicesActionsPanel.Dock = DockStyle.Top;
+            managedDevicesActionsPanel.Height = 40;
+            managedDevicesActionsPanel.Padding = new Padding(6, 4, 6, 4);
+            managedDevicesActionsPanel.Controls.Add(blockSelectedButton);
+            managedDevicesActionsPanel.Controls.Add(noInternetSelectedButton);
+            blockSelectedButton.Location = new Point(6, 4);
+            noInternetSelectedButton.Location = new Point(104, 4);
 
-            this.ColBlock.Visible = false;
-            this.ViewMenuBlock.Visible = false;
-            this.treeGridView1.DataError += treeGridView1_DataError;
+            allowedDevicesPanel = new Panel();
+            allowedDevicesPanel.Dock = DockStyle.Fill;
+            allowedDevicesPanel.Margin = Padding.Empty;
+            allowedDevicesPanel.Controls.Add(this.treeGridView1);
+            allowedDevicesPanel.Controls.Add(managedDevicesActionsPanel);
+            this.treeGridView1.Dock = DockStyle.Fill;
+            this.treeGridView1.Margin = Padding.Empty;
+            managedDevicesActionsPanel.BringToFront();
+
+            blockedDevicesGrid = CreateManagedDevicesGrid(false);
+            noInternetDevicesGrid = CreateManagedDevicesGrid(true);
+            blockedDevicesGrid.CellContentClick += ManagedDevicesGrid_CellContentClick;
+            noInternetDevicesGrid.CellContentClick += ManagedDevicesGrid_CellContentClick;
+
+            deviceViewsPanel = new Panel();
+            deviceViewsPanel.Dock = DockStyle.Fill;
+            deviceViewsPanel.Margin = Padding.Empty;
+            deviceViewsPanel.Controls.Add(allowedDevicesPanel);
+            deviceViewsPanel.Controls.Add(blockedDevicesGrid);
+            deviceViewsPanel.Controls.Add(noInternetDevicesGrid);
 
             this.Controls.Remove(this.toolStrip1);
             this.Controls.Remove(this.treeGridView1);
@@ -187,21 +204,238 @@ namespace SelfishNet
             mainLayoutPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 31F));
             mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 39F));
-            mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 64F));
+            mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));
             mainLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             this.toolStrip1.Dock = DockStyle.Fill;
             this.toolStrip1.Margin = Padding.Empty;
-            allowlistPanel.Margin = Padding.Empty;
-            this.treeGridView1.Dock = DockStyle.Fill;
-            this.treeGridView1.Margin = Padding.Empty;
 
             mainLayoutPanel.Controls.Add(titleBarPanel, 0, 0);
             mainLayoutPanel.Controls.Add(this.toolStrip1, 0, 1);
             mainLayoutPanel.Controls.Add(allowlistPanel, 0, 2);
-            mainLayoutPanel.Controls.Add(this.treeGridView1, 0, 3);
+            mainLayoutPanel.Controls.Add(deviceViewsPanel, 0, 3);
             this.Controls.Add(mainLayoutPanel);
             mainLayoutPanel.BringToFront();
+
+            this.ColBlock.Visible = false;
+            this.ViewMenuBlock.Visible = false;
+            this.treeGridView1.DataError += treeGridView1_DataError;
+            ShowDeviceView(0);
+        }
+
+        private Button CreateNavigationButton(string text, int width)
+        {
+            Button button = new Button();
+            button.Text = text;
+            button.Size = new Size(width, 32);
+            button.Margin = new Padding(2, 1, 2, 1);
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 1;
+            button.TabStop = true;
+            return button;
+        }
+
+        private DataGridView CreateManagedDevicesGrid(bool permanentList)
+        {
+            DataGridView grid = new DataGridView();
+            grid.Dock = DockStyle.Fill;
+            grid.AllowUserToAddRows = false;
+            grid.AllowUserToDeleteRows = false;
+            grid.AllowUserToResizeRows = false;
+            grid.ReadOnly = true;
+            grid.MultiSelect = false;
+            grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            grid.RowHeadersVisible = false;
+            grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            grid.BackgroundColor = SystemColors.Window;
+            grid.BorderStyle = BorderStyle.None;
+            grid.ColumnHeadersHeight = 30;
+            grid.RowTemplate.Height = 28;
+
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "DeviceName",
+                HeaderText = "Device",
+                FillWeight = 130,
+                MinimumWidth = 100
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "IPv4",
+                HeaderText = "IPv4",
+                FillWeight = 80,
+                MinimumWidth = 100
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "MacAddress",
+                HeaderText = "MAC",
+                FillWeight = 100,
+                MinimumWidth = 110
+            });
+            if (permanentList)
+            {
+                grid.Columns.Add(new DataGridViewButtonColumn
+                {
+                    Name = "ReturnToBlocked",
+                    HeaderText = "",
+                    Text = "Return to Blocked",
+                    UseColumnTextForButtonValue = true,
+                    FillWeight = 78,
+                    MinimumWidth = 120
+                });
+                grid.Columns.Add(new DataGridViewButtonColumn
+                {
+                    Name = "Allow",
+                    HeaderText = "",
+                    Text = "Allow",
+                    UseColumnTextForButtonValue = true,
+                    FillWeight = 48,
+                    MinimumWidth = 72
+                });
+            }
+            else
+            {
+                grid.Columns.Add(new DataGridViewButtonColumn
+                {
+                    Name = "Allow",
+                    HeaderText = "",
+                    Text = "Allow",
+                    UseColumnTextForButtonValue = true,
+                    FillWeight = 48,
+                    MinimumWidth = 72
+                });
+                grid.Columns.Add(new DataGridViewButtonColumn
+                {
+                    Name = "NoInternet",
+                    HeaderText = "",
+                    Text = "No Internet",
+                    UseColumnTextForButtonValue = true,
+                    FillWeight = 65,
+                    MinimumWidth = 100
+                });
+            }
+            return grid;
+        }
+
+        private void ShowDeviceView(int view)
+        {
+            if (allowedDevicesPanel == null || blockedDevicesGrid == null || noInternetDevicesGrid == null)
+                return;
+
+            allowedDevicesPanel.Visible = view == 0;
+            blockedDevicesGrid.Visible = view == 1;
+            noInternetDevicesGrid.Visible = view == 2;
+
+            Control active = view == 0
+                ? (Control)allowedDevicesPanel
+                : view == 1 ? (Control)blockedDevicesGrid : (Control)noInternetDevicesGrid;
+            active.BringToFront();
+            RefreshDeviceViews();
+        }
+
+        private void showMainButton_Click(object sender, EventArgs e)
+        {
+            ShowDeviceView(0);
+        }
+
+        private void showNoInternetButton_Click(object sender, EventArgs e)
+        {
+            ShowDeviceView(2);
+        }
+
+        private void ManagedDevicesGrid_CellContentClick(object sender, DataGridViewCellEventArgs e)
+        {
+            DataGridView grid = sender as DataGridView;
+            if (grid == null || e.RowIndex < 0 || e.ColumnIndex < 0)
+                return;
+
+            object value = grid.Rows[e.RowIndex].Cells["IPv4"].Value;
+            if (value == null)
+                return;
+
+            string ipv4 = value.ToString();
+            string action = grid.Columns[e.ColumnIndex].Name;
+            if (grid == blockedDevicesGrid)
+            {
+                if (action == "Allow")
+                    AllowDeviceFromBlockedWindow(ipv4);
+                else if (action == "NoInternet")
+                    MoveDeviceToNoInternet(ipv4);
+            }
+            else if (grid == noInternetDevicesGrid)
+            {
+                if (action == "ReturnToBlocked")
+                    MoveDeviceToBlocked(ipv4);
+                else if (action == "Allow")
+                    AllowDeviceFromNoInternet(ipv4);
+            }
+        }
+
+        private void AddOrUpdateManagedDeviceRow(DataGridView grid, PC device, string ipv4, bool permanentList)
+        {
+            if (grid == null || string.IsNullOrWhiteSpace(ipv4))
+                return;
+
+            DataGridViewRow row = null;
+            foreach (DataGridViewRow existing in grid.Rows)
+            {
+                object current = existing.Cells["IPv4"].Value;
+                if (current != null && string.Equals(current.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
+                {
+                    row = existing;
+                    break;
+                }
+            }
+
+            if (row == null)
+            {
+                int index = grid.Rows.Add();
+                row = grid.Rows[index];
+            }
+
+            string name = device == null ? null : device.name;
+            if (string.IsNullOrWhiteSpace(name) || string.Equals(name, "noname", StringComparison.OrdinalIgnoreCase))
+                name = "Device " + ipv4.Substring(ipv4.LastIndexOf('.') + 1);
+
+            string mac = device == null || device.mac == null ||
+                device.mac.Equals(System.Net.NetworkInformation.PhysicalAddress.None)
+                ? ""
+                : device.mac.ToString();
+
+            row.Cells["DeviceName"].Value = name;
+            row.Cells["IPv4"].Value = ipv4;
+            row.Cells["MacAddress"].Value = mac;
+            row.Tag = ipv4;
+        }
+
+        private void RemoveManagedDeviceRow(DataGridView grid, string ipv4)
+        {
+            if (grid == null)
+                return;
+
+            foreach (DataGridViewRow row in grid.Rows)
+            {
+                object value = row.Cells["IPv4"].Value;
+                if (value != null && string.Equals(value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
+                {
+                    grid.Rows.Remove(row);
+                    return;
+                }
+            }
+        }
+
+        private void UpdateManagedDeviceName(DataGridView grid, string ipv4, string name)
+        {
+            if (grid == null || string.IsNullOrWhiteSpace(name))
+                return;
+
+            foreach (DataGridViewRow row in grid.Rows)
+            {
+                object value = row.Cells["IPv4"].Value;
+                if (value != null && string.Equals(value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
+                    row.Cells["DeviceName"].Value = name;
+            }
         }
 
         private void LoadAllowlistSettings()
