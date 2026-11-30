@@ -419,6 +419,9 @@ namespace SelfishNet
             pcs.SetCallBackOnNewPC(CallbackOnNewPC);
             pcs.SetCallBackOnPCRemove(callbackOnPCRemove);
             nicNet = nic;
+            deviceListsLoaded = false;
+            blockedDeviceIPv4.Clear();
+            noInternetDeviceIPv4.Clear();
             /* modopt(System.Runtime.CompilerServices.IsConst) */
             CArp cArp = new CArp(nic, this.pcs);
             this.cArp = cArp;
