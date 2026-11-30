@@ -296,8 +296,13 @@ namespace SelfishNet
             if (pc == null || pc.ip == null)
                 return;
 
-            PostToUiThread(delegate { AddPc(pc); });
-            Dns.BeginGetHostEntry(pc.ip.ToString(), new AsyncCallback(this.EndResolvCallBack), pc);
+            PostToUiThread(delegate
+            {
+                // Preserve the previous ordering: ensure the row exists before DNS
+                // completion can try to update its displayed device name.
+                AddPc(pc);
+                Dns.BeginGetHostEntry(pc.ip.ToString(), new AsyncCallback(this.EndResolvCallBack), pc);
+            });
         }
 
         private void callbackOnPCRemove(PC pc)

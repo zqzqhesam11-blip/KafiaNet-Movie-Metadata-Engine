@@ -34,19 +34,19 @@ internal static class SelfishNetConcurrencySmokeTest
             releaseCallback.WaitOne(TimeSpan.FromSeconds(5));
         });
 
-        Thread worker = new Thread(delegate
+        Thread worker = new Thread(new ThreadStart(delegate
         {
             try { list.addPcToList(device); }
             catch (Exception ex) { workerError = ex; }
-        });
+        }));
         worker.Start();
 
         Assert(callbackEntered.WaitOne(3000), "Add callback did not start.");
         bool readerFoundDevice = false;
-        Thread reader = new Thread(delegate
+        Thread reader = new Thread(new ThreadStart(delegate
         {
             readerFoundDevice = list.getPCFromIP(device.ip.GetAddressBytes()) != null;
-        });
+        }));
         reader.Start();
         bool readerCompletedBeforeCallbackReleased = reader.Join(1000);
 
@@ -80,19 +80,19 @@ internal static class SelfishNetConcurrencySmokeTest
             releaseCallback.WaitOne(TimeSpan.FromSeconds(5));
         });
 
-        Thread worker = new Thread(delegate
+        Thread worker = new Thread(new ThreadStart(delegate
         {
             try { list.removePcFromList(device); }
             catch (Exception ex) { workerError = ex; }
-        });
+        }));
         worker.Start();
 
         Assert(callbackEntered.WaitOne(3000), "Remove callback did not start.");
         bool readerSawRemoval = false;
-        Thread reader = new Thread(delegate
+        Thread reader = new Thread(new ThreadStart(delegate
         {
             readerSawRemoval = list.getPCFromIP(device.ip.GetAddressBytes()) == null;
-        });
+        }));
         reader.Start();
         bool readerCompletedBeforeCallbackReleased = reader.Join(1000);
 
@@ -122,10 +122,10 @@ internal static class SelfishNetConcurrencySmokeTest
         catch (InvalidOperationException) { callbackExceptionObserved = true; }
 
         bool readerFoundDevice = false;
-        Thread reader = new Thread(delegate
+        Thread reader = new Thread(new ThreadStart(delegate
         {
             readerFoundDevice = list.getPCFromIP(device.ip.GetAddressBytes()) != null;
-        });
+        }));
         reader.Start();
         bool readerJoined = reader.Join(1000);
 
