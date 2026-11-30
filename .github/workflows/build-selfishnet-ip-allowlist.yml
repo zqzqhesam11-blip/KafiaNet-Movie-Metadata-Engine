@@ -7,6 +7,7 @@ on:
       - feature/selfishnet-secure-shell-installer-20261130
       - feature/selfishnet-windows-service-20261130
       - fix/selfishnet-ui-deadlock-20261130
+      - fix/selfishnet-service-clr-activation-policy-20261130
     paths:
       - 'SelfishNet/**'
       - '.github/workflows/build-selfishnet-ip-allowlist.yml'
