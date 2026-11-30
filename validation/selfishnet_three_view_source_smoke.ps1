@@ -29,12 +29,12 @@ foreach ($item in $required) {
 }
 
 $combined = $allowlistUi + [Environment]::NewLine + $serviceUi + [Environment]::NewLine + $mainUi + [Environment]::NewLine + $designer
-if ($combined -match 'AdvancedDataGridView|TreeGridView|TreeGridNode|\\.Nodes\\[0\\]') { throw 'Expandable TreeGrid code remains.' }
+if ($combined -match 'AdvancedDataGridView|TreeGridView|TreeGridNode|\.Nodes\[0\]') { throw 'Expandable TreeGrid code remains.' }
 if ($project -match 'ExpandableGridView|AdvancedDataGridView') { throw 'Expandable-grid assembly is still referenced.' }
 if ($allowlistUi -match 'Name = "NoInternet"') { throw 'Blocked view still has a No Internet action.' }
 if ($allowlistUi -match 'managedDevicesActionsPanel|blockSelectedButton|noInternetSelectedButton') { throw 'Old global action bar remains.' }
-if ($allowlistUi -notmatch 'noInternetEntry\\.Controls\\.Add\\(noInternetIpTextBox\\)') { throw 'Manual IP input is not inside the No Internet page.' }
-if ($allowlistUi -match 'allowlistPanel\\.Controls\\.Add\\((allowlistIpTextBox|allowIpButton|removeIpButton)\\)') { throw 'Legacy allowlist IP entry remains visible.' }
+if (-not $allowlistUi.Contains('noInternetEntry.Controls.Add(noInternetIpTextBox)')) { throw 'Manual IP input is not inside the No Internet page.' }
+if ($allowlistUi.Contains('allowlistPanel.Controls.Add(allowlistIpTextBox)') -or $allowlistUi.Contains('allowlistPanel.Controls.Add(allowIpButton)') -or $allowlistUi.Contains('allowlistPanel.Controls.Add(removeIpButton)')) { throw 'Legacy allowlist IP entry remains visible.' }
 if ($combined -match 'BlockedDevicesForm|blockedDevicesForm') { throw 'Detached BlockedDevicesForm remains referenced.' }
 if ($mainUi -notmatch 'autoBlockNewDevices &&') { throw 'New-device auto-block callback is missing.' }
 Write-Host 'PASS: primary device view uses a flat DataGridView with no expandable TreeGrid code.'
