@@ -1,4 +1,4 @@
-# SelfishNetv0.3
+# KafiaNet SelfishNet v1.2.0
 Famous SelfishNet program decompiled and inhanced
 
 SelfishNet is Windows Forms application that is used to spoof and monitor network users behaviour and packets, the software can also block network connection for any user IP.
