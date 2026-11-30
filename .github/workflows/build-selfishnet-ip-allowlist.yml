@@ -78,7 +78,7 @@ jobs:
             }
           }
 
-          & $compiler /nologo /target:exe "/out:$testExe" "/reference:$appAssembly" $testSource
+          & $compiler /nologo /platform:x86 /target:exe "/out:$testExe" "/reference:$appAssembly" $testSource
           if ($LASTEXITCODE -ne 0) { throw 'PcList concurrency regression test did not compile.' }
 
           Push-Location $appOutput
