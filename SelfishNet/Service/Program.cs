@@ -74,6 +74,9 @@ namespace KafiaNet.SelfishNetService
             if (values.TryGetValue("GatewayIPv4", out value)) result.GatewayIPv4 = value;
             ReadAddresses(values, "AllowedIPv4", result.AllowedIPv4);
             ReadAddresses(values, "BlockedIPv4", result.BlockedIPv4);
+            // The permanent category is also enforced as blocked, even if a writer
+            // ever persists it separately from the combined BlockedIPv4 list.
+            ReadAddresses(values, "NoInternetIPv4", result.BlockedIPv4);
             ReadAddresses(values, "NoSpoofIPv4", result.NoSpoofIPv4);
             return result;
         }
