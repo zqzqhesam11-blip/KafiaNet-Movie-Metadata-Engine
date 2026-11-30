@@ -15,10 +15,98 @@ from urllib.parse import quote
 from pathlib import Path, PurePosixPath
 
 from PySide6.QtCore import QObject, Signal, Slot
+from winpty import Backend, PtyProcess
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+class _AdbPtyOutputStream:
+    """Expose a PyWinpty console stream through the read1() shape used by the ADB reader."""
+
+    def __init__(self, pty_process):
+        self._pty_process = pty_process
+
+    def read1(self, size=4096):
+        try:
+            data = self._pty_process.read(size)
+        except (EOFError, OSError):
+            return b""
+        if isinstance(data, bytes):
+            return data
+        return str(data).encode("utf-8", errors="replace")
+
+
+class _AdbPtyProcess:
+    """Run adb.exe in a hidden real Windows pseudoconsole, not redirected stdout pipes."""
+
+    def __init__(self, pty_process):
+        self._pty_process = pty_process
+        self.pid = int(pty_process.pid)
+        self.returncode = None
+        self.stdout = _AdbPtyOutputStream(pty_process)
+
+    @classmethod
+    def spawn(cls, command, cwd):
+        pty_process = PtyProcess.spawn(
+            command,
+            cwd=cwd,
+            env=os.environ.copy(),
+            dimensions=(32, 180),
+            backend=Backend.ConPTY,
+        )
+        return cls(pty_process)
+
+    def poll(self):
+        if self.returncode is not None:
+            return self.returncode
+        try:
+            if self._pty_process.isalive():
+                return None
+            status = self._pty_process.exitstatus
+        except Exception:
+            status = 1
+        self.returncode = int(status) if status is not None else 1
+        return self.returncode
+
+    def wait(self):
+        if self.returncode is None:
+            try:
+                status = self._pty_process.wait()
+            except Exception:
+                status = self._pty_process.exitstatus
+            self.returncode = int(status) if status is not None else 1
+        return self.returncode
+
+    def terminate(self):
+        if self.poll() is not None:
+            return
+        try:
+            self._pty_process.terminate(force=True)
+        except Exception as exc:
+            print("ADB CONPTY TERMINATE WARNING:", exc)
+        if self.poll() is None:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [
+                ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32
+            ]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            kernel32.TerminateProcess.restype = ctypes.c_int
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = ctypes.c_int
+            handle = kernel32.OpenProcess(0x0001, False, self.pid)
+            if handle:
+                try:
+                    kernel32.TerminateProcess(handle, 1)
+                finally:
+                    kernel32.CloseHandle(handle)
+
+    def close(self):
+        try:
+            self._pty_process.close(force=False)
+        except Exception as exc:
+            print("ADB CONPTY CLOSE WARNING:", exc)
 
 
 class ADBEngine(QObject):
@@ -1064,28 +1152,11 @@ class ADBEngine(QObject):
             # process.pid is the real adb.exe PID.
             # --------------------------------------------------------
 
-            startupinfo = subprocess.STARTUPINFO()
-            startupinfo.dwFlags |= (
-                subprocess.STARTF_USESHOWWINDOW
-            )
-            startupinfo.wShowWindow = (
-                subprocess.SW_HIDE
-            )
+            process = _AdbPtyProcess.spawn(command, cwd=str(BASE_DIR))
+            print("ADB OUTPUT TRANSPORT: hidden Windows ConPTY")
+            print("ADB SMART-CONSOLE PROGRESS: enabled")
 
-            process = subprocess.Popen(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                stdin=subprocess.DEVNULL,
-                startupinfo=startupinfo,
-                creationflags=(
-                    subprocess.CREATE_NO_WINDOW
-                )
-            )
-
-            # ADB writes its live transfer progress to stdout when stdout is
-            # redirected (the normal case for this hidden GUI). Keep both streams
-            # captured and parsed, so neither LAN nor local HDD loses progress.
+            # ConPTY forwards ADB's in-place console progress rows as VT output.
             stdout_chunks = []
             stderr_chunks = []
             progress_lock = threading.Lock()
@@ -1403,37 +1474,27 @@ class ADBEngine(QObject):
             stdout_reader = threading.Thread(
                 target=drain_output,
                 args=(process.stdout, stdout_chunks, "stdout"),
-                name=f"ADB-stdout-{device}",
-                daemon=True
-            )
-            stderr_reader = threading.Thread(
-                target=drain_output,
-                args=(process.stderr, stderr_chunks, "stderr"),
-                name=f"ADB-stderr-{device}",
+                name=f"ADB-ConPTY-{device}",
                 daemon=True
             )
             stdout_reader.start()
-            stderr_reader.start()
 
-            # Do not estimate transfer progress from adb.exe disk reads:
-            # those bytes can be cached/read ahead and are not confirmation of
-            # bytes written to the handset. Only ADB's native per-file output
-            # advances the percentage shown to the user.
-
-            # Drain both pipes while the real adb.exe process is running.
+            # Never estimate delivered bytes from local disk reads. These are
+            # ADB's own live console rows captured through the hidden ConPTY.
             return_code = process.wait()
-            stdout_reader.join(timeout=2.0)
-            stderr_reader.join(timeout=2.0)
+            stdout_reader.join(timeout=5.0)
+            if stdout_reader.is_alive():
+                print("ADB CONPTY OUTPUT DRAIN STILL ACTIVE; closing terminal stream")
+                process.close()
+                stdout_reader.join(timeout=1.0)
 
             stdout_text = b"".join(stdout_chunks).decode(
                 "utf-8", errors="ignore"
             ).strip()
-            stderr_text = b"".join(stderr_chunks).decode(
-                "utf-8", errors="ignore"
-            ).strip()
-            combined_output = "\\n".join(
-                part for part in (stdout_text, stderr_text) if part
-            )
+            stderr_text = ""
+            # ConPTY merges console stdout/stderr into one ordered terminal stream.
+            combined_output = stdout_text
+            process.close()
 
             with self._process_lock:
                 if self._current_process is process:
