@@ -1,4 +1,4 @@
-﻿name: KafiaNet SelfishNet - Windows Installer Build
+name: KafiaNet SelfishNet - Windows Installer Build
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - feature/selfishnet-ip-allowlist-20261129
       - feature/selfishnet-secure-shell-installer-20261130
       - feature/selfishnet-windows-service-20261130
+      - fix/selfishnet-ui-deadlock-20261130
     paths:
       - 'SelfishNet/**'
       - '.github/workflows/build-selfishnet-ip-allowlist.yml'
@@ -59,6 +60,34 @@ jobs:
           $serviceExe = 'SelfishNet/bin/Release/KafiaNetSelfishNetService.exe'
           if (-not (Test-Path -LiteralPath $serviceExe -PathType Leaf)) {
             throw "Expected Windows service executable was not produced: $serviceExe"
+          }
+
+      - name: Run PcList concurrency regression test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appOutput = Join-Path (Get-Location) 'SelfishNet\bin\Release'
+          $appAssembly = Join-Path $appOutput 'KafiaNetSelfishNet.exe'
+          $testSource = 'validation\selfishnet_concurrency_smoke.cs'
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
+          $testExe = Join-Path $appOutput 'KafiaNetSelfishNet.ConcurrencySmokeTest.exe'
+
+          foreach ($path in @($appAssembly, $testSource, $compiler)) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Concurrency regression-test input is missing: $path"
+            }
+          }
+
+          & $compiler /nologo /target:exe "/out:$testExe" "/reference:$appAssembly" $testSource
+          if ($LASTEXITCODE -ne 0) { throw 'PcList concurrency regression test did not compile.' }
+
+          Push-Location $appOutput
+          try {
+            & $testExe
+            if ($LASTEXITCODE -ne 0) { throw "PcList concurrency regression test failed with exit code $LASTEXITCODE." }
+          }
+          finally {
+            Pop-Location
           }
 
       - name: Download and verify NSIS 3.13 toolchain

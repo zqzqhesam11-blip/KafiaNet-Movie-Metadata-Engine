@@ -1,0 +1,142 @@
+using System;
+using System.Net;
+using System.Threading;
+using SelfishNet;
+
+internal static class SelfishNetConcurrencySmokeTest
+{
+    private static void Main()
+    {
+        VerifyAddCallbackDoesNotHoldListLock();
+        VerifyRemoveCallbackDoesNotHoldListLock();
+        VerifyThrowingCallbackDoesNotLeakListLock();
+        Console.WriteLine("PASS: PcList callbacks run outside SyncRoot and callback failures do not leak the lock.");
+    }
+
+    private static PC NewDevice(string address)
+    {
+        return new PC { ip = IPAddress.Parse(address), timeSinceLastRarp = DateTime.Now };
+    }
+
+    private static void VerifyAddCallbackDoesNotHoldListLock()
+    {
+        PcList list = new PcList();
+        PC device = NewDevice("192.0.2.10");
+        ManualResetEvent callbackEntered = new ManualResetEvent(false);
+        ManualResetEvent releaseCallback = new ManualResetEvent(false);
+        bool callbackHeldLock = true;
+        Exception workerError = null;
+
+        list.SetCallBackOnNewPC(delegate(PC added)
+        {
+            callbackHeldLock = Monitor.IsEntered(list.pclist.SyncRoot);
+            callbackEntered.Set();
+            releaseCallback.WaitOne(TimeSpan.FromSeconds(5));
+        });
+
+        Thread worker = new Thread(delegate
+        {
+            try { list.addPcToList(device); }
+            catch (Exception ex) { workerError = ex; }
+        });
+        worker.Start();
+
+        Assert(callbackEntered.WaitOne(3000), "Add callback did not start.");
+        bool readerFoundDevice = false;
+        Thread reader = new Thread(delegate
+        {
+            readerFoundDevice = list.getPCFromIP(device.ip.GetAddressBytes()) != null;
+        });
+        reader.Start();
+        bool readerCompletedBeforeCallbackReleased = reader.Join(1000);
+
+        releaseCallback.Set();
+        Assert(worker.Join(3000), "Add worker did not finish.");
+        Assert(reader.Join(3000), "Add reader remained blocked.");
+        Assert(!callbackHeldLock, "Add callback ran while SyncRoot was held.");
+        Assert(readerCompletedBeforeCallbackReleased, "List reader blocked behind the add callback.");
+        Assert(readerFoundDevice, "Added device was not visible to the list reader.");
+        Assert(workerError == null, "Add worker failed: " + workerError);
+        callbackEntered.Dispose();
+        releaseCallback.Dispose();
+        list.Dispose();
+    }
+
+    private static void VerifyRemoveCallbackDoesNotHoldListLock()
+    {
+        PcList list = new PcList();
+        PC device = NewDevice("192.0.2.11");
+        list.addPcToList(device);
+
+        ManualResetEvent callbackEntered = new ManualResetEvent(false);
+        ManualResetEvent releaseCallback = new ManualResetEvent(false);
+        bool callbackHeldLock = true;
+        Exception workerError = null;
+
+        list.SetCallBackOnPCRemove(delegate(PC removed)
+        {
+            callbackHeldLock = Monitor.IsEntered(list.pclist.SyncRoot);
+            callbackEntered.Set();
+            releaseCallback.WaitOne(TimeSpan.FromSeconds(5));
+        });
+
+        Thread worker = new Thread(delegate
+        {
+            try { list.removePcFromList(device); }
+            catch (Exception ex) { workerError = ex; }
+        });
+        worker.Start();
+
+        Assert(callbackEntered.WaitOne(3000), "Remove callback did not start.");
+        bool readerSawRemoval = false;
+        Thread reader = new Thread(delegate
+        {
+            readerSawRemoval = list.getPCFromIP(device.ip.GetAddressBytes()) == null;
+        });
+        reader.Start();
+        bool readerCompletedBeforeCallbackReleased = reader.Join(1000);
+
+        releaseCallback.Set();
+        Assert(worker.Join(3000), "Remove worker did not finish.");
+        Assert(reader.Join(3000), "Remove reader remained blocked.");
+        Assert(!callbackHeldLock, "Remove callback ran while SyncRoot was held.");
+        Assert(readerCompletedBeforeCallbackReleased, "List reader blocked behind the remove callback.");
+        Assert(readerSawRemoval, "Removed device was still present.");
+        Assert(workerError == null, "Remove worker failed: " + workerError);
+        callbackEntered.Dispose();
+        releaseCallback.Dispose();
+        list.Dispose();
+    }
+
+    private static void VerifyThrowingCallbackDoesNotLeakListLock()
+    {
+        PcList list = new PcList();
+        PC device = NewDevice("192.0.2.12");
+        list.SetCallBackOnNewPC(delegate
+        {
+            throw new InvalidOperationException("Intentional regression-test callback failure.");
+        });
+
+        bool callbackExceptionObserved = false;
+        try { list.addPcToList(device); }
+        catch (InvalidOperationException) { callbackExceptionObserved = true; }
+
+        bool readerFoundDevice = false;
+        Thread reader = new Thread(delegate
+        {
+            readerFoundDevice = list.getPCFromIP(device.ip.GetAddressBytes()) != null;
+        });
+        reader.Start();
+        bool readerJoined = reader.Join(1000);
+
+        Assert(callbackExceptionObserved, "The intentional callback exception was not observed.");
+        Assert(readerJoined && readerFoundDevice, "A throwing callback left the device-list lock held.");
+        list.Dispose();
+    }
+
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException(message);
+    }
+}

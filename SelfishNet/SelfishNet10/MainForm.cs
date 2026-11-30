@@ -258,10 +258,45 @@ namespace SelfishNet
                 base.ShowInTaskbar = true;
         }
 
+        // Do not synchronously wait for the UI thread from packet-discovery callbacks.
+        // The caller may be a worker that previously held PcList.SyncRoot; the UI thread
+        // can need that same lock while a timer refreshes the device table.
+        private void PostToUiThread(Action action)
+        {
+            if (action == null || IsDisposed || Disposing || !IsHandleCreated)
+                return;
+
+            if (!InvokeRequired)
+            {
+                if (!IsDisposed && !Disposing)
+                    action();
+                return;
+            }
+
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (!IsDisposed && !Disposing)
+                        action();
+                });
+            }
+            catch (ObjectDisposedException)
+            {
+                // The form was disposed between the lifecycle check and BeginInvoke.
+            }
+            catch (InvalidOperationException)
+            {
+                // The form handle was destroyed before the callback could be posted.
+            }
+        }
+
         private void CallbackOnNewPC(PC pc)
         {
-            object[] objArray = new object[] { pc };
-            Invoke(new delegateOnNewPC(AddPc), objArray);
+            if (pc == null || pc.ip == null)
+                return;
+
+            PostToUiThread(delegate { AddPc(pc); });
             Dns.BeginGetHostEntry(pc.ip.ToString(), new AsyncCallback(this.EndResolvCallBack), pc);
         }
 
@@ -271,8 +306,11 @@ namespace SelfishNet
                 return;
 
             string ipv4 = pc.ip.ToString();
-            RemoveAllowedDeviceRow(ipv4);
-            UpdateBlockedDevicesButtonText();
+            PostToUiThread(delegate
+            {
+                RemoveAllowedDeviceRow(ipv4);
+                UpdateBlockedDevicesButtonText();
+            });
         }
         private void DownloadCapToolStripMenuItem_CheckStateChanged(object sender, EventArgs e)
         {
