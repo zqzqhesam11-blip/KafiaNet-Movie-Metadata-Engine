@@ -28,13 +28,18 @@ class _AdbPtyOutputStream:
         self._pty_process = pty_process
 
     def read1(self, size=4096):
-        try:
-            data = self._pty_process.read(size)
-        except (EOFError, OSError):
-            return b""
-        if isinstance(data, bytes):
-            return data
-        return str(data).encode("utf-8", errors="replace")
+        while True:
+            try:
+                data = self._pty_process.read(size)
+            except (EOFError, OSError):
+                return b""
+            # PyWinpty uses an internal sentinel for an empty, non-EOF read.
+            # Keep waiting; only EOFError means the terminal stream is finished.
+            if not data:
+                continue
+            if isinstance(data, bytes):
+                return data
+            return str(data).encode("utf-8", errors="replace")
 
 
 class _AdbPtyProcess:
@@ -1158,7 +1163,6 @@ class ADBEngine(QObject):
 
             # ConPTY forwards ADB's in-place console progress rows as VT output.
             stdout_chunks = []
-            stderr_chunks = []
             progress_lock = threading.Lock()
             start_time = time.monotonic()
             progress_state = {
