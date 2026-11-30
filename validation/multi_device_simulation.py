@@ -3262,7 +3262,8 @@ def test_paths_and_ui():
     assert "stderr_reader.start()" not in push_method
     assert "combined_output = stdout_text" in push_method
     assert "def _split_adb_output_fragments(pending)" in engine_source
-    assert 're.split(r"[\\r\\n]+", str(pending or ""))' not in engine_source
+    assert 'return re.split(r"[\r\n]+", str(pending or ""))' in engine_source
+    assert r're.split(r"[\\r\\n]+", str(pending or ""))' not in engine_source
     assert "self._split_adb_output_fragments(pending)" in engine_source
     assert "def _parse_adb_progress_details(line)" in engine_source
     assert "self._parse_adb_progress_details(line)" in engine_source
