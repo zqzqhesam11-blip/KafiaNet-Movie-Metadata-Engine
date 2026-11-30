@@ -26,24 +26,6 @@ check("WM_DROPFILES uses the documented shell message", WM_DROPFILES == 0x0233)
 check("global HDROP data message is explicitly scoped", WM_COPYGLOBALDATA == 0x0049)
 check("the UIPI exception uses MSGFLT_ALLOW", MSGFLT_ALLOW == 1)
 
-check(
-    "the bridge validates a live HWND before changing its UIPI filter",
-    "self._user32.IsWindow" in drop_source
-    and drop_source.index("self._user32.IsWindow") < drop_source.index("ChangeWindowMessageFilterEx"),
-)
-check(
-    "the bridge can release shell drop registration and reset its per-window filter",
-    "def uninstall(self)" in drop_source
-    and "DragAcceptFiles(self.hwnd, False)" in drop_source
-    and "MSGFLT_RESET" in drop_source,
-)
-check(
-    "elevated bridge setup is deferred until the Qt event loop and retried for a recreated HWND",
-    "QTimer.singleShot(0, ensure_elevated_drop_filter)" in app_source
-    and "elevated_drop_monitor.setInterval(750)" in app_source
-    and "elevated_drop_filter.hwnd == main_window_handle" in app_source
-    and "app.removeNativeEventFilter(elevated_drop_filter)" in app_source,
-)
 
 inside = (100, 80, 240, 110)
 check(
@@ -71,6 +53,25 @@ repo_root = Path(__file__).resolve().parents[1]
 drop_source = (repo_root / "engine" / "windows_elevated_drop.py").read_text(encoding="utf-8")
 app_source = (repo_root / "app_qml.py").read_text(encoding="utf-8")
 qml_source = (repo_root / "qml" / "pages" / "BreakWindow.qml").read_text(encoding="utf-8")
+
+check(
+    "the bridge validates a live HWND before changing its UIPI filter",
+    "self._user32.IsWindow" in drop_source
+    and drop_source.index("self._user32.IsWindow") < drop_source.index("ChangeWindowMessageFilterEx"),
+)
+check(
+    "the bridge can release shell drop registration and reset its per-window filter",
+    "def uninstall(self)" in drop_source
+    and "DragAcceptFiles(self.hwnd, False)" in drop_source
+    and "MSGFLT_RESET" in drop_source,
+)
+check(
+    "elevated bridge setup is deferred until the Qt event loop and retried for a recreated HWND",
+    "QTimer.singleShot(0, ensure_elevated_drop_filter)" in app_source
+    and "elevated_drop_monitor.setInterval(750)" in app_source
+    and "elevated_drop_filter.hwnd == main_window_handle" in app_source
+    and "app.removeNativeEventFilter(elevated_drop_filter)" in app_source,
+)
 
 check(
     "the bridge filters the main HWND instead of enabling process-wide messages",
