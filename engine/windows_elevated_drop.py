@@ -3,7 +3,7 @@
 Qt's OLE IDropTarget path is blocked when Explorer runs at medium integrity and
 the receiving application runs elevated.  For elevated launches only, this
 module switches that one window to the legacy WM_DROPFILES path and allows only
-the two shell messages needed for HDROP delivery on that HWND.
+the three shell messages needed for HDROP delivery on that HWND.
 """
 import ctypes
 import os
@@ -13,6 +13,7 @@ from PySide6.QtCore import QAbstractNativeEventFilter
 
 
 WM_DROPFILES = 0x0233
+WM_COPYDATA = 0x004A
 WM_COPYGLOBALDATA = 0x0049
 MSGFLT_ALLOW = 1
 MSGFLT_RESET = 0
@@ -164,7 +165,7 @@ class WindowsElevatedDropFilter(QAbstractNativeEventFilter):
 
             # Scope UIPI exceptions to the application's main window. Do not
             # enable process-wide message filtering or WM_COPYDATA.
-            for message in (WM_DROPFILES, WM_COPYGLOBALDATA):
+            for message in (WM_DROPFILES, WM_COPYDATA, WM_COPYGLOBALDATA):
                 ctypes.set_last_error(0)
                 if not self._user32.ChangeWindowMessageFilterEx(
                     self.hwnd, message, MSGFLT_ALLOW, None
