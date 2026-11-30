@@ -15,7 +15,12 @@ from urllib.parse import quote
 from pathlib import Path, PurePosixPath
 
 from PySide6.QtCore import QObject, Signal, Slot
-from winpty import Backend, PtyProcess
+
+try:
+    from winpty import Backend, PtyProcess
+except ImportError:  # The transfer executable is Windows-only; keep source imports portable.
+    Backend = None
+    PtyProcess = None
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -53,6 +58,8 @@ class _AdbPtyProcess:
 
     @classmethod
     def spawn(cls, command, cwd):
+        if PtyProcess is None or Backend is None:
+            raise RuntimeError("The Windows ConPTY runtime (pywinpty) is required for ADB progress.")
         pty_process = PtyProcess.spawn(
             command,
             cwd=cwd,
