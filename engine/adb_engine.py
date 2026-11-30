@@ -573,6 +573,11 @@ class ADBEngine(QObject):
         return max(offset, min(int(combined), 99))
 
     @staticmethod
+    def _split_adb_output_fragments(pending):
+        """Split ADB's carriage-return and newline progress rows from a PTY chunk."""
+        return re.split(r"[\r\n]+", str(pending or ""))
+
+    @staticmethod
     def _parse_adb_progress_details(line):
         """Parse legacy overall rows and modern '<remote path>: <percent>%' rows."""
         text = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[78])", "", str(line or "")).strip()
@@ -1466,7 +1471,7 @@ class ADBEngine(QObject):
                             break
                         chunks.append(chunk)
                         pending += chunk.decode("utf-8", errors="replace")
-                        fragments = re.split(r"[\\r\\n]+", pending)
+                        fragments = self._split_adb_output_fragments(pending)
                         pending = fragments.pop()
                         for fragment in fragments:
                             report_adb_output_line(fragment)
