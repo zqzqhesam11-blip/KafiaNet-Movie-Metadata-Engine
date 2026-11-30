@@ -9,6 +9,7 @@ on:
       - feature/wireless-qr-pairing-20261128
       - feature/android-transfer-background-protection-20261128
       - feature/break-window-phone-media-copy-20261129
+      - fix/adb-native-live-progress-pty-20261130
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -55,7 +56,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           python -m pip install --upgrade pip
-          python -m pip install 'PySide6==6.11.2' 'psutil>=7,<8' 'qrcode>=8,<9' pyinstaller
+          python -m pip install 'PySide6==6.11.2' 'psutil>=7,<8' 'qrcode>=8,<9' 'pywinpty==3.1.2' pyinstaller
           if ($LASTEXITCODE -ne 0) { throw 'Build dependency installation failed.' }
           python -m pip check
           if ($LASTEXITCODE -ne 0) { throw 'Build environment has broken dependencies.' }
@@ -165,6 +166,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows fullscreen protection simulation failed.' }
           python validation\elevated_drop_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Elevated Explorer drag-and-drop simulation failed.' }
+          python validation\adb_pty_progress_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows console / ConPTY ADB progress simulation failed.' }
           python validation\multi_device_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Branch regression simulation failed.' }
           python validation\transfer_modes_simulation.py
