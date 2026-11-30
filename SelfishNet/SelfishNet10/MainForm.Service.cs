@@ -336,10 +336,16 @@ namespace SelfishNet
             if (!TryNormalizeIpv4(ipv4, out normalized))
                 return;
 
+            bool wasBlocked = blockedDeviceIPv4.Contains(normalized);
+            bool wasPermanent = noInternetDeviceIPv4.Contains(normalized);
             blockedDeviceIPv4.Remove(normalized);
             noInternetDeviceIPv4.Remove(normalized);
             if (!PublishServiceConfiguration())
+            {
+                if (wasBlocked) blockedDeviceIPv4.Add(normalized);
+                if (wasPermanent) noInternetDeviceIPv4.Add(normalized);
                 return;
+            }
 
             RefreshDeviceViews();
             UpdateAllowlistStatus();
@@ -352,12 +358,14 @@ namespace SelfishNet
             if (!TryNormalizeIpv4(ipv4, out normalized))
                 return;
 
+            bool wasBlocked = blockedDeviceIPv4.Contains(normalized);
+            bool wasPermanent = noInternetDeviceIPv4.Contains(normalized);
             blockedDeviceIPv4.Add(normalized);
             noInternetDeviceIPv4.Add(normalized);
             if (!PublishServiceConfiguration())
             {
-                noInternetDeviceIPv4.Remove(normalized);
-                blockedDeviceIPv4.Remove(normalized);
+                if (!wasBlocked) blockedDeviceIPv4.Remove(normalized);
+                if (!wasPermanent) noInternetDeviceIPv4.Remove(normalized);
                 return;
             }
 
@@ -370,11 +378,14 @@ namespace SelfishNet
             if (!TryNormalizeIpv4(ipv4, out normalized))
                 return;
 
+            bool wasBlocked = blockedDeviceIPv4.Contains(normalized);
+            bool wasPermanent = noInternetDeviceIPv4.Contains(normalized);
             blockedDeviceIPv4.Add(normalized);
             noInternetDeviceIPv4.Remove(normalized);
             if (!PublishServiceConfiguration())
             {
-                noInternetDeviceIPv4.Add(normalized);
+                if (!wasBlocked) blockedDeviceIPv4.Remove(normalized);
+                if (wasPermanent) noInternetDeviceIPv4.Add(normalized);
                 return;
             }
 
