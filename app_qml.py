@@ -5745,25 +5745,76 @@ def main():
     # only, replace that OLE path with a narrowly filtered WM_DROPFILES target
     # on the main HWND. Normal launches continue using the standard QML DropArea.
     elevated_drop_filter = None
+    elevated_drop_monitor = None
     if controller.isRunningElevated:
-        main_window_handle = controller._find_main_window_handle()
-        if main_window_handle:
-            elevated_drop_filter = WindowsElevatedDropFilter(
+        # QML's visible=true only posts the window-show request. At this point
+        # the Windows platform may not have created the real HWND yet. Trying
+        # ChangeWindowMessageFilterEx synchronously here can therefore fail
+        # with ERROR_INVALID_WINDOW_HANDLE (1400), disabling elevated drops.
+        # Defer setup until the Qt event loop has created the native window,
+        # and keep checking for a recreated HWND while the app is running.
+        last_drop_setup_error = {"value": ""}
+
+        def ensure_elevated_drop_filter():
+            nonlocal elevated_drop_filter
+            if not controller.isRunningElevated:
+                return
+
+            main_window_handle = controller._find_main_window_handle()
+            if not main_window_handle:
+                controller._set_elevated_drop_available(False)
+                return
+
+            if (
+                elevated_drop_filter is not None
+                and elevated_drop_filter.installed
+                and elevated_drop_filter.hwnd == main_window_handle
+            ):
+                return
+
+            if elevated_drop_filter is not None:
+                app.removeNativeEventFilter(elevated_drop_filter)
+                elevated_drop_filter.uninstall()
+                elevated_drop_filter = None
+
+            candidate = WindowsElevatedDropFilter(
                 main_window_handle,
                 lambda: controller._break_drop_target_rect,
                 lambda paths: controller.breakMediaDropReceived.emit(paths),
             )
-            if elevated_drop_filter.install():
-                app.installNativeEventFilter(elevated_drop_filter)
+            if candidate.install():
+                app.installNativeEventFilter(candidate)
+                elevated_drop_filter = candidate
                 controller._set_elevated_drop_available(True)
-            else:
-                controller._set_elevated_drop_available(False)
+                last_drop_setup_error["value"] = ""
                 print(
-                    "ELEVATED EXPLORER DROP: NOT AVAILABLE:",
-                    elevated_drop_filter.last_error,
+                    "ELEVATED EXPLORER DROP: INSTALLED AFTER HWND VALIDATION:",
+                    f"0x{main_window_handle:X}",
                 )
-        else:
-            print("ELEVATED EXPLORER DROP: main HWND is unavailable")
+                return
+
+            controller._set_elevated_drop_available(False)
+            if candidate.last_error != last_drop_setup_error["value"]:
+                print(
+                    "ELEVATED EXPLORER DROP: WAITING FOR A VALID HWND:",
+                    candidate.last_error,
+                )
+                last_drop_setup_error["value"] = candidate.last_error
+
+        # The first attempt runs after QApplication enters its event loop.
+        QTimer.singleShot(0, ensure_elevated_drop_filter)
+        elevated_drop_monitor = QTimer(app)
+        elevated_drop_monitor.setInterval(750)
+        elevated_drop_monitor.timeout.connect(ensure_elevated_drop_filter)
+        elevated_drop_monitor.start()
+
+        def release_elevated_drop_filter():
+            elevated_drop_monitor.stop()
+            if elevated_drop_filter is not None:
+                app.removeNativeEventFilter(elevated_drop_filter)
+                elevated_drop_filter.uninstall()
+
+        app.aboutToQuit.connect(release_elevated_drop_filter)
 
     ui_interaction_logger = _UiInteractionLogger(app)
     interaction_windows = 0
