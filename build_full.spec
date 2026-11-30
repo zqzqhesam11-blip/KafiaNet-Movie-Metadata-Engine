@@ -3,15 +3,24 @@
 # Do not copy source folders (engine/, ui/, qml/, assets/) as loose data files.
 
 import os
+from PyInstaller.utils.hooks import collect_all
+
+winpty_datas, winpty_binaries, winpty_hiddenimports = collect_all("winpty")
 
 resource_build_dir = os.path.abspath("build")
 
 datas = [
     ("platform-tools", "platform-tools"),
     ("build/android_support", "android_support"),
+    *winpty_datas,
+]
+
+binaries = [
+    *winpty_binaries,
 ]
 
 hiddenimports = [
+    *winpty_hiddenimports,
     "PySide6",
     "PySide6.QtCore",
     "PySide6.QtGui",
@@ -24,7 +33,7 @@ hiddenimports = [
 a = Analysis(
     ["app_qml.py"],
     pathex=[".", resource_build_dir],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
