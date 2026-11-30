@@ -575,7 +575,7 @@ class ADBEngine(QObject):
     @staticmethod
     def _parse_adb_progress_details(line):
         """Parse legacy overall rows and modern '<remote path>: <percent>%' rows."""
-        text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(line or "")).strip()
+        text = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[78])", "", str(line or "")).strip()
         overall = re.search(r"^\[\s*(\d{1,3})%\s*\]\s*(.*)$", text)
         if overall:
             percent = max(0, min(int(overall.group(1)), 100))
@@ -639,7 +639,7 @@ class ADBEngine(QObject):
     @staticmethod
     def _parse_adb_transfer_speed(line):
         """Return measured ADB throughput in bytes/second, when present."""
-        text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(line or ""))
+        text = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[78])", "", str(line or ""))
         transfer = re.search(
             r"\(\s*(\d+)\s+bytes\s+in\s+(\d+(?:\.\d+)?)s\s*\)",
             text,
