@@ -11,6 +11,7 @@ on:
     paths:
       - 'SelfishNet/**'
       - '.github/workflows/build-selfishnet-ip-allowlist.yml'
+      - 'validation/**'
   workflow_dispatch:
 
 permissions:
