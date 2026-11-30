@@ -10,6 +10,7 @@ on:
       - feature/android-transfer-background-protection-20261128
       - feature/break-window-phone-media-copy-20261129
       - fix/adb-native-live-progress-pty-20261130
+      - feature/app-folder-access-hardening-20261201
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -564,6 +565,48 @@ jobs:
           }
           Write-Host ("Verified portable release package: {0:N2} MB" -f ($zip.Length / 1MB))
 
+      - name: Verify protected install-folder access behavior
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $testRoot = Join-Path $env:RUNNER_TEMP 'cn-playhub-folder-access-test'
+          $testFile = Join-Path $testRoot 'known-file.txt'
+          if (Test-Path -LiteralPath $testRoot) {
+            Remove-Item -LiteralPath $testRoot -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $testRoot | Out-Null
+          Set-Content -LiteralPath $testFile -Value 'direct-path-read-ok' -Encoding ascii
+
+          try {
+            & "$env:SystemRoot\System32\icacls.exe" $testRoot /deny '*S-1-5-11:(RD)' /Q
+            if ($LASTEXITCODE -ne 0) {
+              throw 'Could not apply the non-inheriting directory-list restriction.'
+            }
+
+            $listingDenied = $false
+            try {
+              $null = Get-ChildItem -LiteralPath $testRoot -Force -ErrorAction Stop
+            } catch {
+              $listingDenied = (
+                $_.Exception -is [System.UnauthorizedAccessException] -or
+                $_.CategoryInfo.Category -eq [System.Management.Automation.ErrorCategory]::PermissionDenied
+              )
+            }
+            if (-not $listingDenied) {
+              throw 'Folder contents remained listable after the directory-list restriction.'
+            }
+
+            $directRead = Get-Content -LiteralPath $testFile -Raw -ErrorAction Stop
+            if ($directRead.Trim() -ne 'direct-path-read-ok') {
+              throw 'Direct access to a known file failed after the directory-list restriction.'
+            }
+            Write-Host 'INSTALL FOLDER LISTING DENIED: PASS' -ForegroundColor Green
+            Write-Host 'KNOWN FILE DIRECT ACCESS PRESERVED: PASS' -ForegroundColor Green
+          } finally {
+            & "$env:SystemRoot\System32\icacls.exe" $testRoot /remove:d '*S-1-5-11' /Q | Out-Null
+            Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Install Inno Setup for standard-compression installer
         shell: pwsh
         run: |
@@ -601,7 +644,62 @@ jobs:
 
           [Icons]
           Name: "{autodesktop}\CN PlayHub"; Filename: "{app}\CN_PLAYHUB.exe"
-          Name: "{group}\CN PlayHub"; Filename: "{app}\CN_PLAYHUB.exe"
+
+          [UninstallRun]
+          Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /remove:d *S-1-5-11"; Flags: runhidden waituntilterminated
+          Filename: "{sys}\attrib.exe"; Parameters: "-h -s ""{app}"""; Flags: runhidden waituntilterminated
+
+          [Code]
+          function PrepareToInstall(var NeedsRestart: Boolean): String;
+          var
+            ResultCode: Integer;
+            AppPath: String;
+          begin
+            Result := '';
+            AppPath := ExpandConstant('{app}');
+            if DirExists(AppPath) then
+            begin
+              if (not Exec(ExpandConstant('{sys}\icacls.exe'),
+                '"' + AppPath + '" /remove:d *S-1-5-11', '',
+                SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+              begin
+                Result := 'Could not release the previous CN PlayHub folder restriction before updating.';
+                exit;
+              end;
+              if (not Exec(ExpandConstant('{sys}\attrib.exe'),
+                '-h -s "' + AppPath + '"', '',
+                SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+              begin
+                Result := 'Could not restore the previous CN PlayHub folder attributes before updating.';
+                exit;
+              end;
+            end;
+          end;
+
+          procedure CurStepChanged(CurStep: TSetupStep);
+          var
+            ResultCode: Integer;
+            AppPath: String;
+          begin
+            if CurStep = ssPostInstall then
+            begin
+              AppPath := ExpandConstant('{app}');
+              if (not Exec(ExpandConstant('{sys}\icacls.exe'),
+                '"' + AppPath + '" /deny *S-1-5-11:(RD)', '',
+                SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+                RaiseException('Could not restrict folder listing for the CN PlayHub installation.');
+
+              if (not Exec(ExpandConstant('{sys}\attrib.exe'),
+                '+h +s "' + AppPath + '"', '',
+                SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+              begin
+                Exec(ExpandConstant('{sys}\icacls.exe'),
+                  '"' + AppPath + '" /remove:d *S-1-5-11', '',
+                  SW_HIDE, ewWaitUntilTerminated, ResultCode);
+                RaiseException('Could not hide the CN PlayHub installation folder.');
+              end;
+            end;
+          end;
 
           [Run]
           Filename: "{app}\CN_PLAYHUB.exe"; Description: "تشغيل CN PlayHub"; Flags: nowait postinstall skipifsilent
