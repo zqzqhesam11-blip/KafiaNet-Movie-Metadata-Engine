@@ -166,6 +166,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows fullscreen protection simulation failed.' }
           python validation\elevated_drop_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Elevated Explorer drag-and-drop simulation failed.' }
+          $env:QT_QPA_PLATFORM = 'windows'
+          python validation\windows_drop_hwnd_smoke.py
+          $nativeDropExitCode = $LASTEXITCODE
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          if ($nativeDropExitCode -ne 0) { throw 'Native Windows HWND/drop registration smoke test failed.' }
           python validation\adb_pty_progress_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows console / ConPTY ADB progress simulation failed.' }
           python validation\multi_device_simulation.py
