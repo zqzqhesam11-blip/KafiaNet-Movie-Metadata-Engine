@@ -9,13 +9,15 @@ if os.name != "nt":
     print("ADB CONPTY PROGRESS TEST: SKIPPED (Windows only)")
     raise SystemExit(0)
 
-from engine.adb_engine import ADBEngine, _AdbPtyProcess
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 CHILD = ROOT / "validation" / "adb_console_progress_child.py"
+
+from engine.adb_engine import ADBEngine, _AdbPtyProcess
 
 
 def main():
+
     process = _AdbPtyProcess.spawn(
         [sys.executable, str(CHILD)],
         cwd=str(ROOT),
