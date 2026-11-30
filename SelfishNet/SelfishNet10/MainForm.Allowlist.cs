@@ -69,7 +69,7 @@ namespace SelfishNet
 
             titleBarLabel = new Label();
             titleBarLabel.Dock = DockStyle.Fill;
-            titleBarLabel.Text = "KafiaNet SelfishNet v1.1.0";
+            titleBarLabel.Text = "KafiaNet SelfishNet v1.2.0";
             titleBarLabel.TextAlign = ContentAlignment.MiddleLeft;
             titleBarLabel.ForeColor = SystemColors.ControlText;
             titleBarLabel.Font = new Font(SystemFonts.DefaultFont, FontStyle.Bold);
