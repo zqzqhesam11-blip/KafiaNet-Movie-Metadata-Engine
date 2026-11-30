@@ -187,6 +187,7 @@ jobs:
             'KafiaNetSelfishNet.exe',
             'KafiaNetSelfishNet.exe.config',
             'KafiaNetSelfishNetService.exe',
+            'KafiaNetSelfishNetService.exe.config',
             'PcapNet.dll',
             'npf.sys',
             'KafiaNetStartup.ps1',
@@ -198,6 +199,33 @@ jobs:
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
               throw "Installed file is missing: $name"
             }
+          }
+
+          $serviceConfigPath = Join-Path $installRoot 'KafiaNetSelfishNetService.exe.config'
+          [xml]$serviceConfig = Get-Content -LiteralPath $serviceConfigPath -Raw
+          $startup = $serviceConfig.configuration.startup
+          if ($startup.useLegacyV2RuntimeActivationPolicy -ne 'true' -or
+              @($startup.supportedRuntime | Where-Object { $_.version -eq 'v4.0' -and $_.sku -eq '.NETFramework,Version=v4.7.2' }).Count -eq 0) {
+            throw 'The installed service config does not enable the required CLR 2.0 mixed-mode activation policy.'
+          }
+
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
+          $probeSource = Join-Path (Get-Location) 'validation\selfishnet_service_clr_smoke.cs'
+          $probeExe = Join-Path $installRoot 'KafiaNetSelfishNetService.ClrSmokeTest.exe'
+          if (-not (Test-Path -LiteralPath $compiler -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $probeSource -PathType Leaf)) {
+            throw 'The CLR compatibility smoke-test input is missing.'
+          }
+          & $compiler /nologo /platform:x86 /target:exe "/out:$probeExe" $probeSource
+          if ($LASTEXITCODE -ne 0) { throw 'The CLR compatibility smoke-test did not compile.' }
+          Copy-Item -LiteralPath $serviceConfigPath -Destination "$probeExe.config" -Force
+          Push-Location $installRoot
+          try {
+            & $probeExe
+            if ($LASTEXITCODE -ne 0) { throw "PcapNet mixed-mode CLR load test failed with exit code $LASTEXITCODE." }
+          }
+          finally {
+            Pop-Location
           }
 
           $task = Get-ScheduledTask -TaskName 'KafiaNet SelfishNet' -ErrorAction SilentlyContinue
