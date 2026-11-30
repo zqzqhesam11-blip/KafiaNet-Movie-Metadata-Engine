@@ -12,6 +12,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QGuiApplication, QWindow
 
 WM_DROPFILES = 0x0233
+WM_COPYDATA = 0x004A
 WM_COPYGLOBALDATA = 0x0049
 MSGFLT_ALLOW = 1
 MSGFLT_RESET = 0
@@ -41,7 +42,7 @@ def verify_native_drop_window():
         if not hwnd or not user32.IsWindow(wintypes.HWND(hwnd)):
             raise RuntimeError(f"Qt returned an invalid native HWND: 0x{hwnd:X}")
 
-        for message in (WM_DROPFILES, WM_COPYGLOBALDATA):
+        for message in (WM_DROPFILES, WM_COPYDATA, WM_COPYGLOBALDATA):
             ctypes.set_last_error(0)
             if not user32.ChangeWindowMessageFilterEx(
                 hwnd, message, MSGFLT_ALLOW, None
