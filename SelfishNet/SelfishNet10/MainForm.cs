@@ -381,7 +381,7 @@ namespace SelfishNet
 
                     string output = process.StandardOutput.ReadToEnd();
                     Match match = Regex.Match(output,
-                        @"^\s*(?<name>[^\\r\\n<]+?)\\s+<00>\\s+UNIQUE",
+                        @"^\s*(?<name>[^\r\n<]+?)\s+<00>\s+UNIQUE",
                         RegexOptions.Multiline | RegexOptions.IgnoreCase);
                     if (match.Success)
                         return match.Groups["name"].Value.Trim();
