@@ -10,6 +10,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from engine.windows_elevated_drop import (
     MSGFLT_ALLOW,
+    WM_COPYDATA,
     WM_COPYGLOBALDATA,
     WM_DROPFILES,
     WindowsElevatedDropFilter,
@@ -22,8 +23,9 @@ def check(label, condition):
     print("PASS:", label)
 
 
-check("WM_DROPFILES uses the documented shell message", WM_DROPFILES == 0x0233)
-check("global HDROP data message is explicitly scoped", WM_COPYGLOBALDATA == 0x0049)
+check("WM_DROPFILES uses the shell drop message", WM_DROPFILES == 0x0233)
+check("WM_COPYDATA is included in the UIPI drop allowlist", WM_COPYDATA == 0x004A)
+check("WM_COPYGLOBALDATA is included in the UIPI drop allowlist", WM_COPYGLOBALDATA == 0x0049)
 check("the UIPI exception uses MSGFLT_ALLOW", MSGFLT_ALLOW == 1)
 
 
@@ -63,6 +65,7 @@ check(
     "the bridge can release shell drop registration and reset its per-window filter",
     "def uninstall(self)" in drop_source
     and "DragAcceptFiles(self.hwnd, False)" in drop_source
+    and "for message in (WM_DROPFILES, WM_COPYDATA, WM_COPYGLOBALDATA):" in drop_source
     and "MSGFLT_RESET" in drop_source,
 )
 check(
@@ -73,6 +76,10 @@ check(
     and "app.removeNativeEventFilter(elevated_drop_filter)" in app_source,
 )
 
+check(
+    "the bridge explicitly allows all three legacy Shell drop messages",
+    "for message in (WM_DROPFILES, WM_COPYDATA, WM_COPYGLOBALDATA):" in drop_source,
+)
 check(
     "the bridge filters the main HWND instead of enabling process-wide messages",
     "ChangeWindowMessageFilterEx" in drop_source
