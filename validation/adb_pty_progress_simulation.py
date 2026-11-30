@@ -40,8 +40,24 @@ def main():
         )
 
     parsed = []
-    for line in re.split(r"[\r\n]+", output):
-        overall, _path, _file_percent = ADBEngine._parse_adb_progress_details(line)
+    pending = ""
+    # Feed arbitrary PTY chunks exactly as the production drain loop does.
+    cut_points = (1, 5, 17, 31, 48, 73, len(output))
+    start = 0
+    for stop in cut_points:
+        chunk = output[start:stop]
+        start = stop
+        if not chunk:
+            continue
+        pending += chunk
+        fragments = ADBEngine._split_adb_output_fragments(pending)
+        pending = fragments.pop()
+        for line in fragments:
+            overall, _path, _file_percent = ADBEngine._parse_adb_progress_details(line)
+            if overall is not None:
+                parsed.append(overall)
+    if pending:
+        overall, _path, _file_percent = ADBEngine._parse_adb_progress_details(pending)
         if overall is not None:
             parsed.append(overall)
 
