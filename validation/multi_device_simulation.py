@@ -3126,7 +3126,7 @@ def test_paths_and_ui():
     assert "onSuccessfulPhonesChanged(phones)" not in history_qml
     assert 'modelData.target_type === "usb_storage"' in history_qml
     assert "root.historyDisplayName(modelData)" in history_qml
-    assert "modelData.card_name" in history_qml
+    assert "entry.card_name" in history_qml
     assert 'text: "سجل الألعاب والبطاقات"' in history_qml
     assert "deviceUnitsForSerials" in qml
     assert 'def verifyWindowPassword(self, password)' in current
