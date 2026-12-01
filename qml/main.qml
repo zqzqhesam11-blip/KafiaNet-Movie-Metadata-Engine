@@ -1580,38 +1580,15 @@ ApplicationWindow {
 
         function onAdbDevicesChanged(devices) {
             console.log("COPY TARGETS FROM PYTHON:", devices || [])
-            var previousDevices = window.adbDevices || []
             var incomingDevices = devices || []
-            var remappedSelection = []
-
-            for (var i = 0; i < window.selectedAdbSerials.length; ++i) {
-                var previousSerial = window.selectedAdbSerials[i]
-                var exactMatch = incomingDevices.some(function(device) {
-                    return device.serial === previousSerial
-                })
-                if (exactMatch) {
-                    remappedSelection.push(previousSerial)
-                    continue
-                }
-
-                var previousDevice = previousDevices.find(function(device) {
-                    return device.serial === previousSerial
-                })
-                var physicalId = previousDevice
-                                 ? String(previousDevice.physicalId || "").toLowerCase()
-                                 : ""
-                if (!physicalId)
-                    continue
-
-                var replacement = incomingDevices.find(function(device) {
-                    return String(device.physicalId || "").toLowerCase() === physicalId
-                })
-                if (replacement && remappedSelection.indexOf(replacement.serial) === -1)
-                    remappedSelection.push(replacement.serial)
-            }
-
             window.adbDevices = incomingDevices
-            window.selectedAdbSerials = remappedSelection
+            // Python is the selection source of truth and remaps a phone by
+            // physical_id when its selected ADB transport changes from USB to IP:5555.
+            window.selectedAdbSerials = incomingDevices.filter(function(device) {
+                return Boolean(device.selected)
+            }).map(function(device) {
+                return device.serial
+            })
             window.updateAdbDeviceStatus()
         }
 
