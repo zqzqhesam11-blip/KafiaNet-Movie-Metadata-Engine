@@ -2514,7 +2514,6 @@ ApplicationWindow {
                     }
                     contentItem: Column {
                         anchors.fill: parent
-                        anchors.leftMargin: deviceSelectionCheckBox.leftPadding
                         anchors.rightMargin: 8
                         spacing: 2
                         Text {
