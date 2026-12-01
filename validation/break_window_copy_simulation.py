@@ -94,6 +94,9 @@ def main():
         # guard against copying a source into the same physical drive.
         usb_root = root / "USB"
         usb_root.mkdir()
+        # Windows may return the parent temp directory through an 8.3 alias
+        # (RUNNER~1); compare destinations against the canonical resolved path.
+        usb_root = usb_root.resolve(strict=True)
         import os
         original_splitdrive = os.path.splitdrive
         resolved_usb_root = str(usb_root.resolve(strict=True)).casefold().rstrip("\\\\/")
