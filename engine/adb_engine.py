@@ -194,6 +194,9 @@ class ADBEngine(QObject):
 
         return subprocess.run(
             command,
+            # The GUI process may have invalid inherited standard handles after
+            # ConPTY teardown. ADB one-shot commands never need parent stdin.
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
