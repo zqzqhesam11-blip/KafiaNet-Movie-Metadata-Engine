@@ -1572,7 +1572,7 @@ ApplicationWindow {
             window.selectedAdbSerials = window.selectedAdbSerials.filter(
                 function(serial) {
                     return window.adbDevices.some(function(device) {
-                        return device.serial === serial && !Boolean(device.busy)
+                        return device.serial === serial
                     })
                 }
             )
@@ -2392,9 +2392,12 @@ ApplicationWindow {
                     text: "تحديد الكل"
                     onClicked: {
                         var selected = []
+                        var previous = window.selectedAdbSerials.slice()
                         for (var i = 0; i < window.adbDevices.length; i++) {
-                            if (!Boolean(window.adbDevices[i].busy))
-                                selected.push(window.adbDevices[i].serial)
+                            var serial = window.adbDevices[i].serial
+                            if (!Boolean(window.adbDevices[i].busy)
+                                    || previous.indexOf(serial) !== -1)
+                                selected.push(serial)
                         }
                         window.selectedAdbSerials = selected
                         appController.setADBDeviceSelection(selected)
@@ -2405,8 +2408,15 @@ ApplicationWindow {
                 Button {
                     text: "مسح الكل"
                     onClicked: {
-                        window.selectedAdbSerials = []
-                        appController.setADBDeviceSelection([])
+                        var keepBusy = []
+                        for (var i = 0; i < window.adbDevices.length; i++) {
+                            var serial = window.adbDevices[i].serial
+                            if (Boolean(window.adbDevices[i].busy)
+                                    && window.selectedAdbSerials.indexOf(serial) !== -1)
+                                keepBusy.push(serial)
+                        }
+                        window.selectedAdbSerials = keepBusy
+                        appController.setADBDeviceSelection(keepBusy)
                         window.updateAdbDeviceStatus()
                     }
                 }

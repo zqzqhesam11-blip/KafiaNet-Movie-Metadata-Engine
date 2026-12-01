@@ -298,8 +298,30 @@ class EFootballSAFEngine(QObject):
             index += 1
         return f"{value:.1f} {units[index]}"
 
+    @staticmethod
+    def _progress_percent(transferred_bytes, total_bytes, file_index, total_files):
+        """Return whole-tree progress from transferred bytes, not file count."""
+        total = max(0, int(total_bytes))
+        transferred = max(0, int(transferred_bytes))
+        if total > 0:
+            transferred = min(transferred, total)
+            return max(0, min(99, int(transferred * 100 / total)))
+        count = max(1, int(total_files))
+        completed = max(0, min(count, int(file_index) + 1))
+        return max(0, min(99, int(completed * 100 / count)))
+
+    @staticmethod
+    def _format_eta(seconds):
+        seconds = max(0, int(seconds))
+        hours = seconds // 3600
+        minutes = (seconds % 3600) // 60
+        seconds = seconds % 60
+        if hours:
+            return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+        return f"{minutes:02d}:{seconds:02d}"
+
     def _stream_file(self, port, token, job_id, source_root, file_path,
-                     index, total_files, bytes_before, started_at):
+                     index, total_files, bytes_before, started_at, total_bytes=0):
         relative = file_path.relative_to(source_root).as_posix()
         # Read source length once to frame the stream; never stat or re-read destination.
         content_length = file_path.stat().st_size
@@ -328,13 +350,18 @@ class EFootballSAFEngine(QObject):
                     sent += len(block)
                     remaining -= len(block)
                     elapsed = max(0.001, time.monotonic() - started_at)
-                    speed = self._format_speed((bytes_before + sent) / elapsed)
-                    fraction = 1.0 if content_length == 0 else sent / content_length
-                    percent = min(
-                        99,
-                        int(((index + fraction) / max(1, total_files)) * 100)
+                    transferred = max(0, bytes_before + sent)
+                    speed_bytes = transferred / elapsed
+                    speed = self._format_speed(speed_bytes)
+                    percent = self._progress_percent(
+                        transferred, total_bytes, index, total_files
                     )
-                    self.progressChanged.emit(percent, speed, "--")
+                    if total_bytes > 0 and speed_bytes > 0:
+                        remaining = max(0, total_bytes - transferred)
+                        eta = self._format_eta(remaining / speed_bytes)
+                    else:
+                        eta = "00:00" if total_bytes <= 0 else "--"
+                    self.progressChanged.emit(percent, speed, eta)
 
             response = connection.getresponse()
             raw = response.read()
@@ -372,6 +399,7 @@ class EFootballSAFEngine(QObject):
             files = self._collect_source_files(source)
             if not files:
                 raise RuntimeError("مجلد data في مصدر eFootball لا يحتوي ملفات قابلة للنسخ.")
+            total_bytes = sum(max(0, int(file_path.stat().st_size)) for file_path in files)
 
             self.statusChanged.emit("جاري تجهيز قناة SAF الخاصة بـ eFootball...")
             self._ensure_helper(device)
@@ -392,25 +420,29 @@ class EFootballSAFEngine(QObject):
                 )
             job_started = True
 
-            self.statusChanged.emit(
-                f"جاري نسخ eFootball عبر SAF مباشرة: {len(files)} ملف..."
-            )
+            self.statusChanged.emit("جاري نسخ ملفات اللعبة إلى الهاتف...")
             start_time = time.monotonic()
             total_sent = 0
             for index, file_path in enumerate(files):
                 self._wait_while_paused()
                 sent = self._stream_file(
                     port, token, job_id, source, file_path,
-                    index, len(files), total_sent, start_time
+                    index, len(files), total_sent, start_time, total_bytes
                 )
                 total_sent += sent
-                percent = min(99, int((index + 1) * 100 / len(files)))
                 elapsed = max(0.001, time.monotonic() - start_time)
-                speed = self._format_speed(total_sent / elapsed)
-                self.progressChanged.emit(percent, speed, "--")
-                self.statusChanged.emit(
-                    f"نسخ eFootball عبر SAF: {index + 1}/{len(files)} — "
-                    + file_path.relative_to(source).as_posix()
+                speed_bytes = total_sent / elapsed
+                percent = self._progress_percent(
+                    total_sent, total_bytes, index, len(files)
+                )
+                if total_bytes > 0 and speed_bytes > 0:
+                    eta = self._format_eta(
+                        max(0, total_bytes - total_sent) / speed_bytes
+                    )
+                else:
+                    eta = "00:00" if total_bytes <= 0 else "--"
+                self.progressChanged.emit(
+                    percent, self._format_speed(speed_bytes), eta
                 )
 
             finished = self._api_json(

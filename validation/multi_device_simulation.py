@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from engine.adb_engine import ADBEngine
+from engine.efootball_saf_engine import EFootballSAFEngine
 
 
 def load_controller():
@@ -1596,6 +1597,57 @@ def test_zero_selection(controller):
     assert "تحديد هاتف" in rejected[1]
 
 
+def test_busy_phone_stays_selected_until_transfer_finishes():
+    controller = make_controller()
+    controller._device_info["SERIAL_A"] = {
+        "serial": "SERIAL_A",
+        "type": "android",
+        "model": "Samsung A",
+        "name": "Samsung A",
+        "display_name": "Samsung A",
+    }
+    controller._device_info["SERIAL_B"] = {
+        "serial": "SERIAL_B",
+        "type": "android",
+        "model": "Samsung B",
+        "name": "Samsung B",
+        "display_name": "Samsung B",
+    }
+    controller.selected_devices = ["SERIAL_A"]
+    controller.selected_device = "SERIAL_A"
+    device_models = []
+    controller.adbDevicesChanged.connect(device_models.append)
+
+    controller._start_operation(
+        dict(rows(["SERIAL_A"])[0], source="src", destination="dst")
+    )
+    assert controller.selected_devices == ["SERIAL_A"]
+    assert controller.selected_device == "SERIAL_A"
+    assert next(row for row in device_models[-1] if row["serial"] == "SERIAL_A")["busy"] is True
+
+    # A stale/bulk-clear update cannot unselect the active phone.
+    controller.setADBDeviceSelection([])
+    assert controller.selected_devices == ["SERIAL_A"]
+    assert controller.selected_device == "SERIAL_A"
+
+    # A different phone already busy cannot be newly selected.
+    controller._start_operation(
+        dict(rows(["SERIAL_B"])[0], source="src", destination="dst")
+    )
+    controller.setADBDeviceSelection(["SERIAL_B"])
+    assert controller.selected_devices == ["SERIAL_A"]
+
+    engine_for("SERIAL_A").finish(True, "copy complete")
+    assert controller.selected_devices == ["SERIAL_A"]
+    assert controller.selected_device == "SERIAL_A"
+    assert next(row for row in device_models[-1] if row["serial"] == "SERIAL_A")["busy"] is False
+
+    # Once the operation is finished, the user can deselect it normally.
+    controller.setADBDeviceSelection([])
+    assert controller.selected_devices == []
+    assert controller.selected_device == ""
+
+
 def test_independent_operations(controller):
     controller._start_operation(
         dict(rows(["SERIAL_A"])[0], source="src", destination="dst")
@@ -2683,9 +2735,32 @@ def test_efootball_uses_saf_engine_and_never_starts_shizuku_fallback():
         assert engine.calls == [(
             "push", "SERIAL_A", str(source), "SAF://eFootball/data"
         )]
+        engine.statusChanged.emit("جاري نسخ ملفات اللعبة إلى الهاتف...")
+        assert operation["status"] == "جاري نسخ ملفات اللعبة إلى الهاتف..."
+        assert operation["operation"] == "جاري نسخ ملفات اللعبة إلى الهاتف..."
+        engine.progress(42, "20.0 MB/s", "00:12")
+        assert operation["percent"] == 42
+        assert operation["speed"] == "20.0 MB/s"
+        assert operation["eta"] == "00:12"
         engine.finish(False, "simulated SAF error")
         assert operation["phase"] == "final"
         assert operation["completed"] is True
+
+    # A large active file must advance the whole-tree byte percentage instead
+    # of being divided by the total count of unrelated small files.
+    total_bytes = 4 * 1024 ** 3
+    transferred_bytes = 50 * 1024 ** 2
+    assert EFootballSAFEngine._progress_percent(
+        transferred_bytes, total_bytes, 0, 185
+    ) == 1
+    assert EFootballSAFEngine._progress_percent(
+        total_bytes // 2, total_bytes, 80, 185
+    ) == 50
+    assert EFootballSAFEngine._progress_percent(
+        total_bytes, total_bytes, 184, 185
+    ) == 99
+    assert EFootballSAFEngine._format_eta(65) == "01:05"
+    assert EFootballSAFEngine._format_eta(3661) == "01:01:01"
 
 
 def test_copy_parts_are_one_sequential_device_operation():
@@ -3508,6 +3583,7 @@ def run_once():
     test_adb_game_close_is_silent_and_package_scoped()
     test_custom_source_keeps_game_specific_phone_destination(make_controller())
     test_busy_serial_and_idle_serial(make_controller())
+    test_busy_phone_stays_selected_until_transfer_finishes()
     test_adb_source_arguments_and_progress_offset()
     test_failure_cancel_and_completion_isolation(make_controller())
     test_install_operations(make_controller())

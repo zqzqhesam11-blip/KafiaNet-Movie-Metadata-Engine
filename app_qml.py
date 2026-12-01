@@ -2773,14 +2773,17 @@ class AppController(QObject):
             serial for serial, operation in self._active_operations.items()
             if not operation.get("completed", False)
         }
+        # Keep an already-selected target selected while its transfer is active.
+        # The QML checkbox is disabled by the busy flag; disconnected devices
+        # are the only devices removed from the saved selection.
         self.selected_devices = [
             serial for serial in self.selected_devices
-            if serial in self._device_info and serial not in busy_serials
+            if serial in self._device_info
         ]
 
         android_serials = {
             serial for serial, item in self._device_info.items()
-            if item.get("type") != "usb_storage" and serial not in busy_serials
+            if item.get("type") != "usb_storage"
         }
         if self.selected_device not in android_serials:
             self.selected_device = next(
@@ -2949,7 +2952,7 @@ class AppController(QObject):
                 else "جاري نسخ الملفات من الهاتف" if is_pull
                 else "جاري النسخ إلى الفلاشة" if is_usb_target
                 else "جاري نسخ الفيلم أو الحلقة إلى كافية نت" if is_break_copy
-                else "جاري النسخ المباشر إلى eFootball عبر SAF" if is_efootball_saf
+                else "جاري النسخ المباشر إلى الهاتف" if is_efootball_saf
                 else "جاري النسخ المباشر عبر ADB"
             ),
             operation_text=(
@@ -2967,7 +2970,7 @@ class AppController(QObject):
                 if is_usb_target
                 else "نسخ فيلم أو حلقة إلى /sdcard/كافية نت/" + str(operation.get("game") or "")
                 if is_break_copy
-                else "نسخ مباشر إلى مساحة eFootball الخاصة بـ Ziru_27 عبر SAF"
+                else "نسخ ملفات اللعبة إلى الهاتف"
                 if is_efootball_saf
                 else "محاولة النسخ مباشرة إلى مجلد اللعبة"
             ),
@@ -3022,7 +3025,7 @@ class AppController(QObject):
     def _operation_progress(self, serial, percent, speed, eta):
         operation = self._active_operations.get(serial, {})
         parts = operation.get("copy_parts") or []
-        if parts:
+        if parts and operation.get("transfer_backend") != "efootball_saf":
             index = int(operation.get("copy_part_index", 0))
             percent = self._weighted_copy_progress_percent(
                 operation.get("copy_part_sizes") or [],
@@ -4295,9 +4298,11 @@ class AppController(QObject):
             serial for serial, operation in self._active_operations.items()
             if not operation.get("completed", False)
         }
+        # A busy device remains selected until it finishes; its checkbox is
+        # disabled in QML, and the setter blocks adding new busy devices.
         self.selected_devices = [
             serial for serial in self.selected_devices
-            if serial in available_serials and serial not in busy_serials
+            if serial in available_serials
         ]
         self._device_info = {}
         android_serials = set()
@@ -4382,15 +4387,23 @@ class AppController(QObject):
             serial for serial, operation in self._active_operations.items()
             if not operation.get("completed", False)
         }
+        previously_selected = set(self.selected_devices)
         selected = []
         for device in devices:
             if (
                 isinstance(device, str)
                 and device in known
-                and device not in busy
+                and (device not in busy or device in previously_selected)
                 and device not in selected
             ):
                 selected.append(device)
+
+        # Keep an active target selected even if a stale/bulk-clear UI update
+        # omits it. New busy targets are still rejected above.
+        for device in self.selected_devices:
+            if device in known and device in busy and device not in selected:
+                selected.append(device)
+
         self.selected_devices = selected
         self.selected_device = next(
             (
