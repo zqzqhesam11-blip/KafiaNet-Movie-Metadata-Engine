@@ -2350,6 +2350,7 @@ ApplicationWindow {
                     objectName: "wirelessPairingButton"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
+                    Layout.preferredWidth: (parent.width - 8) / 2
                     height: 38
                     text: "إضافة عبر QR"
                     contentItem: Text {
@@ -2379,6 +2380,7 @@ ApplicationWindow {
                     objectName: "legacyAdbWifiButton"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
+                    Layout.preferredWidth: (parent.width - 8) / 2
                     height: 38
                     text: "تفعيل Wi-Fi للأجهزة القديمة"
                     enabled: window.selectedAdbSerials.some(function(serial) {
@@ -2415,7 +2417,7 @@ ApplicationWindow {
 
             ListView {
                 width: parent.width
-                height: 300
+                height: 280
                 clip: true
                 model: window.adbDevices
 
