@@ -34,12 +34,19 @@ exec(compile(isolated_module, str(APP_PATH), "exec"), namespace)
 accepts = namespace["_is_game_or_card_history_entry"]
 
 assert accepts({"kind": "نسخ", "game": "PUBG Mobile", "target_type": "android"})
-assert accepts({"kind": "نسخ", "target_type": "usb_storage", "card_name": "USB Flash (E:)"})
+assert accepts({
+    "kind": "نسخ", "target_type": "usb_storage",
+    "card_name": "USB Flash (E:)", "game": "PUBG Mobile",
+})
 assert not accepts({"kind": "نسخ", "game": "CN_PLAYHUB_Setup_11.exe"})
 assert not accepts({"kind": "نسخ", "game": "Bird in Hand 2025"})
 assert not accepts({"kind": "تثبيت", "game": "PUBG Mobile"})
 assert not accepts({"kind": "نسخ", "game": "PUBG Mobile", "history_excluded": True})
 assert not accepts({"kind": "نسخ", "target_type": "usb_storage", "game": "PUBG Mobile"})
+assert not accepts({
+    "kind": "نسخ", "target_type": "usb_storage",
+    "card_name": "USB Flash (E:)", "game": "Bird in Hand 2025",
+})
 
 discovered_method = ast.get_source_segment(app_source, app_method("copyDiscoveredFolder"))
 record_method = ast.get_source_segment(app_source, app_method("_record_transfer_history"))
@@ -56,6 +63,7 @@ assert 'root.periodMode = ["all", "today", "yesterday", "last7days", "last2month
 assert 'periodSelector.currentIndex = 5' in history_qml
 assert 'onTriggered: root.dateRefreshPulse += 1' in history_qml
 assert 'if (!entry || Boolean(entry.history_excluded)' in history_qml
+assert 'Boolean(String(entry.game || "").trim())' in history_qml
 
 # Device selector controls stay inside the popup and long names are clipped/elided.
 assert 'id: adbDevicePopup' in main_qml

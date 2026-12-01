@@ -113,9 +113,10 @@ Item {
                 || String(entry.kind || "") !== "نسخ")
             return false
         if (String(entry.target_type || "android") === "usb_storage") {
-            return Boolean(String(
-                entry.card_name || entry.device_name || entry.device || ""
-            ).trim())
+            return Boolean(String(entry.game || "").trim())
+                    && Boolean(String(
+                        entry.card_name || entry.device_name || entry.device || ""
+                    ).trim())
         }
         return Boolean(String(entry.game || "").trim())
     }
