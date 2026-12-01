@@ -8,10 +8,15 @@ Item {
     property var entries: []
     property string periodMode: "today"
     property string previousPeriodMode: "today"
+    property string gameFilter: ""
     property string customFromDate: ""
     property string customToDate: ""
     property int dateRefreshPulse: 0
 
+    readonly property var periodEntries: root.filterEntriesByPeriod()
+    readonly property var gameFilterOptions: root.buildGameFilterOptions(
+        root.entries, root.periodEntries
+    )
     readonly property var visibleEntries: root.filterEntries()
     readonly property var successfulDevices: root.buildSuccessfulDevices(root.visibleEntries)
     readonly property int successfulDeviceUnits: successfulDevices.length
@@ -137,7 +142,7 @@ Item {
         }
     }
 
-    function filterEntries() {
+    function filterEntriesByPeriod() {
         var range = root.selectedDateRange()
         var filtered = []
         for (var i = 0; i < root.entries.length; ++i) {
@@ -145,6 +150,69 @@ Item {
             var dateKey = String(entry.date || "").slice(0, 10)
             if (dateKey && dateKey >= range.start && dateKey <= range.end)
                 filtered.push(entry)
+        }
+        return filtered
+    }
+
+    function buildGameFilterOptions(allHistory, periodHistory) {
+        var gameNames = []
+        var source = allHistory || []
+        var withinPeriod = periodHistory || []
+
+        for (var i = 0; i < source.length; ++i) {
+            var name = String(source[i].game || "").trim()
+            if (name && gameNames.indexOf(name) === -1)
+                gameNames.push(name)
+        }
+
+        gameNames.sort(function(left, right) {
+            return left.localeCompare(right)
+        })
+
+        var options = [{ text: "الكل", value: "" }]
+        for (var gameIndex = 0; gameIndex < gameNames.length; ++gameIndex) {
+            var gameName = gameNames[gameIndex]
+            var successfulCopies = 0
+
+            for (var entryIndex = 0; entryIndex < withinPeriod.length; ++entryIndex) {
+                var entry = withinPeriod[entryIndex]
+                if (String(entry.game || "").trim() === gameName
+                        && entry.kind === "نسخ"
+                        && entry.target_type !== "usb_storage"
+                        && entry.status === "اكتمل") {
+                    successfulCopies += Math.max(1, Number(entry.units || 1))
+                }
+            }
+
+            options.push({
+                text: gameName + "  •  " + successfulCopies + " نسخ مكتملة",
+                value: gameName
+            })
+        }
+        return options
+    }
+
+    function gameFilterIndex() {
+        for (var i = 0; i < root.gameFilterOptions.length; ++i) {
+            if (String(root.gameFilterOptions[i].value || "") === root.gameFilter)
+                return i
+        }
+        return 0
+    }
+
+    function activeGameName() {
+        return root.gameFilter || "كل الألعاب"
+    }
+
+    function filterEntries() {
+        var source = root.periodEntries
+        if (!root.gameFilter)
+            return source
+
+        var filtered = []
+        for (var i = 0; i < source.length; ++i) {
+            if (String(source[i].game || "").trim() === root.gameFilter)
+                filtered.push(source[i])
         }
         return filtered
     }
@@ -313,6 +381,7 @@ Item {
                 ComboBox {
                     id: periodSelector
                     Layout.preferredWidth: 170
+                    Layout.preferredHeight: 36
                     model: ["اليوم", "أمس", "آخر 7 أيام", "آخر شهرين", "مخصص"]
                     currentIndex: root.periodIndexForMode()
                     onActivated: function(index) {
@@ -322,22 +391,173 @@ Item {
                             root.periodMode = ["today", "yesterday", "last7", "last2months"][index]
                         }
                     }
+                    background: Rectangle {
+                        radius: 9
+                        color: periodSelector.down ? "#17283A" : "#111B29"
+                        border.width: 1
+                        border.color: periodSelector.popup.visible ? "#00D9FF" : "#2A4058"
+                    }
+                    contentItem: Text {
+                        leftPadding: 11
+                        rightPadding: periodSelector.indicator.width + 8
+                        text: periodSelector.displayText
+                        color: "#DCE4F0"
+                        font.pixelSize: 11
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                    }
+                    indicator: Text {
+                        x: periodSelector.width - width - 11
+                        y: (periodSelector.height - height) / 2
+                        text: "⌄"
+                        color: "#00D9FF"
+                        font.pixelSize: 16
+                        font.bold: true
+                    }
+                    delegate: ItemDelegate {
+                        width: periodSelector.width
+                        text: periodSelector.textAt(index)
+                        highlighted: periodSelector.highlightedIndex === index
+                        contentItem: Text {
+                            text: periodSelector.textAt(index)
+                            color: "#E4ECF6"
+                            font.pixelSize: 11
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            radius: 6
+                            color: parent.highlighted ? "#1C3547" : "transparent"
+                        }
+                    }
+                    popup: Popup {
+                        y: periodSelector.height + 4
+                        width: periodSelector.width
+                        implicitHeight: Math.min(240, periodSelector.count * 38 + 8)
+                        padding: 4
+                        contentItem: ListView {
+                            clip: true
+                            implicitHeight: contentHeight
+                            model: periodSelector.popup.visible ? periodSelector.delegateModel : null
+                            currentIndex: periodSelector.highlightedIndex
+                            ScrollIndicator.vertical: ScrollIndicator {}
+                        }
+                        background: Rectangle {
+                            radius: 9
+                            color: "#101925"
+                            border.width: 1
+                            border.color: "#30445A"
+                        }
+                    }
+                }
+
+                Text {
+                    text: "اللعبة"
+                    color: "#AAB6C8"
+                    font.pixelSize: 11
+                }
+
+                ComboBox {
+                    id: gameSelector
+                    Layout.preferredWidth: 220
+                    Layout.preferredHeight: 36
+                    model: root.gameFilterOptions
+                    textRole: "text"
+                    valueRole: "value"
+                    currentIndex: root.gameFilterIndex()
+                    onActivated: function(index) {
+                        root.gameFilter = String(root.gameFilterOptions[index].value || "")
+                    }
+                    background: Rectangle {
+                        radius: 9
+                        color: gameSelector.down ? "#17283A" : "#111B29"
+                        border.width: 1
+                        border.color: gameSelector.popup.visible ? "#00D9FF" : "#2A4058"
+                    }
+                    contentItem: Text {
+                        leftPadding: 11
+                        rightPadding: gameSelector.indicator.width + 8
+                        text: gameSelector.displayText
+                        color: "#DCE4F0"
+                        font.pixelSize: 10
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                    }
+                    indicator: Text {
+                        x: gameSelector.width - width - 11
+                        y: (gameSelector.height - height) / 2
+                        text: "⌄"
+                        color: "#00D9FF"
+                        font.pixelSize: 16
+                        font.bold: true
+                    }
+                    delegate: ItemDelegate {
+                        width: gameSelector.width
+                        text: gameSelector.textAt(index)
+                        highlighted: gameSelector.highlightedIndex === index
+                        contentItem: Text {
+                            text: gameSelector.textAt(index)
+                            color: "#E4ECF6"
+                            font.pixelSize: 10
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                        }
+                        background: Rectangle {
+                            radius: 6
+                            color: parent.highlighted ? "#1C3547" : "transparent"
+                        }
+                    }
+                    popup: Popup {
+                        y: gameSelector.height + 4
+                        width: gameSelector.width
+                        implicitHeight: Math.min(280, gameSelector.count * 38 + 8)
+                        padding: 4
+                        contentItem: ListView {
+                            clip: true
+                            implicitHeight: contentHeight
+                            model: gameSelector.popup.visible ? gameSelector.delegateModel : null
+                            currentIndex: gameSelector.highlightedIndex
+                            ScrollIndicator.vertical: ScrollIndicator {}
+                        }
+                        background: Rectangle {
+                            radius: 9
+                            color: "#101925"
+                            border.width: 1
+                            border.color: "#30445A"
+                        }
+                    }
                 }
             }
 
             Button {
                 text: "تحديث"
                 Layout.preferredHeight: 36
+                Layout.preferredWidth: 78
                 onClicked: root.refreshHistory()
+                background: Rectangle {
+                    radius: 9
+                    color: parent.down ? "#0B4352" : "#12313F"
+                    border.width: 1
+                    border.color: parent.hovered ? "#00D9FF" : "#28516A"
+                }
+                contentItem: Text {
+                    text: parent.text
+                    color: "#E7F7FC"
+                    font.pixelSize: 11
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
         }
 
         Text {
             Layout.fillWidth: true
-            text: "الفترة المعروضة: " + root.activePeriodName()
+            text: "الفترة: " + root.activePeriodName()
+                  + " • اللعبة: " + root.activeGameName()
                   + " • " + root.selectedDateRange().start
                   + " إلى " + root.selectedDateRange().end
                   + " • " + root.visibleEntries.length + " عملية"
+                  + " • " + root.completedCount + " نسخ مكتملة"
             color: "#77869B"
             font.pixelSize: 10
         }
@@ -601,7 +821,9 @@ Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         visible: root.visibleEntries.length === 0
-                        text: "لا توجد عمليات مسجلة حتى الآن"
+                        text: root.gameFilter
+                              ? "لا توجد عمليات مسجلة لهذه اللعبة ضمن الفترة المحددة"
+                              : "لا توجد عمليات مسجلة حتى الآن"
                         color: "#6E7A8E"
                         font.pixelSize: 12
                         horizontalAlignment: Text.AlignHCenter
@@ -627,7 +849,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "الهواتف الناجحة خلال الفترة"
+                        text: "الهواتف الناجحة • " + root.activeGameName()
                               + "  (" + root.successfulDeviceUnits + ")"
                         color: "#42D995"
                         font.pixelSize: 13

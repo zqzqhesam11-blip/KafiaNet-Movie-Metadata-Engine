@@ -3065,6 +3065,17 @@ def test_paths_and_ui():
     assert "النسخ المكتملة" not in dashboard_qml
     assert "successfulDevices" in history_qml
     assert "device_name" in history_qml
+    assert 'property string gameFilter: ""' in history_qml
+    assert "function filterEntriesByPeriod()" in history_qml
+    assert "function buildGameFilterOptions(allHistory, periodHistory)" in history_qml
+    assert "function gameFilterIndex()" in history_qml
+    assert "root.gameFilterOptions[index].value" in history_qml
+    assert 'text: "الكل"' in history_qml
+    assert "successfulCopies += Math.max(1, Number(entry.units || 1))" in history_qml
+    assert "id: gameSelector" in history_qml
+    assert 'text: "اللعبة"' in history_qml
+    assert '" • " + root.completedCount + " نسخ مكتملة"' in history_qml
+    assert "root.entries, root.periodEntries" in history_qml
     assert "transferPanelCollapsed" in qml
     assert 'text: window.transferPanelCollapsed ? "تكبير" : "تصغير"' in qml
     assert "transferCompletedBadge" in qml
