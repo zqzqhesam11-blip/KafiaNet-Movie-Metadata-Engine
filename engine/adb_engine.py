@@ -312,6 +312,220 @@ class ADBEngine(QObject):
         self.devicesChanged.emit(devices)
         return devices
 
+    @staticmethod
+    def _valid_wifi_ipv4(value):
+        value = str(value or "").strip()
+        match = re.fullmatch(r"(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?", value)
+        if not match:
+            return ""
+        octets = [int(part) for part in match.group(1).split(".")]
+        if any(part > 255 for part in octets):
+            return ""
+        if octets[0] in (0, 127, 169, 224, 255):
+            return ""
+        return match.group(1)
+
+    @classmethod
+    def _extract_wifi_ipv4(cls, output):
+        """Return an IPv4 address bound to a Wi-Fi interface, never cellular data."""
+        wifi_prefixes = ("wlan", "wifi", "swlan", "ap")
+        for line in str(output or "").splitlines():
+            tokens = line.split()
+            if not tokens:
+                continue
+
+            interface = ""
+            if len(tokens) >= 2 and tokens[0].rstrip(":").isdigit():
+                interface = tokens[1].split("@", 1)[0]
+            if interface.casefold().startswith(wifi_prefixes) and "inet" in tokens:
+                index = tokens.index("inet")
+                if index + 1 < len(tokens):
+                    address = cls._valid_wifi_ipv4(tokens[index + 1])
+                    if address:
+                        return address
+
+            # ip route show default includes a Wi-Fi interface and source IP.
+            if "default" in tokens and "dev" in tokens and "src" in tokens:
+                try:
+                    interface = tokens[tokens.index("dev") + 1]
+                    source_ip = tokens[tokens.index("src") + 1]
+                except (IndexError, ValueError):
+                    continue
+                if interface.casefold().startswith(wifi_prefixes):
+                    address = cls._valid_wifi_ipv4(source_ip)
+                    if address:
+                        return address
+        return ""
+
+    def _get_wifi_ipv4(self, serial):
+        try:
+            address_result = self._run(
+                ["-s", serial, "shell", "ip", "-o", "-4", "addr", "show"],
+                timeout=6,
+            )
+            if address_result.returncode == 0:
+                address = self._extract_wifi_ipv4(address_result.stdout)
+                if address:
+                    return address
+        except Exception as exc:
+            print("LEGACY ADB WIFI ADDRESS WARNING:", type(exc).__name__, str(exc))
+
+        try:
+            route_result = self._run(
+                ["-s", serial, "shell", "ip", "-4", "route", "show", "default"],
+                timeout=6,
+            )
+            if route_result.returncode == 0:
+                address = self._extract_wifi_ipv4(route_result.stdout)
+                if address:
+                    return address
+        except Exception as exc:
+            print("LEGACY ADB WIFI ROUTE WARNING:", type(exc).__name__, str(exc))
+
+        # Older vendor builds sometimes expose the Wi-Fi lease only through getprop.
+        for property_name in ("dhcp.wlan0.ipaddress", "dhcp.wlan0.ip"):
+            try:
+                result = self._run(
+                    ["-s", serial, "shell", "getprop", property_name],
+                    timeout=4,
+                )
+                if result.returncode == 0:
+                    address = self._valid_wifi_ipv4(result.stdout)
+                    if address:
+                        return address
+            except Exception:
+                continue
+        return ""
+
+    def enable_legacy_adb_wifi(self, serial, port=5555):
+        """Explicitly switch one selected Android 10-or-older/11 device to legacy ADB TCP."""
+        serial = str(serial or "").strip()
+        port = int(port)
+        if not serial or not 1 <= port <= 65535:
+            return {"ok": False, "message": "معرّف الهاتف أو منفذ الاتصال غير صالح."}
+
+        state_result = self._run(["-s", serial, "get-state"], timeout=8)
+        if (
+            state_result.returncode != 0
+            or str(state_result.stdout or "").strip().casefold() != "device"
+        ):
+            return {
+                "ok": False,
+                "message": "الهاتف المحدد غير متصل أو لم يمنح تصريح ADB لهذا الكمبيوتر.",
+            }
+
+        sdk_result = self._run(
+            ["-s", serial, "shell", "getprop", "ro.build.version.sdk"],
+            timeout=6,
+        )
+        try:
+            sdk = int(str(sdk_result.stdout or "").strip())
+        except (TypeError, ValueError):
+            sdk = 0
+        if sdk <= 0:
+            return {
+                "ok": False,
+                "message": "تعذر قراءة إصدار Android من الهاتف المحدد؛ لم يتم تغيير الاتصال.",
+            }
+        if sdk > 30:
+            return {
+                "ok": False,
+                "android_sdk": sdk,
+                "message": (
+                    "هذا الخيار مخصص للأجهزة التي تعمل بنظام Android 11 وما دونه. "
+                    "استخدم إضافة QR للأجهزة الأحدث."
+                ),
+            }
+
+        wifi_ip = self._get_wifi_ipv4(serial)
+        if not wifi_ip:
+            return {
+                "ok": False,
+                "android_sdk": sdk,
+                "message": (
+                    "لم أجد عنوان Wi-Fi للهاتف. وصّله بشبكة Wi-Fi نفسها المتصل بها "
+                    "الكمبيوتر، ثم أعد الضغط على الزر."
+                ),
+            }
+
+        endpoint = f"{wifi_ip}:{port}"
+        if serial == endpoint:
+            state_check = self._run(["-s", endpoint, "get-state"], timeout=8)
+            if (
+                state_check.returncode == 0
+                and str(state_check.stdout or "").strip().casefold() == "device"
+            ):
+                return {
+                    "ok": True,
+                    "already_enabled": True,
+                    "android_sdk": sdk,
+                    "ip": wifi_ip,
+                    "serial": endpoint,
+                    "message": "الهاتف متصل بالفعل عبر ADB Wi-Fi؛ لا حاجة لإعادة التهيئة.",
+                }
+
+        tcp_result = self._run(
+            ["-s", serial, "tcpip", str(port)],
+            timeout=18,
+        )
+        tcp_text = self._result_text(tcp_result)
+        if tcp_result.returncode != 0:
+            return {
+                "ok": False,
+                "android_sdk": sdk,
+                "ip": wifi_ip,
+                "message": (
+                    "تعذر تفعيل ADB عبر Wi-Fi على الهاتف المحدد. "
+                    + (tcp_text or "لم يؤكد ADB نجاح أمر tcpip.")
+                ),
+            }
+
+        # adbd briefly restarts when switching from USB transport to TCP mode.
+        time.sleep(1.2)
+        last_error = ""
+        for _attempt in range(6):
+            try:
+                connect_result = self._run(
+                    ["connect", endpoint],
+                    timeout=12,
+                )
+                last_error = self._result_text(connect_result)
+                state_check = self._run(
+                    ["-s", endpoint, "get-state"],
+                    timeout=8,
+                )
+                if (
+                    state_check.returncode == 0
+                    and str(state_check.stdout or "").strip().casefold() == "device"
+                ):
+                    return {
+                        "ok": True,
+                        "already_enabled": False,
+                        "android_sdk": sdk,
+                        "ip": wifi_ip,
+                        "serial": endpoint,
+                        "message": (
+                            f"تم تفعيل الاتصال عبر Wi-Fi للهاتف المحدد بنجاح "
+                            f"({wifi_ip}:{port}). يمكنك فصل الكابل."
+                        ),
+                    }
+            except Exception as exc:
+                last_error = str(exc)
+            time.sleep(1.0)
+
+        return {
+            "ok": False,
+            "android_sdk": sdk,
+            "ip": wifi_ip,
+            "serial": endpoint,
+            "message": (
+                "تم إرسال أمر تفعيل TCP/IP، لكن لم أتمكن من تأكيد اتصال الهاتف "
+                "عبر Wi-Fi. تحقق من أن الهاتف والكمبيوتر على الشبكة نفسها، "
+                "ثم أعد تحديث الأجهزة. "
+                + (last_error or "")
+            ),
+        }
+
     @Slot(str, result="QVariantMap")
     def inspect_device_compatibility(self, serial):
         """Read actual ADB/OEM facts only; this probe never writes to the phone."""
