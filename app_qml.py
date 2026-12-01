@@ -4420,12 +4420,17 @@ class AppController(QObject):
         # A USB serial becomes IP:5555 after the explicit legacy Wi-Fi setup.
         # Keep the user's current selection attached to the same physical phone.
         previous_info = self._device_info
-        with self._legacy_adb_wifi_lock:
-            pending_serial_remap = dict(self._pending_adb_serial_remap)
-            self._pending_adb_serial_remap.clear()
         incoming_serials = {
             str(item.get("serial") or "") for item in android_devices
         }
+        with self._legacy_adb_wifi_lock:
+            pending_serial_remap = {
+                old_serial: endpoint
+                for old_serial, endpoint in self._pending_adb_serial_remap.items()
+                if endpoint in incoming_serials
+            }
+            for old_serial in pending_serial_remap:
+                self._pending_adb_serial_remap.pop(old_serial, None)
         incoming_by_physical_id = {}
         for item in android_devices:
             physical_id = str(item.get("physical_id") or "").strip().casefold()
