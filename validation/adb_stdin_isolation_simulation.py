@@ -23,7 +23,7 @@ def main():
     expected = subprocess.CompletedProcess(
         ["adb-stdin-test-double", "devices"],
         0,
-        "List of devices attached\\n",
+        "List of devices attached\n",
         "",
     )
 
