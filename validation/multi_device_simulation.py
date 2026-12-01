@@ -1004,6 +1004,7 @@ def test_pubg_flash_uses_fixed_source_and_exact_package_destination():
             assert operation["source_root"] == str(root)
             assert operation["destination"] == expected_destination
             engine.finish(True, "copy complete")
+            controller.setADBDeviceSelection(["SERIAL_A"])
 
     app_qml.build_usb_source_root = original_usb_root
     app_qml.find_game_folder = original_find_game
