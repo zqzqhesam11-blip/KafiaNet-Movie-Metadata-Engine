@@ -1196,6 +1196,134 @@ def test_adb_result_text_and_phone_local_helper_launch():
     assert unquote_shell_arg(extras["source_root"]) == "/sdcard/PUBG_Mobile/"
 
 
+def test_legacy_adb_wifi_is_explicit_and_only_targets_selected_transport():
+    engine = ADBEngine()
+    calls = []
+
+    def fake_run(args, timeout=None):
+        command = list(args)
+        calls.append((command, timeout))
+        if command[-1:] == ["get-state"]:
+            return SimpleNamespace(returncode=0, stdout="device\n", stderr="")
+        if command[-2:] == ["getprop", "ro.build.version.sdk"]:
+            return SimpleNamespace(returncode=0, stdout="30\n", stderr="")
+        if command[-6:] == ["ip", "-o", "-4", "addr", "show"]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=(
+                    "5: rmnet_data0 inet 10.123.4.5/24 scope global rmnet_data0\n"
+                    "7: wlan0 inet 192.168.10.42/24 brd 192.168.10.255 scope global wlan0\n"
+                ),
+                stderr="",
+            )
+        if command[-2:] == ["tcpip", "5555"]:
+            return SimpleNamespace(
+                returncode=0, stdout="restarting in TCP mode port: 5555\n", stderr=""
+            )
+        if command[:1] == ["connect"]:
+            assert command[1] == "192.168.10.42:5555"
+            return SimpleNamespace(
+                returncode=0, stdout="connected to 192.168.10.42:5555\n", stderr=""
+            )
+        raise AssertionError("Unexpected ADB command: " + repr(command))
+
+    engine._run = fake_run
+    result = engine.enable_legacy_adb_wifi("USB_SERIAL_OLD")
+
+    assert result["ok"] is True, result
+    assert result["android_sdk"] == 30
+    assert result["serial"] == "192.168.10.42:5555"
+    assert any(
+        command[:3] == ["-s", "USB_SERIAL_OLD", "tcpip"]
+        for command, _timeout in calls
+    )
+    assert any(
+        command == ["connect", "192.168.10.42:5555"]
+        for command, _timeout in calls
+    )
+    assert ADBEngine._extract_wifi_ipv4(
+        "3: rmnet_data0 inet 10.0.0.8/24 scope global rmnet_data0\n"
+        "4: wlan0 inet 192.168.1.22/24 scope global wlan0\n"
+    ) == "192.168.1.22"
+    assert ADBEngine._extract_wifi_ipv4(
+        "default via 192.168.1.1 dev wlan0 proto dhcp src 192.168.1.22 metric 600\n"
+    ) == "192.168.1.22"
+
+    # Android 12+ must not be switched by this legacy-only button.
+    modern_engine = ADBEngine()
+    modern_calls = []
+
+    def modern_run(args, timeout=None):
+        command = list(args)
+        modern_calls.append(command)
+        if command[-1:] == ["get-state"]:
+            return SimpleNamespace(returncode=0, stdout="device\n", stderr="")
+        if command[-2:] == ["getprop", "ro.build.version.sdk"]:
+            return SimpleNamespace(returncode=0, stdout="31\n", stderr="")
+        raise AssertionError("Modern Android should be rejected before Wi-Fi probing.")
+
+    modern_engine._run = modern_run
+    modern_result = modern_engine.enable_legacy_adb_wifi("SERIAL_ANDROID_12")
+    assert modern_result["ok"] is False
+    assert modern_result["android_sdk"] == 31
+    assert not any(command[-2:] == ["tcpip", "5555"] for command in modern_calls)
+
+
+def test_adb_transport_switch_preserves_phone_and_usb_selection():
+    controller = make_controller()
+    old_usb_serial = "USB_PHONE_SERIAL"
+    network_serial = "192.168.1.44:5555"
+    flash_serial = "USBVOL:00112233:E:"
+    controller._device_info = {
+        old_usb_serial: {
+            "serial": old_usb_serial,
+            "physical_id": "PHYSICAL_PHONE_01",
+            "type": "android",
+            "name": "Samsung Phone",
+        },
+        flash_serial: {
+            "serial": flash_serial,
+            "type": "usb_storage",
+            "name": "USB Flash",
+        },
+    }
+    controller._last_usb_devices = [{
+        "serial": flash_serial,
+        "type": "usb_storage",
+        "name": "USB Flash",
+        "root": "E:\\\\",
+    }]
+    controller.selected_devices = [old_usb_serial, flash_serial]
+    controller.selected_device = old_usb_serial
+
+    controller._apply_adb_devices([{
+        "serial": network_serial,
+        "physical_id": "PHYSICAL_PHONE_01",
+        "model": "Samsung",
+        "manufacturer": "Samsung",
+        "name": "Samsung Phone",
+    }])
+
+    assert controller.selected_device == network_serial
+    assert network_serial in controller.selected_devices
+    assert flash_serial in controller.selected_devices
+    assert controller._device_info[network_serial]["physical_id"] == "PHYSICAL_PHONE_01"
+
+
+def test_legacy_adb_wifi_button_and_device_labels_stay_inside_popup():
+    qml = Path(ROOT / "qml/main.qml").read_text(encoding="utf-8")
+    assert 'objectName: "wirelessPairingButton"' in qml
+    assert 'objectName: "legacyAdbWifiButton"' in qml
+    assert 'text: "إضافة عبر QR"' in qml
+    assert 'text: "تفعيل Wi-Fi للأجهزة القديمة"' in qml
+    assert "appController.startLegacyAdbWifiForSelectedDevice()" in qml
+    assert "Layout.fillWidth: true" in qml
+    assert "elide: Text.ElideRight" in qml
+    assert "wrapMode: Text.NoWrap" in qml
+    assert "physicalId" in qml
+    assert 'modelData.model + " / " + modelData.serial' not in qml
+
+
 def test_shizuku_preflight_transport_failure_preserves_destination_for_resume():
     destination = (
         "/storage/emulated/0/Android/data/com.tencent.ig/files/"
