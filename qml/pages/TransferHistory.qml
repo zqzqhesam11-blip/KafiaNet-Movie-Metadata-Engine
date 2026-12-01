@@ -108,7 +108,31 @@ Item {
                 && date.getDate() === day
     }
 
+    function isGameCardHistoryEntry(entry) {
+        if (!entry || String(entry.kind || "") !== "نسخ")
+            return false
+        if (String(entry.target_type || "android") === "usb_storage") {
+            return Boolean(String(
+                entry.card_name || entry.device_name || entry.device || ""
+            ).trim())
+        }
+        return Boolean(String(entry.game || "").trim())
+    }
+
+    function historyDisplayName(entry) {
+        if (!entry)
+            return ""
+        if (String(entry.target_type || "android") === "usb_storage") {
+            return String(
+                entry.card_name || entry.device_name || entry.device || "USB"
+            ).trim()
+        }
+        return String(entry.game || "").trim()
+    }
+
     function selectedDateRange() {
+        if (root.periodMode === "all")
+            return { start: "من البداية", end: "حتى الآن" }
         var pulse = root.dateRefreshPulse
         var today = new Date()
         today.setHours(0, 0, 0, 0)
@@ -118,8 +142,6 @@ Item {
         if (root.periodMode === "yesterday") {
             startDate.setDate(startDate.getDate() - 1)
             endDate = new Date(startDate.getTime())
-        } else if (root.periodMode === "last7") {
-            startDate.setDate(startDate.getDate() - 6)
         } else if (root.periodMode === "last2months") {
             var targetMonth = new Date(today.getFullYear(), today.getMonth() - 2, 1)
             var lastDay = new Date(
@@ -147,47 +169,33 @@ Item {
         var filtered = []
         for (var i = 0; i < root.entries.length; ++i) {
             var entry = root.entries[i]
+            if (!root.isGameCardHistoryEntry(entry))
+                continue
             var dateKey = String(entry.date || "").slice(0, 10)
-            if (dateKey && dateKey >= range.start && dateKey <= range.end)
+            if (root.periodMode === "all"
+                    || (dateKey && dateKey >= range.start && dateKey <= range.end))
                 filtered.push(entry)
         }
         return filtered
     }
 
     function buildGameFilterOptions(allHistory, periodHistory) {
-        var gameNames = []
+        var names = []
         var source = allHistory || []
-        var withinPeriod = periodHistory || []
-
         for (var i = 0; i < source.length; ++i) {
-            var name = String(source[i].game || "").trim()
-            if (name && gameNames.indexOf(name) === -1)
-                gameNames.push(name)
+            var entry = source[i]
+            if (!root.isGameCardHistoryEntry(entry))
+                continue
+            var name = root.historyDisplayName(entry)
+            if (name && names.indexOf(name) === -1)
+                names.push(name)
         }
-
-        gameNames.sort(function(left, right) {
+        names.sort(function(left, right) {
             return left.localeCompare(right)
         })
-
         var options = [{ text: "الكل", value: "" }]
-        for (var gameIndex = 0; gameIndex < gameNames.length; ++gameIndex) {
-            var gameName = gameNames[gameIndex]
-            var successfulCopies = 0
-
-            for (var entryIndex = 0; entryIndex < withinPeriod.length; ++entryIndex) {
-                var entry = withinPeriod[entryIndex]
-                if (String(entry.game || "").trim() === gameName
-                        && entry.kind === "نسخ"
-                        && entry.target_type !== "usb_storage"
-                        && entry.status === "اكتمل") {
-                    successfulCopies += Math.max(1, Number(entry.units || 1))
-                }
-            }
-
-            options.push({
-                text: gameName + "  •  " + successfulCopies + " نسخ مكتملة",
-                value: gameName
-            })
+        for (var nameIndex = 0; nameIndex < names.length; ++nameIndex) {
+            options.push({ text: names[nameIndex], value: names[nameIndex] })
         }
         return options
     }
@@ -201,7 +209,7 @@ Item {
     }
 
     function activeGameName() {
-        return root.gameFilter || "كل الألعاب"
+        return root.gameFilter || "كل الألعاب والبطاقات"
     }
 
     function filterEntries() {
@@ -211,7 +219,7 @@ Item {
 
         var filtered = []
         for (var i = 0; i < source.length; ++i) {
-            if (String(source[i].game || "").trim() === root.gameFilter)
+            if (root.historyDisplayName(source[i]) === root.gameFilter)
                 filtered.push(source[i])
         }
         return filtered
@@ -222,7 +230,7 @@ Item {
         var source = history || []
         for (var i = 0; i < source.length; ++i) {
             var entry = source[i]
-            if (entry.kind !== "نسخ"
+            if (!root.isGameCardHistoryEntry(entry)
                     || entry.target_type === "usb_storage"
                     || (entry.status !== "اكتمل" && entry.status !== "مراجعة"))
                 continue
@@ -266,19 +274,19 @@ Item {
     }
 
     function periodIndexForMode() {
-        if (root.periodMode === "yesterday") return 1
-        if (root.periodMode === "last7") return 2
+        if (root.periodMode === "today") return 1
+        if (root.periodMode === "yesterday") return 2
         if (root.periodMode === "last2months") return 3
         if (root.periodMode === "custom") return 4
         return 0
     }
 
     function activePeriodName() {
+        if (root.periodMode === "today") return "اليوم"
         if (root.periodMode === "yesterday") return "أمس"
-        if (root.periodMode === "last7") return "آخر 7 أيام"
         if (root.periodMode === "last2months") return "آخر شهرين"
         if (root.periodMode === "custom") return "فترة مخصصة"
-        return "اليوم"
+        return "كل الفترات"
     }
 
     function openCustomDateDialog() {
@@ -363,7 +371,7 @@ Item {
                 }
 
                 Text {
-                    text: "سجل عمليات النسخ والتثبيت وإزالة الألعاب"
+                    text: "سجل نسخ الألعاب والبطاقات فقط"
                     color: "#7F8A9D"
                     font.pixelSize: 11
                 }
@@ -382,13 +390,13 @@ Item {
                     id: periodSelector
                     Layout.preferredWidth: 170
                     Layout.preferredHeight: 36
-                    model: ["اليوم", "أمس", "آخر 7 أيام", "آخر شهرين", "مخصص"]
+                    model: ["كل الفترات", "اليوم", "أمس", "آخر شهرين", "مخصص"]
                     currentIndex: root.periodIndexForMode()
                     onActivated: function(index) {
                         if (index === 4) {
                             root.openCustomDateDialog()
                         } else {
-                            root.periodMode = ["today", "yesterday", "last7", "last2months"][index]
+                            root.periodMode = ["all", "today", "yesterday", "last2months"][index]
                         }
                     }
                     background: Rectangle {
@@ -451,7 +459,7 @@ Item {
                 }
 
                 Text {
-                    text: "اللعبة"
+                    text: "اللعبة / البطاقة"
                     color: "#AAB6C8"
                     font.pixelSize: 11
                 }
@@ -553,10 +561,12 @@ Item {
         Text {
             Layout.fillWidth: true
             text: "الفترة: " + root.activePeriodName()
-                  + " • اللعبة: " + root.activeGameName()
-                  + " • " + root.selectedDateRange().start
-                  + " إلى " + root.selectedDateRange().end
-                  + " • " + root.visibleEntries.length + " عملية"
+                  + " • الاسم: " + root.activeGameName()
+                  + " • " + (root.periodMode === "all"
+                             ? "من البداية حتى الآن"
+                             : root.selectedDateRange().start
+                               + " إلى " + root.selectedDateRange().end)
+                  + " • " + root.visibleEntries.length + " سجل"
                   + " • " + root.completedCount + " نسخ مكتملة"
             color: "#77869B"
             font.pixelSize: 10
@@ -705,7 +715,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "حالة الأجهزة والعمليات"
+                        text: "سجل الألعاب والبطاقات"
                         color: "#00D9FF"
                         font.pixelSize: 13
                         font.bold: true
@@ -713,7 +723,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "النسخ والتثبيت والإزالة والعمليات الفاشلة"
+                        text: "اسم اللعبة أو البطاقة وحالة النسخ فقط"
                         color: "#77869B"
                         font.pixelSize: 10
                     }
@@ -736,81 +746,52 @@ Item {
 
                         delegate: Rectangle {
                             width: historyList.width
-                            height: 82
-                            radius: 9
-                            color: "#111722"
+                            height: 64
+                            radius: 10
+                            color: "#111A26"
                             border.width: 1
                             border.color: root.statusColor(modelData.status)
-
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.margins: 10
-                                spacing: 9
-
+                                anchors.margins: 12
+                                spacing: 10
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    spacing: 3
-
+                                    spacing: 4
                                     Text {
                                         Layout.fillWidth: true
-                                        text: String(modelData.device_name || modelData.device || "Android")
-                                              + "  •  " + String(modelData.game || "")
-                                              + "  •  " + String(modelData.serial || "")
-                                        color: "#EDF3FA"
-                                        font.pixelSize: 11
+                                        text: root.historyDisplayName(modelData)
+                                        color: "#F0F5FB"
+                                        font.pixelSize: 13
                                         font.bold: true
                                         elide: Text.ElideRight
+                                        wrapMode: Text.NoWrap
                                     }
-
                                     Text {
                                         Layout.fillWidth: true
-                                        text: String(modelData.kind || "")
-                                              + (modelData.game_size ? " • " + modelData.game_size : "")
-                                              + (modelData.target_type === "usb_storage"
-                                                 ? " • فلاشة • جديد: " + String(modelData.copied_files || 0)
-                                                   + " • تخطي: " + String(modelData.skipped_files || 0)
-                                                 : modelData.kind === "نسخ"
-                                                   ? " • هاتف • " + String(modelData.units || 1)
-                                                     + " وحدة"
-                                                   : modelData.kind === "نسخ من الهاتف"
-                                                     ? " • استرجاع إلى الكمبيوتر"
-                                                     : "")
-                                              + "  |  " + String(modelData.date || "").replace("T", " ")
-                                        color: "#8996AA"
-                                        font.pixelSize: 9
-                                        elide: Text.ElideRight
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: String(modelData.message || "")
-                                        color: "#AAB6C8"
+                                        text: String(modelData.date || "").replace("T", "  •  ").slice(0, 22)
+                                        color: "#8493A8"
                                         font.pixelSize: 9
                                         elide: Text.ElideRight
                                     }
                                 }
-
-                                ColumnLayout {
-                                    Layout.preferredWidth: 90
-                                    spacing: 4
-
+                                Rectangle {
+                                    Layout.minimumWidth: 84
+                                    Layout.preferredWidth: 100
+                                    Layout.preferredHeight: 30
+                                    radius: 9
+                                    color: root.statusColor(modelData.status) + "18"
+                                    border.width: 1
+                                    border.color: root.statusColor(modelData.status)
                                     Text {
-                                        Layout.fillWidth: true
-                                        text: String(modelData.source || "")
-                                        color: "#C5D0DF"
-                                        font.pixelSize: 9
-                                        horizontalAlignment: Text.AlignHCenter
-                                        elide: Text.ElideRight
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
+                                        anchors.fill: parent
                                         text: String(modelData.status || "")
                                         color: root.statusColor(modelData.status)
                                         font.pixelSize: 10
                                         font.bold: true
                                         horizontalAlignment: Text.AlignHCenter
-                                        wrapMode: Text.Wrap
+                                        verticalAlignment: Text.AlignVCenter
+                                        elide: Text.ElideRight
                                     }
                                 }
                             }
@@ -822,8 +803,8 @@ Item {
                         Layout.fillHeight: true
                         visible: root.visibleEntries.length === 0
                         text: root.gameFilter
-                              ? "لا توجد عمليات مسجلة لهذه اللعبة ضمن الفترة المحددة"
-                              : "لا توجد عمليات مسجلة حتى الآن"
+                              ? "لا توجد نسخ مسجلة لهذا الاسم ضمن الفترة المحددة"
+                              : "لا توجد سجلات نسخ ألعاب أو بطاقات حتى الآن"
                         color: "#6E7A8E"
                         font.pixelSize: 12
                         horizontalAlignment: Text.AlignHCenter

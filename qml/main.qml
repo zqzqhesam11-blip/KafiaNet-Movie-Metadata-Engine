@@ -2326,95 +2326,133 @@ ApplicationWindow {
 
     Popup {
         id: adbDevicePopup
-
-        x: 250
-        y: 95
-        width: 390
-        height: Math.min(window.height - 130, 460)
+        objectName: "adbDevicePopup"
+        x: Math.max(16, (window.width - width) / 2)
+        y: Math.max(16, (window.height - height) / 2)
+        width: Math.min(520, window.width - 32)
+        height: Math.min(560, window.height - 32)
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         background: Rectangle {
-            color: "#111722"
-            radius: 14
+            color: "#101722"
+            radius: 18
             border.width: 1
-            border.color: "#26394A"
+            border.color: "#29465B"
         }
 
-        contentItem: Column {
-            spacing: 10
-            padding: 16
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 12
 
-            Text {
-                text: "الأجهزة المتصلة"
-                color: "#00D9FF"
-                font.pixelSize: 16
-                font.bold: true
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        Layout.fillWidth: true
+                        text: "الأجهزة المتصلة"
+                        color: "#F1F6FC"
+                        font.pixelSize: 17
+                        font.bold: true
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "حدد الهاتف أو بطاقة USB التي تريد استخدامها"
+                        color: "#8493A8"
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                    }
+                }
+                Rectangle {
+                    Layout.preferredWidth: 34
+                    Layout.preferredHeight: 34
+                    radius: 10
+                    color: "#122B3A"
+                    border.width: 1
+                    border.color: "#245B70"
+                    Text {
+                        anchors.centerIn: parent
+                        text: String(window.adbDevices.length)
+                        color: "#52DDF5"
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
+                }
             }
 
             RowLayout {
-                width: parent.width
+                Layout.fillWidth: true
                 spacing: 8
-
                 Button {
                     id: wirelessPairingButton
                     objectName: "wirelessPairingButton"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    Layout.preferredWidth: (parent.width - 8) / 2
-                    height: 38
+                    Layout.preferredHeight: 42
                     text: "إضافة عبر QR"
+                    padding: 7
                     contentItem: Text {
                         text: wirelessPairingButton.text
-                        color: wirelessPairingButton.enabled ? "#FFFFFF" : "#7D8796"
+                        color: wirelessPairingButton.enabled ? "#EAFBFF" : "#788695"
+                        font.pixelSize: 12
+                        font.bold: true
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                    }
+                    background: Rectangle {
+                        radius: 11
+                        color: wirelessPairingButton.down ? "#123C4B"
+                               : wirelessPairingButton.hovered ? "#173746" : "#122B38"
+                        border.width: 1
+                        border.color: "#00BBD8"
+                    }
+                    onClicked: {
+                        if (!appController)
+                            return
+                        window.updateWirelessPairingState(appController.startWirelessPairing())
+                        wirelessPairingDialog.open()
+                    }
+                }
+                Button {
+                    id: legacyAdbWifiButton
+                    objectName: "legacyAdbWifiButton"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredHeight: 42
+                    text: "Android 10 وتحت"
+                    enabled: window.selectedAdbSerials.some(function(serial) {
+                        return window.adbDevices.some(function(device) {
+                            return device.serial === serial && device.type !== "usb_storage"
+                                   && !Boolean(device.busy)
+                        })
+                    })
+                    ToolTip.visible: hovered
+                    ToolTip.text: "يعمل عند الضغط فقط للهاتف المحدد، لأجهزة Android 10 وما دونه."
+                    padding: 7
+                    contentItem: Text {
+                        text: legacyAdbWifiButton.text
+                        color: legacyAdbWifiButton.enabled ? "#EAF0FF" : "#788695"
                         font.pixelSize: 11
                         font.bold: true
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                         wrapMode: Text.NoWrap
-                        leftPadding: 4
-                        rightPadding: 4
                     }
-                    onClicked: {
-                        if (!appController)
-                            return
-                        window.updateWirelessPairingState(
-                            appController.startWirelessPairing()
-                        )
-                        wirelessPairingDialog.open()
-                    }
-                }
-
-                Button {
-                    id: legacyAdbWifiButton
-                    objectName: "legacyAdbWifiButton"
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: (parent.width - 8) / 2
-                    height: 38
-                    text: "Android 10 وتحت"
-                    enabled: window.selectedAdbSerials.some(function(serial) {
-                        return window.adbDevices.some(function(device) {
-                            return device.serial === serial
-                                   && device.type !== "usb_storage"
-                                   && !Boolean(device.busy)
-                        })
-                    })
-                    ToolTip.visible: hovered
-                    ToolTip.text: "يعمل عند الضغط فقط للهاتف المحدد، لأجهزة Android 10 وما دونه، ويتطلب USB في أول تهيئة."
-                    contentItem: Text {
-                        text: legacyAdbWifiButton.text
-                        color: legacyAdbWifiButton.enabled ? "#FFFFFF" : "#7D8796"
-                        font.pixelSize: 10
-                        font.bold: true
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                        wrapMode: Text.NoWrap
-                        leftPadding: 3
-                        rightPadding: 3
+                    background: Rectangle {
+                        radius: 11
+                        color: !legacyAdbWifiButton.enabled ? "#171E29"
+                               : legacyAdbWifiButton.down ? "#243A59"
+                               : legacyAdbWifiButton.hovered ? "#1D3450" : "#172A40"
+                        border.width: 1
+                        border.color: legacyAdbWifiButton.enabled ? "#547EB3" : "#354052"
                     }
                     onClicked: {
                         if (!appController)
@@ -2428,87 +2466,90 @@ ApplicationWindow {
             }
 
             ListView {
-                width: parent.width
-                height: 280
+                id: adbDeviceList
+                objectName: "adbDeviceList"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 180
                 clip: true
+                spacing: 7
                 model: window.adbDevices
-
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                    width: 8
+                }
                 delegate: CheckBox {
                     id: deviceSelectionCheckBox
-                    width: ListView.view.width
-                    height: 42
-                    padding: 8
-                    spacing: 8
+                    width: adbDeviceList.width
+                    height: 58
+                    leftPadding: 38
+                    rightPadding: 10
+                    topPadding: 5
+                    bottomPadding: 5
+                    spacing: 7
                     clip: true
-                    text: (modelData.type === "usb_storage"
-                          ? "💾 " + modelData.model + " — "
-                            + modelData.units + " وحدات محسوبة ("
-                            + modelData.billingValue + ") — متاح: "
-                            + modelData.freeText
-                          : "📱 " + modelData.model)
-                          + (modelData.busy ? " — قيد النسخ" : "")
+                    text: String(modelData.name || modelData.model || "Android")
                     enabled: !Boolean(modelData.busy)
-                    checked: window.selectedAdbSerials.indexOf(
-                                 modelData.serial
-                             ) !== -1
-
-                    // Explicit high-contrast text and selection styling:
-                    // the selected device remains readable against the popup.
+                    checked: window.selectedAdbSerials.indexOf(modelData.serial) !== -1
+                    ToolTip.visible: hovered
+                    ToolTip.text: deviceSelectionCheckBox.text
                     indicator: Rectangle {
-                        implicitWidth: 20
-                        implicitHeight: 20
-                        x: deviceSelectionCheckBox.leftPadding
-                        y: deviceSelectionCheckBox.height / 2 - height / 2
-                        radius: 5
-                        color: deviceSelectionCheckBox.checked
-                               ? "#00D9FF"
-                               : "#0B111A"
+                        implicitWidth: 21
+                        implicitHeight: 21
+                        x: 8
+                        y: (deviceSelectionCheckBox.height - height) / 2
+                        radius: 6
+                        color: deviceSelectionCheckBox.checked ? "#00CBE8" : "#0B121C"
                         border.width: 1
-                        border.color: deviceSelectionCheckBox.checked
-                                      ? "#00D9FF"
-                                      : "#65748A"
-
+                        border.color: deviceSelectionCheckBox.checked ? "#00CBE8" : "#61758D"
                         Text {
                             anchors.centerIn: parent
                             visible: deviceSelectionCheckBox.checked
                             text: "✓"
-                            color: "#071019"
+                            color: "#06131B"
                             font.pixelSize: 14
                             font.bold: true
                         }
                     }
-
-                    contentItem: Text {
-                        text: deviceSelectionCheckBox.text
-                        color: deviceSelectionCheckBox.checked
-                               ? "#FFFFFF"
-                               : "#DCE4F0"
-                        font.pixelSize: 12
-                        font.bold: deviceSelectionCheckBox.checked
-                        verticalAlignment: Text.AlignVCenter
-                        leftPadding: deviceSelectionCheckBox.indicator.width
-                                     + deviceSelectionCheckBox.spacing
-                        rightPadding: 8
-                        width: Math.max(0, parent.width - leftPadding - rightPadding)
-                        elide: Text.ElideRight
-                        wrapMode: Text.NoWrap
-                        maximumLineCount: 1
-                        clip: true
+                    contentItem: Column {
+                        anchors.fill: parent
+                        anchors.leftMargin: deviceSelectionCheckBox.leftPadding
+                        anchors.rightMargin: 8
+                        spacing: 2
+                        Text {
+                            width: parent.width
+                            height: 22
+                            text: deviceSelectionCheckBox.text
+                            color: deviceSelectionCheckBox.checked ? "#FFFFFF" : "#DCE6F2"
+                            font.pixelSize: 12
+                            font.bold: deviceSelectionCheckBox.checked
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            wrapMode: Text.NoWrap
+                        }
+                        Text {
+                            width: parent.width
+                            height: 16
+                            visible: modelData.type === "usb_storage" || Boolean(modelData.busy)
+                            text: modelData.type === "usb_storage"
+                                  ? String(modelData.units || 1) + " وحدة محسوبة  •  متاح: "
+                                    + String(modelData.freeText || "--")
+                                  : "قيد النسخ الآن"
+                            color: modelData.type === "usb_storage" ? "#8EA6BC" : "#FFC56E"
+                            font.pixelSize: 9
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            wrapMode: Text.NoWrap
+                        }
                     }
-
                     background: Rectangle {
-                        radius: 8
-                        color: deviceSelectionCheckBox.checked
-                               ? "#153845"
-                               : deviceSelectionCheckBox.hovered
-                                 ? "#1A2432"
-                                 : "#141B27"
+                        radius: 11
+                        color: deviceSelectionCheckBox.checked ? "#153545"
+                               : deviceSelectionCheckBox.hovered ? "#1A2938" : "#121C29"
                         border.width: 1
-                        border.color: deviceSelectionCheckBox.checked
-                                      ? "#00D9FF"
-                                      : "#2A3546"
+                        border.color: deviceSelectionCheckBox.checked ? "#00BBD8" : "#293B50"
                     }
-
                     onClicked: {
                         var selected = window.selectedAdbSerials.slice()
                         var index = selected.indexOf(modelData.serial)
@@ -2524,13 +2565,26 @@ ApplicationWindow {
             }
 
             RowLayout {
-                width: parent.width
-                spacing: 6
-
+                Layout.fillWidth: true
+                spacing: 8
                 Button {
-                    Layout.preferredWidth: 90
-                    Layout.minimumWidth: 78
+                    Layout.preferredWidth: 104
+                    Layout.preferredHeight: 36
                     text: "تحديد الكل"
+                    contentItem: Text {
+                        text: "تحديد الكل"
+                        color: "#DBE8F5"
+                        font.pixelSize: 11
+                        font.bold: true
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: 9
+                        color: parent.hovered ? "#263A50" : "#1A2A3C"
+                        border.width: 1
+                        border.color: "#3A5877"
+                    }
                     onClicked: {
                         var selected = []
                         var previous = window.selectedAdbSerials.slice()
@@ -2545,11 +2599,24 @@ ApplicationWindow {
                         window.updateAdbDeviceStatus()
                     }
                 }
-
                 Button {
-                    Layout.preferredWidth: 82
-                    Layout.minimumWidth: 72
+                    Layout.preferredWidth: 92
+                    Layout.preferredHeight: 36
                     text: "مسح الكل"
+                    contentItem: Text {
+                        text: "مسح الكل"
+                        color: "#DBE8F5"
+                        font.pixelSize: 11
+                        font.bold: true
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: 9
+                        color: parent.hovered ? "#352B35" : "#241E2A"
+                        border.width: 1
+                        border.color: "#624350"
+                    }
                     onClicked: {
                         var keepBusy = []
                         for (var i = 0; i < window.adbDevices.length; i++) {
@@ -2563,13 +2630,12 @@ ApplicationWindow {
                         window.updateAdbDeviceStatus()
                     }
                 }
-
                 Text {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     text: window.deviceUnitsForSerials(window.selectedAdbSerials)
-                          + " وحدة محسوبة (" + window.selectedAdbSerials.length + " وسائط)"
-                    color: "#B9C3D2"
+                          + " وحدة محسوبة  •  " + window.selectedAdbSerials.length + " محدد"
+                    color: "#AABBD0"
                     font.pixelSize: 10
                     verticalAlignment: Text.AlignVCenter
                     horizontalAlignment: Text.AlignRight
@@ -2580,8 +2646,6 @@ ApplicationWindow {
             }
         }
     }
-
-
 
     Dialog {
         id: windowUnlockDialog
@@ -2682,88 +2746,113 @@ ApplicationWindow {
 
     Dialog {
         id: startupPasswordDialog
-
         modal: true
         closePolicy: Popup.NoAutoClose
         visible: true
-
-        width: 380
-        height: 230
-
+        width: Math.min(400, window.width - 36)
+        height: 258
         anchors.centerIn: parent
-
         standardButtons: Dialog.NoButton
 
-        background: Rectangle {
-            radius: 15
-            color: "#111722"
-            border.width: 1
-            border.color: "#2A3445"
+        function submitStartupPassword() {
+            if (appController
+                    && appController.verifyWindowPassword(startupPasswordField.text)) {
+                startupPasswordError.visible = false
+                startupPasswordDialog.close()
+                return true
+            }
+            startupPasswordError.visible = true
+            startupPasswordField.selectAll()
+            startupPasswordField.forceActiveFocus()
+            return false
         }
 
-        Column {
-            anchors.fill: parent
-            anchors.margins: 25
-            spacing: 15
+        onOpened: Qt.callLater(function() {
+            startupPasswordField.forceActiveFocus()
+        })
 
+        background: Rectangle {
+            radius: 18
+            color: "#101722"
+            border.width: 1
+            border.color: "#2C5870"
+        }
+
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 24
+            spacing: 14
+            Rectangle {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: 42
+                Layout.preferredHeight: 42
+                radius: 13
+                color: "#123244"
+                border.width: 1
+                border.color: "#147F9B"
+                Text {
+                    anchors.centerIn: parent
+                    text: "🔒"
+                    font.pixelSize: 19
+                }
+            }
             Text {
-                width: parent.width
-                text: "ادخل كلمة السر"
-                color: "white"
+                Layout.fillWidth: true
+                text: "مرحباً بك في CN PlayHub"
+                color: "#F4F8FC"
                 font.pixelSize: 18
+                font.bold: true
                 horizontalAlignment: Text.AlignHCenter
             }
-
             TextField {
                 id: startupPasswordField
-
-                width: parent.width
-                height: 42
-
+                Layout.fillWidth: true
+                Layout.preferredHeight: 46
                 echoMode: TextInput.Password
-
-                placeholderText: "كلمة السر"
-
+                placeholderText: "أدخل كلمة المرور"
                 horizontalAlignment: TextInput.AlignHCenter
+                color: "#ECF5FC"
+                font.pixelSize: 14
+                selectByMouse: true
+                background: Rectangle {
+                    radius: 11
+                    color: "#0B121C"
+                    border.width: 1
+                    border.color: startupPasswordField.activeFocus ? "#00C8E7" : "#34485F"
+                }
+                onAccepted: startupPasswordDialog.submitStartupPassword()
             }
-
             Text {
                 id: startupPasswordError
-
-                width: parent.width
-
+                Layout.fillWidth: true
                 text: "كلمة المرور غير صحيحة"
-
-                color: "#FF5555"
-
+                color: "#FF7777"
                 visible: false
-
                 horizontalAlignment: Text.AlignHCenter
+                font.pixelSize: 11
             }
-
             Button {
-                width: parent.width
-                height: 40
-
+                Layout.fillWidth: true
+                Layout.preferredHeight: 44
                 text: "دخول"
-
-                onClicked: {
-
-                    if (appController && appController.verifyWindowPassword(startupPasswordField.text)) {
-
-                        startupPasswordError.visible = false
-                        startupPasswordDialog.close()
-
-                    } else {
-
-                        startupPasswordError.visible = true
-                        startupPasswordField.selectAll()
-                        startupPasswordField.forceActiveFocus()
-
-                    }
+                onClicked: startupPasswordDialog.submitStartupPassword()
+                contentItem: Text {
+                    text: "دخول"
+                    color: "#04151C"
+                    font.pixelSize: 14
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Rectangle {
+                    radius: 11
+                    color: parent.down ? "#14AFCB" : parent.hovered ? "#39D5ED" : "#20C6E4"
+                    border.width: 1
+                    border.color: "#5BE2F4"
                 }
             }
         }
     }
+
 
 }

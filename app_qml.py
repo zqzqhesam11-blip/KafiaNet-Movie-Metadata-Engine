@@ -2323,9 +2323,23 @@ class AppController(QObject):
         self.messageChanged.emit("تم اختيار مصدر التثبيت: " + str(source))
         return True
 
+    @staticmethod
+    def _is_game_or_card_history_entry(entry):
+        if not isinstance(entry, dict) or str(entry.get("kind") or "") != "نسخ":
+            return False
+        if str(entry.get("target_type") or "android") == "usb_storage":
+            return bool(str(
+                entry.get("card_name") or entry.get("device_name")
+                or entry.get("device") or ""
+            ).strip())
+        return bool(str(entry.get("game") or "").strip())
+
     @Slot(result=list)
     def getTransferHistory(self):
-        return list(reversed(self._transfer_history))
+        return [
+            item for item in reversed(self._transfer_history)
+            if self._is_game_or_card_history_entry(item)
+        ]
 
     @staticmethod
     def _is_insufficient_storage_failure(raw_message):
@@ -2426,9 +2440,13 @@ class AppController(QObject):
             return None
         operation["history_recorded"] = True
 
+        operation_kind = str(operation.get("kind") or "copy")
+        # Only actual game/card copies belong in the transfer-history page.
+        if operation_kind != "copy":
+            return None
+
         serial = str(operation.get("serial") or "")
         game = str(operation.get("game") or "")
-        operation_kind = str(operation.get("kind") or "copy")
         cancelled = bool(operation.get("cancelled", False))
         completed = bool(success) and not cancelled
         kind = {
@@ -2515,12 +2533,17 @@ class AppController(QObject):
             or serial
             or "Android"
         )
+        target_type = str(operation.get("target_type") or "android")
+        card_name = str(
+            operation.get("card_name") or device_name
+        ) if target_type == "usb_storage" else ""
         entry = {
             "id": entry_id,
             "date": datetime.now().astimezone().isoformat(timespec="seconds"),
             "serial": serial,
             "device": device_name,
             "device_name": device_name,
+            "card_name": card_name,
             "game": game,
             "kind": kind,
             "status": status,
@@ -2528,7 +2551,7 @@ class AppController(QObject):
             "source_path": str(operation.get("source") or operation.get("source_root") or ""),
             "source_root": str(operation.get("source_root") or ""),
             "destination": str(operation.get("destination") or ""),
-            "target_type": str(operation.get("target_type") or "android"),
+            "target_type": target_type,
             "units": self._copy_entry_units(operation),
             "unit_price": max(0, int(operation.get("unit_price", 500) or 0)),
             "billing_value": max(

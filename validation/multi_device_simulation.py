@@ -837,8 +837,8 @@ def test_installation_does_not_increment_copy_counters():
     FakeOperationEngine.instances[-1].finish(True, "install complete")
 
     history = controller.getTransferHistory()
-    assert history[0]["kind"] == "تثبيت"
-    assert history[0]["status"] == "تم التثبيت"
+    assert history == []
+    assert controller._transfer_history == []
     assert controller.getTransferSummary()["completed"] == 0
     assert controller.getTransferSummary()["failed"] == 0
 
@@ -1054,9 +1054,31 @@ def test_uninstall_operation_is_logged_separately_from_copy():
     ]
     engine.finish(True, "uninstalled")
     history = controller.getTransferHistory()
-    assert history[0]["kind"] == "إزالة تثبيت"
-    assert history[0]["status"] == "تمت إزالة التثبيت"
+    assert history == []
+    assert controller._transfer_history == []
     assert controller.getTransferSummary()["completed"] == 0
+
+
+def test_transfer_history_shows_only_game_and_usb_card_copy_names():
+    controller = make_controller()
+    controller._transfer_history = [
+        {"id": "game", "kind": "نسخ", "status": "اكتمل", "serial": "SERIAL_A",
+         "game": "PUBG Mobile", "target_type": "android"},
+        {"id": "card", "kind": "نسخ", "status": "اكتمل", "serial": "E:",
+         "device_name": "USB Flash (E:)", "target_type": "usb_storage"},
+        {"id": "install", "kind": "تثبيت", "status": "تم التثبيت",
+         "serial": "SERIAL_A", "game": "PUBG Mobile"},
+        {"id": "uninstall", "kind": "إزالة تثبيت", "status": "تمت إزالة التثبيت",
+         "serial": "SERIAL_A", "game": "PUBG Mobile"},
+        {"id": "pull", "kind": "نسخ من الهاتف", "status": "اكتمل",
+         "serial": "SERIAL_A", "game": "PUBG Mobile"},
+        {"id": "break", "kind": "نسخ نافذة الاستراحة", "status": "اكتمل",
+         "serial": "SERIAL_A", "game": "Bird in Hand 2025"},
+    ]
+    entries = controller.getTransferHistory()
+    assert [entry["id"] for entry in entries] == ["card", "game"]
+    assert entries[0]["device_name"] == "USB Flash (E:)"
+    assert entries[1]["game"] == "PUBG Mobile"
 
 
 def test_transfer_history_is_not_truncated_after_500_entries():
@@ -1330,11 +1352,14 @@ def test_legacy_adb_wifi_button_and_device_labels_stay_inside_popup():
     assert 'text: "Android 10 وتحت"' in qml
     assert "appController.startLegacyAdbWifiForSelectedDevice()" in qml
     assert "Layout.fillWidth: true" in qml
-    assert "Layout.preferredWidth: (parent.width - 8) / 2" in qml
-    assert "height: 280" in qml
+    assert "contentItem: ColumnLayout {" in qml
+    assert 'objectName: "adbDeviceList"' in qml
+    assert "Layout.fillHeight: true" in qml
+    assert 'background: Rectangle {' in qml
     assert "elide: Text.ElideRight" in qml
     assert "wrapMode: Text.NoWrap" in qml
     assert "physicalId" in qml
+    assert "String(modelData.name || modelData.model ||" in qml
     assert 'modelData.model + " / " + modelData.serial' not in qml
 
 
@@ -3026,7 +3051,12 @@ def test_paths_and_ui():
     assert "مسح سجل النقل" not in history_qml
     assert "appController.getSuccessfulPhones()" not in history_qml
     assert 'id: periodSelector' in history_qml
-    assert 'model: ["اليوم", "أمس", "آخر 7 أيام", "آخر شهرين", "مخصص"]' in history_qml
+    assert 'model: ["كل الفترات", "اليوم", "أمس", "آخر شهرين", "مخصص"]' in history_qml
+    assert 'property string periodMode: "today"' in history_qml
+    assert 'root.periodMode === "all"' in history_qml
+    assert "function isGameCardHistoryEntry(entry)" in history_qml
+    assert "function historyDisplayName(entry)" in history_qml
+    assert "onTriggered: root.dateRefreshPulse += 1" in history_qml
     assert 'property string periodMode: "today"' in history_qml
     assert "function selectedDateRange()" in history_qml
     assert "function filterEntries()" in history_qml
@@ -3095,7 +3125,9 @@ def test_paths_and_ui():
     assert "modelData.successful_copies" in history_qml
     assert "onSuccessfulPhonesChanged(phones)" not in history_qml
     assert 'modelData.target_type === "usb_storage"' in history_qml
-    assert "فلاشة • جديد:" in history_qml
+    assert "root.historyDisplayName(modelData)" in history_qml
+    assert "modelData.card_name" in history_qml
+    assert 'text: "سجل الألعاب والبطاقات"' in history_qml
     assert "deviceUnitsForSerials" in qml
     assert 'def verifyWindowPassword(self, password)' in current
     assert 'windowUnlockPassword.text ===' not in qml
@@ -3104,7 +3136,7 @@ def test_paths_and_ui():
     assert "failedCount" in history_qml
     assert "reviewCount" in history_qml
     assert "insufficientSpaceCount" in history_qml
-    assert "modelData.serial" in history_qml
+    assert 'String(modelData.serial ||' not in history_qml
     assert "ScrollBar.AsNeeded" in history_qml
     assert "Layout.minimumHeight: 260" in history_qml
     game_card_qml = Path("qml/components/GameCard.qml").read_text(encoding="utf-8")
@@ -3210,12 +3242,14 @@ def test_paths_and_ui():
     assert 'property string gameFilter: ""' in history_qml
     assert "function filterEntriesByPeriod()" in history_qml
     assert "function buildGameFilterOptions(allHistory, periodHistory)" in history_qml
+    assert "names.push(name)" in history_qml
+    assert "root.historyDisplayName(entry)" in history_qml
     assert "function gameFilterIndex()" in history_qml
     assert "root.gameFilterOptions[index].value" in history_qml
     assert 'text: "الكل"' in history_qml
-    assert "successfulCopies += Math.max(1, Number(entry.units || 1))" in history_qml
+    assert "names.push(name)" in history_qml
     assert "id: gameSelector" in history_qml
-    assert 'text: "اللعبة"' in history_qml
+    assert 'text: "اللعبة / البطاقة"' in history_qml
     assert '" • " + root.completedCount + " نسخ مكتملة"' in history_qml
     assert "root.entries, root.periodEntries" in history_qml
     assert "transferPanelCollapsed" in qml
@@ -3236,6 +3270,8 @@ def test_paths_and_ui():
     assert "onTransferHistoryChanged" in history_qml
     assert "history_recorded" in current
     assert "source_label" in current
+    assert "def _is_game_or_card_history_entry(entry)" in current
+    assert 'if operation_kind != "copy":' in current
     assert "self.adb_engine.force_stop_app(serial, package_id)" in current
     # Transfer-history clearing was intentionally removed from the date-based history view.
     assert "clearTransferHistory" not in current
@@ -3723,6 +3759,7 @@ def run_once():
     test_shizuku_startup_supports_running_and_both_versions()
     test_pubg_flash_uses_fixed_source_and_exact_package_destination()
     test_uninstall_operation_is_logged_separately_from_copy()
+    test_transfer_history_shows_only_game_and_usb_card_copy_names()
     test_transfer_history_is_not_truncated_after_500_entries()
     test_shizuku_permission_grant_wait_is_serialized_on_main_thread()
     test_adb_result_text_and_phone_local_helper_launch()
