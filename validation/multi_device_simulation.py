@@ -3572,7 +3572,7 @@ def test_paths_and_ui():
     assert 'deviceSelectionCheckBox.checked' in qml
     assert '"#FFFFFF"' in qml
     assert '"#DCE4F0"' in qml
-    assert '? "#153845"' in qml
+    assert '? "#153545"' in qml
     assert 'border.color: deviceSelectionCheckBox.checked' in qml
     assert "appController.getADBDevices()" not in qml
     assert "if (appController.useWirelessSource())" in qml
