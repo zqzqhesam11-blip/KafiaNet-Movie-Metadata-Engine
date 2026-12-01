@@ -4426,6 +4426,10 @@ class AppController(QObject):
         remapped_selection = []
         for old_serial in self.selected_devices:
             old_item = previous_info.get(old_serial, {})
+            if old_item.get("type") == "usb_storage":
+                # ADB refreshes must never clear a selected removable drive.
+                remapped_selection.append(old_serial)
+                continue
             physical_id = str(old_item.get("physical_id") or "").strip().casefold()
             candidates = incoming_by_physical_id.get(physical_id, []) if physical_id else []
             replacement = next(
@@ -4433,9 +4437,11 @@ class AppController(QObject):
                 "",
             )
             candidate_serial = replacement or old_serial
-            if any(
-                str(item.get("serial") or "") == candidate_serial
-                for item in android_devices
+            if (
+                candidate_serial in {
+                    str(item.get("serial") or "") for item in android_devices
+                }
+                or old_item.get("type") == "usb_storage"
             ) and candidate_serial not in remapped_selection:
                 remapped_selection.append(candidate_serial)
 
