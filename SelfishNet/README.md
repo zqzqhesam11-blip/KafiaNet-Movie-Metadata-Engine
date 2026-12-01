@@ -83,7 +83,7 @@ The **Blocked** view contains ordinary blocked devices and offers **Allow** only
 
 ## Per-device Internet speed limits
 
-The **Download Cap** and **Upload Cap** columns are enforced by the background packet-forwarding service, not only by the desktop window. Values are in KiB/s; **0 means unlimited**. Each direction has its own monotonic token bucket, so the configured rate is maintained independently of the device-list refresh timer. Limits are stored per IPv4 address in \`%ProgramData%\KafiaNet\SelfishNet\engine.cfg\` and remain active while the window is hidden or closed.
+The **Download Cap** and **Upload Cap** columns are enforced by the background packet-forwarding service, not only by the desktop window. Values are in KiB/s; **0 means unlimited**. Each direction has its own monotonic token bucket, so the configured rate is maintained independently of the device-list refresh timer. Limits are stored per IPv4 address under ProgramData in the KafiaNet SelfishNet engine.cfg configuration file and remain active while the window is hidden or closed.
 
 ## Automatic blocking without manual discovery
 
