@@ -427,12 +427,12 @@ class ADBEngine(QObject):
                 "ok": False,
                 "message": "تعذر قراءة إصدار Android من الهاتف المحدد؛ لم يتم تغيير الاتصال.",
             }
-        if sdk > 30:
+        if sdk > 29:
             return {
                 "ok": False,
                 "android_sdk": sdk,
                 "message": (
-                    "هذا الخيار مخصص للأجهزة التي تعمل بنظام Android 11 وما دونه. "
+                    "هذا الخيار مخصص للأجهزة التي تعمل بنظام Android 10 وما دونه. "
                     "استخدم إضافة QR للأجهزة الأحدث."
                 ),
             }
