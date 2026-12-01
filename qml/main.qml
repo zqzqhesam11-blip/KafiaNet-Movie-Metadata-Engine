@@ -2274,10 +2274,11 @@ ApplicationWindow {
         focus: true
         title: "تفعيل اتصال Wi-Fi للأجهزة القديمة"
         width: Math.min(440, window.width - 40)
-        height: 220
+        height: 230
         x: Math.max(20, (window.width - width) / 2)
         y: Math.max(20, (window.height - height) / 2)
-        standardButtons: Dialog.Ok
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        standardButtons: Dialog.NoButton
 
         background: Rectangle {
             color: "#111722"
@@ -2308,6 +2309,17 @@ ApplicationWindow {
                 font.bold: true
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignHCenter
+
+                Button {
+                    text: "إغلاق"
+                    Layout.preferredWidth: 100
+                    onClicked: legacyAdbWifiDialog.close()
+                }
             }
         }
     }
