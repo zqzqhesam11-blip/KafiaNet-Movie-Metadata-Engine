@@ -2331,16 +2331,17 @@ class AppController(QObject):
         if str(entry.get("kind") or "") != "نسخ":
             return False
         game_name = str(entry.get("game") or "").strip()
-        # Every row must belong to a configured game. This also removes old
-        # arbitrary file/folder copies, including those whose target was USB.
-        if not game_name or not get_game(game_name):
-            return False
         if str(entry.get("target_type") or "android") == "usb_storage":
-            return bool(str(
+            card_name = str(
                 entry.get("card_name") or entry.get("device_name")
                 or entry.get("device") or ""
-            ).strip())
-        return True
+            ).strip()
+            if not card_name:
+                return False
+            # Keep standalone USB-card rows. If a row also contains a source
+            # name, it must be an actual configured game, not an arbitrary file/folder.
+            return not game_name or bool(get_game(game_name))
+        return bool(game_name and get_game(game_name))
 
     @Slot(result=list)
     def getTransferHistory(self):
