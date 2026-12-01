@@ -2498,7 +2498,7 @@ ApplicationWindow {
                         leftPadding: deviceSelectionCheckBox.indicator.width
                                      + deviceSelectionCheckBox.spacing
                         rightPadding: 8
-                        width: parent.width
+                        width: Math.max(0, parent.width - leftPadding - rightPadding)
                         elide: Text.ElideRight
                         wrapMode: Text.NoWrap
                         maximumLineCount: 1
