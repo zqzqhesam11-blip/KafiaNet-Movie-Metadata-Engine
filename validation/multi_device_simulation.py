@@ -1361,6 +1361,9 @@ def test_legacy_adb_wifi_button_and_device_labels_stay_inside_popup():
     assert "physicalId" in qml
     assert "String(modelData.name || modelData.model ||" in qml
     assert 'modelData.model + " / " + modelData.serial' not in qml
+    assert "onAccepted: startupPasswordDialog.submitStartupPassword()" in qml
+    assert "function submitStartupPassword()" in qml
+    assert 'text: "دخول"' in qml
 
 
 def test_shizuku_preflight_transport_failure_preserves_destination_for_resume():

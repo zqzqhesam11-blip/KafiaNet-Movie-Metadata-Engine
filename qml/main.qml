@@ -2532,7 +2532,8 @@ ApplicationWindow {
                             height: 16
                             visible: modelData.type === "usb_storage" || Boolean(modelData.busy)
                             text: modelData.type === "usb_storage"
-                                  ? String(modelData.units || 1) + " وحدة محسوبة  •  متاح: "
+                                  ? String(modelData.units || 1) + " وحدة محسوبة  •  القيمة: "
+                                    + String(modelData.billingValue || 0) + "  •  متاح: "
                                     + String(modelData.freeText || "--")
                                   : "قيد النسخ الآن"
                             color: modelData.type === "usb_storage" ? "#8EA6BC" : "#FFC56E"
