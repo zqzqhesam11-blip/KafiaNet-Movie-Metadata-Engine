@@ -106,10 +106,10 @@ ApplicationWindow {
         var selectedUnits = window.deviceUnitsForSerials(window.selectedAdbSerials)
         window.adbDeviceConnected = window.adbDevices.length > 0
         if (window.adbDevices.length === 0) {
-            window.adbDeviceText = "لا توجد هواتف أو فلاشات متصلة"
+            window.adbDeviceText = "لا يوجد جهاز متصل"
         } else {
-            window.adbDeviceText = "المتاح: " + availableUnits
-                    + " وحدات — المحدد: " + selectedUnits + " وحدات"
+            window.adbDeviceText = window.adbDevices.length
+                    + " جهاز متصل - " + window.selectedAdbSerials.length + " محدد"
         }
     }
 
@@ -1162,7 +1162,7 @@ ApplicationWindow {
 
                                 Text {
 
-                                    text: "📱 الأجهزة ووسائط التخزين"
+                                    text: "الأجهزة ▤"
 
                                     color: window.adbDeviceConnected
                                            ? "#00D9FF"
@@ -1572,7 +1572,7 @@ ApplicationWindow {
             window.selectedAdbSerials = window.selectedAdbSerials.filter(
                 function(serial) {
                     return window.adbDevices.some(function(device) {
-                        return device.serial === serial
+                        return device.serial === serial && !Boolean(device.busy)
                     })
                 }
             )
@@ -2273,7 +2273,7 @@ ApplicationWindow {
             padding: 16
 
             Text {
-                text: "الهواتف والفلاشات المتصلة"
+                text: "الأجهزة المتصلة"
                 color: "#00D9FF"
                 font.pixelSize: 16
                 font.bold: true
@@ -2306,12 +2306,14 @@ ApplicationWindow {
                     height: 42
                     padding: 8
                     spacing: 8
-                    text: modelData.type === "usb_storage"
+                    text: (modelData.type === "usb_storage"
                           ? "💾 " + modelData.model + " — "
                             + modelData.units + " وحدات محسوبة ("
                             + modelData.billingValue + ") — متاح: "
                             + modelData.freeText
-                          : "📱 " + modelData.model + " / " + modelData.serial
+                          : "📱 " + modelData.model + " / " + modelData.serial)
+                          + (modelData.busy ? " — قيد النسخ" : "")
+                    enabled: !Boolean(modelData.busy)
                     checked: window.selectedAdbSerials.indexOf(
                                  modelData.serial
                              ) !== -1
@@ -2390,8 +2392,10 @@ ApplicationWindow {
                     text: "تحديد الكل"
                     onClicked: {
                         var selected = []
-                        for (var i = 0; i < window.adbDevices.length; i++)
-                            selected.push(window.adbDevices[i].serial)
+                        for (var i = 0; i < window.adbDevices.length; i++) {
+                            if (!Boolean(window.adbDevices[i].busy))
+                                selected.push(window.adbDevices[i].serial)
+                        }
                         window.selectedAdbSerials = selected
                         appController.setADBDeviceSelection(selected)
                         window.updateAdbDeviceStatus()

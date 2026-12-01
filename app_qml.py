@@ -1791,6 +1791,44 @@ class AppController(QObject):
         }
         return [plans_by_source[path] for path in normalized_items]
 
+    @staticmethod
+    def _break_usb_copy_plan(source_parts, target_root):
+        """Map Break Window media items into a safely revalidated USB target."""
+        if not str(target_root or "").strip():
+            raise ValueError("لم يتم العثور على مسار الفلاشة.")
+        root = Path(target_root).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError("مسار الفلاشة غير متاح: " + str(root))
+
+        target_drive = os.path.splitdrive(os.path.abspath(str(root)))[0].casefold()
+        mapped = []
+        for part in list(source_parts or []):
+            source = Path(str(part.get("source") or "")).resolve(strict=True)
+            if not source.is_file() and not source.is_dir():
+                raise ValueError("مصدر الاستراحة لم يعد ملفًا أو مجلدًا صالحًا: " + str(source))
+
+            folder_name = AppController._validate_break_folder_name(
+                part.get("folder_name") or source.stem
+            )
+            source_drive = os.path.splitdrive(os.path.abspath(str(source)))[0].casefold()
+            if source_drive and target_drive and source_drive == target_drive:
+                raise ValueError(
+                    "مصدر الاستراحة والفلاشة على نفس وحدة التخزين؛ اختر مصدرًا من قرص آخر."
+                )
+
+            destination_root = root / "CN PlayHub" / folder_name
+            destination = destination_root if source.is_dir() else destination_root / source.name
+            mapped.append({
+                "source": str(source),
+                "destination": str(destination),
+                "folder_name": folder_name,
+                "label": str(part.get("label") or source.name),
+            })
+
+        if not mapped:
+            raise ValueError("لا توجد عناصر صالحة للنسخ إلى الفلاشة.")
+        return mapped
+
     @Slot(str, result=str)
     def suggestBreakFolderName(self, source_path):
         """Suggest a phone folder name from the selected file or directory."""
@@ -1912,7 +1950,7 @@ class AppController(QObject):
 
     @Slot("QVariantList", str, result=bool)
     def startBreakCopySelection(self, source_paths, folder_name):
-        """Copy dropped files and folders in order as one sequential phone operation."""
+        """Copy the ordered Break Window queue to each selected phone or USB drive."""
         try:
             parts = self._break_copy_drop_plan(source_paths, folder_name)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -1923,43 +1961,38 @@ class AppController(QObject):
         if not selected_serials and self.selected_device:
             selected_serials = [self.selected_device]
         if not selected_serials:
-            self._reject_operation("حدد هاتف Android واحداً أو أكثر من زر الأجهزة أولاً.")
+            self._reject_operation("حدد هاتفًا أو فلاشة واحدة على الأقل من زر الأجهزة أولاً.")
             return False
 
-        usb_targets = [
-            serial for serial in selected_serials
-            if self._device_info.get(serial, {}).get("type") == "usb_storage"
-        ]
-        if usb_targets:
-            self._reject_operation(
-                "نافذة الاستراحة مخصصة لهواتف Android فقط. أزل تحديد أي فلاشة USB."
-            )
-            return False
-
-        target_serials = []
+        target_infos = []
+        busy_serials = []
         for serial in selected_serials:
             info = self._device_info.get(serial)
-            if not info or info.get("type") == "usb_storage":
-                self._reject_operation("أحد الهواتف المحددة لم يعد متصلاً: " + str(serial))
+            if not info:
+                self._reject_operation("أحد الأجهزة المحددة لم يعد متصلًا: " + str(serial))
                 return False
-            target_serials.append(str(serial))
+            existing = self._active_operations.get(serial)
+            if existing and not existing.get("completed", False):
+                busy_serials.append(serial)
+            target_infos.append((str(serial), info))
 
-        busy_serials = [
-            serial for serial in target_serials
-            if (
-                self._active_operations.get(serial)
-                and not self._active_operations[serial].get("completed", False)
-            )
-        ]
         if busy_serials:
             self._reject_operation(
-                "لا يمكن بدء نافذة الاستراحة؛ توجد عملية نقل نشطة على: "
-                + "، ".join(busy_serials)
+                "لا يمكن بدء نسخ الاستراحة؛ توجد عملية نشطة على: " + "، ".join(busy_serials)
             )
             return False
 
-        # Read source metadata once for the whole queue so multi-item progress
-        # is weighted by bytes, not by the number of dropped items.
+        live_usb = {}
+        if any(str(info.get("type") or "android") == "usb_storage" for _, info in target_infos):
+            try:
+                live_usb = {
+                    str(item.get("serial") or ""): item
+                    for item in enumerate_removable_storage_devices()
+                }
+            except Exception as exc:
+                self._reject_operation("تعذر التحقق من اتصال الفلاشات: " + str(exc))
+                return False
+
         try:
             copy_part_sizes = [
                 ADBEngine._build_direct_stream_manifest(part["source"])[1]
@@ -1967,17 +2000,12 @@ class AppController(QObject):
             ]
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             self._reject_operation(
-                "تعذر تجهيز أحجام ملفات قائمة الاستراحة لحساب التقدم الحقيقي: "
-                + str(exc)
+                "تعذر تجهيز أحجام ملفات قائمة الاستراحة لحساب التقدم الحقيقي: " + str(exc)
             )
             return False
 
-        folder_names = list(dict.fromkeys(
-            part["folder_name"] for part in parts
-        ))
-        game_label = "مواد مسحوبة: " + "، ".join(
-            Path(part["source"]).name for part in parts[:5]
-        )
+        folder_names = list(dict.fromkeys(part["folder_name"] for part in parts))
+        game_label = "مواد مسحوبة: " + "، ".join(Path(part["source"]).name for part in parts[:5])
         if len(parts) > 5:
             game_label += "، وغيرها " + str(len(parts) - 5)
         if len(game_label) > 180:
@@ -1990,21 +2018,34 @@ class AppController(QObject):
         except ValueError:
             source_root = Path(parts[0]["source"]).parent
 
-        first_part = parts[0]
-        started = 0
-        for serial in target_serials:
-            device_info = self._device_info[serial]
+        prepared_targets = []
+        for serial, info in target_infos:
+            target_type = str(info.get("type") or "android")
             device_name = str(
-                device_info.get("display_name")
-                or device_info.get("name")
-                or device_info.get("model")
-                or serial
+                info.get("display_name") or info.get("name") or info.get("model") or serial
             )
+            if target_type == "usb_storage":
+                live = live_usb.get(serial)
+                if live is None:
+                    self._reject_operation("الفلاشة غير متصلة أو تغيرت وحدتها: " + device_name)
+                    return False
+                try:
+                    mapped_parts = self._break_usb_copy_plan(parts, str(live.get("root") or ""))
+                except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                    self._reject_operation("تعذر تجهيز الفلاشة " + device_name + ": " + str(exc))
+                    return False
+                prepared_targets.append((serial, target_type, device_name, mapped_parts))
+            else:
+                prepared_targets.append((serial, "android", device_name, parts))
+
+        started = 0
+        for serial, target_type, device_name, target_parts in prepared_targets:
+            first_part = target_parts[0]
             operation = {
                 "serial": serial,
                 "model": device_name,
                 "device_name": device_name,
-                "target_type": "android",
+                "target_type": target_type,
                 "units": 1,
                 "unit_price": 0,
                 "billing_value": 0,
@@ -2016,7 +2057,7 @@ class AppController(QObject):
                 "destination": first_part["destination"],
                 "break_folder_name": "، ".join(folder_names),
                 "break_folder_names": folder_names,
-                "copy_parts": parts,
+                "copy_parts": target_parts,
                 "copy_part_sizes": copy_part_sizes,
                 "copy_total_bytes": sum(copy_part_sizes),
                 "copy_part_index": 0,
@@ -2030,26 +2071,31 @@ class AppController(QObject):
                 "cancelled": False,
                 "history_recorded": False,
                 "source_label": "نافذة الاستراحة",
-                "phase": "adb_direct",
+                "phase": "local_usb_copy" if target_type == "usb_storage" else "adb_direct",
             }
             self._start_operation(operation)
             started += 1
 
         if not started:
-            self._reject_operation("لم يبدأ نسخ نافذة الاستراحة؛ تحقق من اتصال الهاتف.")
+            self._reject_operation("لم يبدأ نسخ نافذة الاستراحة؛ تحقق من اتصال الأجهزة.")
             return False
 
         folder_count = sum(1 for part in parts if Path(part["source"]).is_dir())
         file_count = len(parts) - folder_count
         detail = []
         if folder_count:
-            detail.append(str(folder_count) + " مجلدات بأسمائها الأصلية")
+            detail.append(str(folder_count) + " مجلدات")
         if file_count:
-            detail.append(str(file_count) + " ملفات داخل " + parts[-1]["folder_name"])
+            detail.append(str(file_count) + " ملفات")
+        phone_count = sum(1 for _, kind, _, _ in prepared_targets if kind != "usb_storage")
+        usb_count = len(prepared_targets) - phone_count
+        targets_text = []
+        if phone_count:
+            targets_text.append(str(phone_count) + " هاتف")
+        if usb_count:
+            targets_text.append(str(usb_count) + " فلاشة")
         self.messageChanged.emit(
-            "بدأ نسخ " + " و".join(detail)
-            + " إلى /sdcard/كافية نت/ بالتتابع على "
-            + str(started) + " هاتف."
+            "بدأ نسخ " + " و".join(detail) + " بالتتابع إلى " + " و".join(targets_text) + "."
         )
         return True
 
@@ -2383,13 +2429,23 @@ class AppController(QObject):
         raw_message = str(operation.get("raw_error") or message or "")
 
         if kind == "نسخ نافذة الاستراحة":
-            status = (
-                "ملغي" if cancelled
-                else "اكتمل" if completed
-                else "مساحة غير كافية"
-                if self._is_insufficient_storage_failure(raw_message)
-                else "فشل"
-            )
+            if cancelled:
+                status = "ملغي"
+            elif completed and str(operation.get("target_type") or "") == "usb_storage":
+                copied_files = max(0, int(operation.get("copied_files") or 0))
+                skipped_files = max(0, int(operation.get("skipped_files") or 0))
+                status = (
+                    "تم التخطي" if copied_files == 0 and skipped_files > 0
+                    else "اكتمل مع تخطي" if skipped_files > 0
+                    else "اكتمل"
+                )
+            else:
+                status = (
+                    "اكتمل" if completed
+                    else "مساحة غير كافية"
+                    if self._is_insufficient_storage_failure(raw_message)
+                    else "فشل"
+                )
         elif kind == "تثبيت":
             status = "ملغي" if cancelled else "تم التثبيت" if completed else "فشل التثبيت"
         elif kind == "إزالة تثبيت":
@@ -2820,6 +2876,7 @@ class AppController(QObject):
         operation.setdefault("eta", "--")
         operation.setdefault("error", "")
         self._active_operations[serial] = operation
+        self._apply_all_devices()
 
         engine.progressChanged.connect(
             lambda percent, speed, eta, s=serial:
@@ -2941,7 +2998,7 @@ class AppController(QObject):
 
 
     def _advance_copy_part(self, serial, operation):
-        """Continue the next data/obb leg as one logical per-phone operation."""
+        """Continue the next sequential copy part on the same target."""
         parts = operation.get("copy_parts") or []
         current_index = int(operation.get("copy_part_index", 0))
         next_index = current_index + 1
@@ -2952,7 +3009,8 @@ class AppController(QObject):
         operation["copy_part_index"] = next_index
         operation["source"] = str(part.get("source") or "")
         operation["destination"] = str(part.get("destination") or "")
-        operation["phase"] = "adb_direct"
+        is_usb_target = str(operation.get("target_type") or "android") == "usb_storage"
+        operation["phase"] = "local_usb_copy" if is_usb_target else "adb_direct"
         operation["percent"] = self._weighted_copy_progress_percent(
             operation.get("copy_part_sizes") or [],
             next_index,
@@ -2960,7 +3018,7 @@ class AppController(QObject):
         )
         label = str(part.get("label") or "ملفات اللعبة")
 
-        engine = ADBEngine()
+        engine = TransferEngine() if is_usb_target else ADBEngine()
         operation["engine"] = engine
         engine.progressChanged.connect(
             lambda percent, speed, eta, s=serial:
@@ -2985,7 +3043,10 @@ class AppController(QObject):
             eta="--",
             error=""
         )
-        engine.push(serial, operation["source"], operation["destination"])
+        if is_usb_target:
+            engine.start(operation["source"], operation["destination"])
+        else:
+            engine.push(serial, operation["source"], operation["destination"])
         return True
 
     @staticmethod
@@ -3058,6 +3119,13 @@ class AppController(QObject):
                     + str(message or "")
                 )
             self._finished_for_device(serial, True, message)
+            return
+
+        if phase == "local_usb_copy":
+            if success and self._advance_copy_part(serial, operation):
+                return
+            operation["phase"] = "final"
+            self._finished_for_device(serial, success, message)
             return
 
         if phase == "adb_direct":
@@ -3628,7 +3696,16 @@ class AppController(QObject):
             operation["copied_files"] = max(0, int(stats.get("copied_files", 0)))
             operation["skipped_files"] = max(0, int(stats.get("skipped_files", 0)))
 
-        if not success and operation.get("kind") == "copy":
+        if (
+            not success
+            and (
+                operation.get("kind") == "copy"
+                or (
+                    operation.get("kind") == "break_copy"
+                    and operation.get("target_type") == "usb_storage"
+                )
+            )
+        ):
             operation["raw_error"] = str(message or "")
             if operation.get("root_fallback_attempted"):
                 original = str(operation.get("shizuku_original_error") or "")
@@ -3655,6 +3732,7 @@ class AppController(QObject):
 
         operation["completed"] = True
         operation["phase"] = "final"
+        self._apply_all_devices()
         operation["status"] = (
             "ملغي" if operation.get("cancelled")
             else "اكتمل" if success
@@ -3669,6 +3747,7 @@ class AppController(QObject):
             else "فشل إزالة التثبيت" if operation["kind"] == "uninstall"
             else "اكتمل النسخ من الهاتف" if operation["kind"] == "pull" and success
             else "فشل النسخ من الهاتف" if operation["kind"] == "pull"
+            else "اكتمل نسخ الاستراحة إلى الفلاشة" if operation["kind"] == "break_copy" and operation.get("target_type") == "usb_storage" and success
             else "اكتمل نسخ الاستراحة داخل كافية نت" if operation["kind"] == "break_copy" and success
             else "فشل نسخ الاستراحة" if operation["kind"] == "break_copy"
             else "اكتمل النسخ" if success
@@ -3709,7 +3788,7 @@ class AppController(QObject):
         elif operation.get("kind") == "copy" and history_status == "مساحة غير كافية":
             operation["status"] = "مساحة غير كافية"
             operation["operation"] = "مساحة التخزين غير كافية"
-        if operation.get("kind") == "copy" and history_status in (
+        if operation.get("kind") in ("copy", "break_copy") and history_status in (
             "مراجعة", "مساحة غير كافية"
         ):
             self._update_operation(
@@ -4157,9 +4236,13 @@ class AppController(QObject):
         )
         self._save_settings()
 
+        busy_serials = {
+            serial for serial, operation in self._active_operations.items()
+            if not operation.get("completed", False)
+        }
         self.selected_devices = [
             serial for serial in self.selected_devices
-            if serial in available_serials
+            if serial in available_serials and serial not in busy_serials
         ]
         self._device_info = {}
         android_serials = set()
@@ -4195,6 +4278,7 @@ class AppController(QObject):
                 "units": int(item.get("units") or 1),
                 "root": str(item.get("root") or ""),
                 "drive": str(item.get("drive") or ""),
+                "busy": serial in busy_serials,
                 "capacityText": str(item.get("capacity_text") or ""),
                 "freeText": str(item.get("free_text") or ""),
                 "unitPrice": int(item.get("unit_price") or 500),
@@ -4223,6 +4307,10 @@ class AppController(QObject):
     @Slot(str)
     def selectADBDevice(self, device):
         info = self._device_info.get(device, {})
+        active = self._active_operations.get(device)
+        if active and not active.get("completed", False):
+            self.messageChanged.emit("هذا الجهاز مشغول بعملية نسخ جارية: " + str(device))
+            return
         if info.get("type") == "usb_storage":
             self.setADBDeviceSelection([device])
             return
@@ -4235,9 +4323,18 @@ class AppController(QObject):
     @Slot(list)
     def setADBDeviceSelection(self, devices):
         known = set(self._device_info)
+        busy = {
+            serial for serial, operation in self._active_operations.items()
+            if not operation.get("completed", False)
+        }
         selected = []
         for device in devices:
-            if isinstance(device, str) and device in known and device not in selected:
+            if (
+                isinstance(device, str)
+                and device in known
+                and device not in busy
+                and device not in selected
+            ):
                 selected.append(device)
         self.selected_devices = selected
         self.selected_device = next(

@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT))
 
 from app_qml import AppController
 from engine.adb_engine import ADBEngine
+from engine.transfer_engine import TransferEngine
 
 
 def main():
@@ -88,6 +89,71 @@ def main():
             str(batch_parent / "Film 2"),
             str(trailer_file),
         ], "Dropped Files")
+
+        # Simulate a second removable drive while preserving the production
+        # guard against copying a source into the same physical drive.
+        usb_root = root / "USB"
+        usb_root.mkdir()
+        original_splitdrive = __import__("os").path.splitdrive
+        def fake_splitdrive(path):
+            value = str(path).casefold()
+            if value.startswith(str(usb_root).casefold()):
+                return ("U:", str(path))
+            return original_splitdrive(path)
+        import os
+        os.path.splitdrive = fake_splitdrive
+        try:
+            usb_plan = AppController._break_usb_copy_plan(mixed_plan, usb_root)
+        finally:
+            os.path.splitdrive = original_splitdrive
+
+        assert [Path(item["source"]).name for item in usb_plan] == [
+            "Film 1", "Film 2026.mkv", "Film 2", "trailer.mp4"
+        ]
+        assert [
+            Path(item["destination"]).relative_to(usb_root).as_posix()
+            for item in usb_plan
+        ] == [
+            "CN PlayHub/Film 1",
+            "CN PlayHub/Dropped Files/Film 2026.mkv",
+            "CN PlayHub/Film 2",
+            "CN PlayHub/Dropped Files/trailer.mp4",
+        ]
+        for item in usb_plan:
+            usb_engine = TransferEngine()
+            usb_engine._run(item["source"], item["destination"])
+            assert usb_engine.copy_stats["copied_files"] > 0
+        assert (usb_root / "CN PlayHub" / "Film 1" / "Film 1.mkv").read_bytes() == b"media"
+        assert (usb_root / "CN PlayHub" / "Dropped Files" / "Film 2026.mkv").read_bytes() == b"media"
+
+        selection_probe = SimpleNamespace(
+            _device_info={
+                "PHONE-BUSY": {"type": "android"},
+                "PHONE-IDLE": {"type": "android"},
+                "USB-IDLE": {"type": "usb_storage"},
+            },
+            _active_operations={"PHONE-BUSY": {"completed": False}},
+            selected_devices=[],
+            selected_device="",
+        )
+        AppController.setADBDeviceSelection(
+            selection_probe, ["PHONE-BUSY", "PHONE-IDLE", "USB-IDLE"]
+        )
+        assert selection_probe.selected_devices == ["PHONE-IDLE", "USB-IDLE"]
+        assert selection_probe.selected_device == "PHONE-IDLE"
+        selection_probe._active_operations["PHONE-BUSY"]["completed"] = True
+        AppController.setADBDeviceSelection(
+            selection_probe, ["PHONE-BUSY", "PHONE-IDLE"]
+        )
+        assert selection_probe.selected_devices == ["PHONE-BUSY", "PHONE-IDLE"]
+
+        break_qml = (ROOT / "qml" / "pages" / "BreakWindow.qml").read_text(encoding="utf-8")
+        main_qml = (ROOT / "qml" / "main.qml").read_text(encoding="utf-8")
+        assert "function undoLastSelection()" in break_qml
+        assert "function clearSelection()" in break_qml
+        assert 'text: "↶ رجوع (آخر عنصر)"' in break_qml
+        assert 'text: "مسح الكل"' in break_qml
+        assert "enabled: !Boolean(modelData.busy)" in main_qml
 
         # Separate Explorer drops accumulate in order and retain earlier folders.
         first_drop = AppController._inspect_break_media_drop_paths([

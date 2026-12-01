@@ -46,14 +46,34 @@ Item {
         return false
     }
 
+    function selectedUsbRows() {
+        var result = []
+        var selected = root.selectedSerials || []
+        var available = root.devices || []
+        for (var i = 0; i < available.length; ++i) {
+            var device = available[i]
+            if (selected.indexOf(String(device.serial || "")) !== -1
+                    && String(device.type || "") === "usb_storage")
+                result.push(device)
+        }
+        return result
+    }
+
+    function selectedTargetRows() {
+        return root.selectedAndroidRows().concat(root.selectedUsbRows())
+    }
+
     function selectedDevicesSummary() {
-        var rows = root.selectedAndroidRows()
+        var rows = root.selectedTargetRows()
         if (rows.length === 0)
-            return "لم يتم تحديد هاتف Android"
+            return "لم يتم تحديد هاتف أو فلاشة"
         var names = []
-        for (var i = 0; i < rows.length; ++i)
-            names.push(String(rows[i].model || rows[i].name || rows[i].serial || "Android"))
-        return rows.length + " هاتف: " + names.join("، ")
+        for (var i = 0; i < rows.length; ++i) {
+            var isUsb = String(rows[i].type || "") === "usb_storage"
+            names.push((isUsb ? "فلاشة " : "هاتف ")
+                + String(rows[i].model || rows[i].name || rows[i].serial || "جهاز"))
+        }
+        return rows.length + " وجهات: " + names.join("، ")
     }
 
     function breakOperationRows() {
@@ -165,6 +185,70 @@ Item {
             root.statusText += " تعذر قراءة " + inspected.rejectedCount + " عناصر."
     }
 
+    function rebuildSelection(paths, message) {
+        if (!appController) {
+            root.clearSelection()
+            return
+        }
+        var keepFolderName = root.folderName
+        var inspected = appController.inspectBreakMediaDrop(paths || [])
+        if (!inspected || !inspected.paths || inspected.paths.length === 0) {
+            root.selectedPaths = []
+            root.selectedFilePaths = []
+            root.selectedFolderPaths = []
+            root.sourcePath = ""
+            root.folderName = ""
+            if (message)
+                root.statusText = String(message)
+            return
+        }
+        root.selectedPaths = inspected.paths
+        root.selectedFilePaths = inspected.files || []
+        root.selectedFolderPaths = inspected.folders || []
+        var names = []
+        var visibleCount = Math.min(5, inspected.paths.length)
+        for (var i = 0; i < visibleCount; ++i)
+            names.push(root.folderLeafName(inspected.paths[i]))
+        if (inspected.paths.length > visibleCount)
+            names.push("وغيرها " + (inspected.paths.length - visibleCount))
+        root.sourcePath = inspected.paths.length + " عناصر: " + names.join("، ")
+        if (root.selectedFilePaths.length > 0) {
+            root.folderName = keepFolderName.trim().length > 0
+                ? keepFolderName
+                : (root.selectedFilePaths.length === 1
+                   ? String(appController.suggestBreakFolderName(root.selectedFilePaths[0]) || "")
+                   : "ملفات مختارة")
+        } else {
+            root.folderName = ""
+        }
+        root.statusText = String(message || (
+            "القائمة تحتوي الآن على " + inspected.paths.length + " عناصر."
+        ))
+    }
+
+    function undoLastSelection() {
+        if (root.selectedPaths.length === 0)
+            return
+        var remaining = root.selectedPaths.slice()
+        var removed = remaining.pop()
+        root.rebuildSelection(
+            remaining,
+            "تم التراجع عن آخر عنصر: " + root.folderLeafName(removed)
+        )
+    }
+
+    function clearSelection() {
+        var previousCount = root.selectedPaths.length
+        root.selectedPaths = []
+        root.selectedFilePaths = []
+        root.selectedFolderPaths = []
+        root.sourcePath = ""
+        root.folderName = ""
+        root.statusText = previousCount > 0
+            ? "تم مسح القائمة وإلغاء تحديد جميع العناصر (" + previousCount + "). النسخ الذي بدأ سابقًا لا يتأثر."
+            : "قائمة الاستراحة فارغة."
+    }
+
     function updateNativeDropBounds() {
         if (!appController || !root.elevatedDrag)
             return
@@ -220,8 +304,8 @@ Item {
             }
 
             Text {
-                text: root.selectedAndroidRows().length
-                      + " هاتف محدد  •  " + root.selectedPaths.length + " عنصر"
+                text: root.selectedTargetRows().length
+                      + " جهاز محدد  •  " + root.selectedPaths.length + " عنصر"
                 color: "#42D995"
                 font.pixelSize: 11
                 font.bold: true
@@ -319,9 +403,9 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 12
                     spacing: 4
-                    Text { text: "هواتف محددة"; color: "#91A29E"; font.pixelSize: 10 }
+                    Text { text: "أجهزة محددة"; color: "#91A29E"; font.pixelSize: 10 }
                     Text {
-                        text: root.selectedAndroidRows().length
+                        text: root.selectedTargetRows().length
                         color: "#42D995"
                         font.pixelSize: 23
                         font.bold: true
@@ -387,7 +471,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "متابعة نسخ مواد الاستراحة إلى الهواتف المحددة"
+                        text: "متابعة نسخ مواد الاستراحة إلى الهواتف والفلاشات المحددة"
                         color: "#77869B"
                         font.pixelSize: 10
                     }
@@ -715,10 +799,64 @@ Item {
                         }
                     }
 
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+                        spacing: 8
+                        Button {
+                            Layout.preferredWidth: 132
+                            Layout.preferredHeight: 32
+                            text: "↶ رجوع (آخر عنصر)"
+                            enabled: root.selectedPaths.length > 0
+                            onClicked: root.undoLastSelection()
+                            background: Rectangle {
+                                radius: 8
+                                color: parent.enabled ? "#173449" : "#202A36"
+                                border.color: parent.enabled ? "#356D8C" : "#303B48"
+                            }
+                            contentItem: Text {
+                                text: parent.text
+                                color: parent.enabled ? "#DDF5FF" : "#82909E"
+                                font.pixelSize: 10
+                                font.bold: true
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                        Button {
+                            Layout.preferredWidth: 104
+                            Layout.preferredHeight: 32
+                            text: "مسح الكل"
+                            enabled: root.selectedPaths.length > 0
+                            onClicked: root.clearSelection()
+                            background: Rectangle {
+                                radius: 8
+                                color: parent.enabled ? "#38222A" : "#202A36"
+                                border.color: parent.enabled ? "#74404D" : "#303B48"
+                            }
+                            contentItem: Text {
+                                text: parent.text
+                                color: parent.enabled ? "#FFD4DC" : "#82909E"
+                                font.pixelSize: 10
+                                font.bold: true
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.selectedPaths.length + " عناصر محددة"
+                            color: "#8C9AAE"
+                            font.pixelSize: 10
+                            horizontalAlignment: Text.AlignRight
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+
                     Text {
                         Layout.fillWidth: true
                         text: root.selectedFolderPaths.length > 0
-                              ? "سيُحفظ كل مجلد باسمه الأصلي داخل كافية نت"
+                              ? "سيُحفظ كل مجلد باسمه الأصلي داخل كافية نت أو CN PlayHub في الفلاشة"
                               : "اسم المجلد الذي ستوضع بداخله الملفات المنفردة"
                         color: "#9AA9BC"
                         font.pixelSize: 10
@@ -763,15 +901,17 @@ Item {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: root.selectedFolderPaths.length > 0
-                                      && root.selectedFilePaths.length === 0
-                                      ? "/sdcard/كافية نت/ (كل مجلد باسمه)"
+                                text: root.hasSelectedUsb()
+                                      ? "الهاتف: /sdcard/كافية نت/  •  الفلاشة: CN PlayHub/"
                                       : root.selectedFolderPaths.length > 0
-                                        ? "/sdcard/كافية نت/ (مجلدات بأسمائها + ملفات داخل "
-                                          + root.folderName.trim() + ")"
-                                        : "/sdcard/كافية نت/"
-                                          + (root.folderName.trim().length > 0
-                                             ? root.folderName.trim() : "اسم المجلد")
+                                        && root.selectedFilePaths.length === 0
+                                        ? "/sdcard/كافية نت/ (كل مجلد باسمه)"
+                                        : root.selectedFolderPaths.length > 0
+                                          ? "/sdcard/كافية نت/ (مجلدات بأسمائها + ملفات داخل "
+                                            + root.folderName.trim() + ")"
+                                          : "/sdcard/كافية نت/"
+                                            + (root.folderName.trim().length > 0
+                                               ? root.folderName.trim() : "اسم المجلد")
                                 color: "#56DDA4"
                                 font.pixelSize: 10
                                 font.bold: true
@@ -792,8 +932,8 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         visible: root.hasSelectedUsb()
-                        text: "تنبيه: أزل تحديد الفلاشات؛ هذه العملية مخصصة لهواتف Android."
-                        color: "#F0A36B"
+                        text: "ستُنسخ العناصر المحددة إلى CN PlayHub في كل فلاشة، مع تخطي الملفات الموجودة."
+                        color: "#6BDDAE"
                         font.pixelSize: 10
                         wrapMode: Text.Wrap
                     }
@@ -814,13 +954,12 @@ Item {
                             id: startButton
                             Layout.preferredWidth: 160
                             Layout.preferredHeight: 40
-                            text: "بدء النسخ إلى الهاتف"
+                            text: "بدء النسخ إلى الأجهزة المحددة"
                             enabled: Boolean(appController)
                                      && root.selectedPaths.length > 0
                                      && (root.selectedFilePaths.length === 0
                                          || root.folderName.trim().length > 0)
-                                     && root.selectedAndroidRows().length > 0
-                                     && !root.hasSelectedUsb()
+                                     && root.selectedTargetRows().length > 0
                             onClicked: {
                                 if (!appController)
                                     return
@@ -828,12 +967,8 @@ Item {
                                     root.selectedPaths, root.folderName
                                 )
                                 if (started) {
-                                    root.selectedPaths = []
-                                    root.selectedFilePaths = []
-                                    root.selectedFolderPaths = []
-                                    root.sourcePath = ""
-                                    root.folderName = ""
-                                    root.statusText = "بدأ نسخ العناصر بالتتابع. تابع حالة النقل في لوحة الأجهزة والعمليات."
+                                    root.clearSelection()
+                                    root.statusText = "بدأ نسخ العناصر بالتتابع إلى الأجهزة المحددة. تابع حالة كل هاتف أو فلاشة في لوحة العمليات."
                                 }
                             }
                             background: Rectangle {
@@ -859,7 +994,7 @@ Item {
 
         Text {
             Layout.fillWidth: true
-            text: "يُنشأ مجلد «كافية نت» تلقائياً. يستخدم النقل ADB --sync لدمج الملفات دون حذف ملفات الهاتف الإضافية الموجودة داخل الوجهة."
+            text: "يُنشأ مجلد «كافية نت» داخل الهاتف ومجلد CN PlayHub داخل الفلاشة. تُدمج ملفات الهاتف ويُتخطى الموجود على الفلاشة."
             color: "#71849A"
             font.pixelSize: 10
             wrapMode: Text.Wrap
