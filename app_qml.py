@@ -861,6 +861,7 @@ class AppController(QObject):
         # normal USB/Wi-Fi discovery or until the user clicks the dedicated button.
         self._legacy_adb_wifi_lock = threading.RLock()
         self._legacy_adb_wifi_thread = None
+        self._pending_adb_serial_remap = {}
         self._legacy_adb_wifi_state = {
             "status": "idle",
             "message": "حدد هاتف Android ثم اختر تفعيل الاتصال للأجهزة القديمة.",
@@ -2808,6 +2809,7 @@ class AppController(QObject):
             qml_devices.append({
                 "serial": serial,
                 "physicalId": str(item.get("physical_id") or ""),
+                "selected": serial in self.selected_devices,
                 "model": str(item.get("display_name") or item.get("name") or item.get("model") or serial),
                 "name": str(item.get("display_name") or item.get("name") or item.get("model") or serial),
                 "type": item.get("type", "android"),
@@ -4005,8 +4007,11 @@ class AppController(QObject):
                     "تغيّرت هوية الهاتف أثناء التحويل؛ أوقفت تحديث التحديد لتجنب اختيار جهاز آخر."
                 )
 
-            # The UI/controller remaps the selected serial by physical_id when
-            # the USB transport is replaced by IP:5555.
+            # Pin this explicit switch to the requested IP endpoint. ADB may
+            # briefly report both USB and TCP transports for one physical phone.
+            with self._legacy_adb_wifi_lock:
+                self._pending_adb_serial_remap[old_serial] = endpoint
+            # The UI/controller remaps the selected serial by physical identity.
             self.adbDiscoveryCompleted.emit(devices)
             self._set_legacy_adb_wifi_state(
                 "connected",
@@ -4415,6 +4420,12 @@ class AppController(QObject):
         # A USB serial becomes IP:5555 after the explicit legacy Wi-Fi setup.
         # Keep the user's current selection attached to the same physical phone.
         previous_info = self._device_info
+        with self._legacy_adb_wifi_lock:
+            pending_serial_remap = dict(self._pending_adb_serial_remap)
+            self._pending_adb_serial_remap.clear()
+        incoming_serials = {
+            str(item.get("serial") or "") for item in android_devices
+        }
         incoming_by_physical_id = {}
         for item in android_devices:
             physical_id = str(item.get("physical_id") or "").strip().casefold()
@@ -4432,9 +4443,11 @@ class AppController(QObject):
                 continue
             physical_id = str(old_item.get("physical_id") or "").strip().casefold()
             candidates = incoming_by_physical_id.get(physical_id, []) if physical_id else []
-            replacement = next(
-                (candidate for candidate in candidates if candidate),
-                "",
+            forced_replacement = pending_serial_remap.get(old_serial, "")
+            replacement = (
+                forced_replacement
+                if forced_replacement in incoming_serials
+                else next((candidate for candidate in candidates if candidate), "")
             )
             candidate_serial = replacement or old_serial
             if (
@@ -4454,7 +4467,10 @@ class AppController(QObject):
             incoming_by_physical_id.get(selected_physical_id, [])
             if selected_physical_id else []
         )
-        if selected_candidates:
+        forced_selected = pending_serial_remap.get(old_selected_device, "")
+        if forced_selected in incoming_serials:
+            self.selected_device = forced_selected
+        elif selected_candidates:
             self.selected_device = next(
                 (candidate for candidate in selected_candidates if candidate),
                 old_selected_device,
@@ -4553,6 +4569,7 @@ class AppController(QObject):
             qml_devices.append({
                 "serial": serial,
                 "physicalId": str(item.get("physical_id") or ""),
+                "selected": serial in self.selected_devices,
                 "model": item.get("display_name", serial),
                 "name": item.get("display_name", serial),
                 "type": item.get("type", "android"),
