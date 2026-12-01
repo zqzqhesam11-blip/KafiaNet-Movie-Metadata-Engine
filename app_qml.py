@@ -1509,6 +1509,7 @@ class AppController(QObject):
                 "completed": False,
                 "cancelled": False,
                 "history_recorded": False,
+                "history_excluded": True,
                 "source_label": self._source_label(),
                 "source_root": str(source_root),
                 "target_package": "",
@@ -2325,14 +2326,19 @@ class AppController(QObject):
 
     @staticmethod
     def _is_game_or_card_history_entry(entry):
-        if not isinstance(entry, dict) or str(entry.get("kind") or "") != "نسخ":
+        if not isinstance(entry, dict) or entry.get("history_excluded", False):
+            return False
+        if str(entry.get("kind") or "") != "نسخ":
             return False
         if str(entry.get("target_type") or "android") == "usb_storage":
             return bool(str(
                 entry.get("card_name") or entry.get("device_name")
                 or entry.get("device") or ""
             ).strip())
-        return bool(str(entry.get("game") or "").strip())
+        game_name = str(entry.get("game") or "").strip()
+        # A game row must reference a configured game card. This hides legacy
+        # arbitrary-folder copies whose names are not actual game cards.
+        return bool(game_name and get_game(game_name))
 
     @Slot(result=list)
     def getTransferHistory(self):
@@ -2439,6 +2445,8 @@ class AppController(QObject):
         if operation.get("history_recorded", False):
             return None
         operation["history_recorded"] = True
+        if operation.get("history_excluded", False):
+            return None
 
         operation_kind = str(operation.get("kind") or "copy")
         # Only actual game/card copies belong in the transfer-history page.

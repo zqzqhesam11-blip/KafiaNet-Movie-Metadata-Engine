@@ -109,7 +109,8 @@ Item {
     }
 
     function isGameCardHistoryEntry(entry) {
-        if (!entry || String(entry.kind || "") !== "نسخ")
+        if (!entry || Boolean(entry.history_excluded)
+                || String(entry.kind || "") !== "نسخ")
             return false
         if (String(entry.target_type || "android") === "usb_storage") {
             return Boolean(String(
@@ -142,6 +143,8 @@ Item {
         if (root.periodMode === "yesterday") {
             startDate.setDate(startDate.getDate() - 1)
             endDate = new Date(startDate.getTime())
+        } else if (root.periodMode === "last7days") {
+            startDate.setDate(startDate.getDate() - 6)
         } else if (root.periodMode === "last2months") {
             var targetMonth = new Date(today.getFullYear(), today.getMonth() - 2, 1)
             var lastDay = new Date(
@@ -276,14 +279,16 @@ Item {
     function periodIndexForMode() {
         if (root.periodMode === "today") return 1
         if (root.periodMode === "yesterday") return 2
-        if (root.periodMode === "last2months") return 3
-        if (root.periodMode === "custom") return 4
+        if (root.periodMode === "last7days") return 3
+        if (root.periodMode === "last2months") return 4
+        if (root.periodMode === "custom") return 5
         return 0
     }
 
     function activePeriodName() {
         if (root.periodMode === "today") return "اليوم"
         if (root.periodMode === "yesterday") return "أمس"
+        if (root.periodMode === "last7days") return "آخر 7 أيام"
         if (root.periodMode === "last2months") return "آخر شهرين"
         if (root.periodMode === "custom") return "فترة مخصصة"
         return "كل الفترات"
@@ -318,7 +323,7 @@ Item {
         root.customFromDate = fromDate
         root.customToDate = toDate
         root.periodMode = "custom"
-        periodSelector.currentIndex = 4
+        periodSelector.currentIndex = 5
         customDateError.visible = false
         customDateDialog.close()
         return true
@@ -390,13 +395,13 @@ Item {
                     id: periodSelector
                     Layout.preferredWidth: 170
                     Layout.preferredHeight: 36
-                    model: ["كل الفترات", "اليوم", "أمس", "آخر شهرين", "مخصص"]
+                    model: ["كل الفترات", "اليوم", "أمس", "آخر 7 أيام", "آخر شهرين", "مخصص"]
                     currentIndex: root.periodIndexForMode()
                     onActivated: function(index) {
-                        if (index === 4) {
+                        if (index === 5) {
                             root.openCustomDateDialog()
                         } else {
-                            root.periodMode = ["all", "today", "yesterday", "last2months"][index]
+                            root.periodMode = ["all", "today", "yesterday", "last7days", "last2months"][index]
                         }
                     }
                     background: Rectangle {

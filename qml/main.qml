@@ -2329,8 +2329,8 @@ ApplicationWindow {
         objectName: "adbDevicePopup"
         x: Math.max(16, (window.width - width) / 2)
         y: Math.max(16, (window.height - height) / 2)
-        width: Math.min(520, window.width - 32)
-        height: Math.min(560, window.height - 32)
+        width: Math.min(560, window.width - 32)
+        height: Math.min(600, window.height - 32)
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -2368,21 +2368,7 @@ ApplicationWindow {
                         elide: Text.ElideRight
                     }
                 }
-                Rectangle {
-                    Layout.preferredWidth: 34
-                    Layout.preferredHeight: 34
-                    radius: 10
-                    color: "#122B3A"
-                    border.width: 1
-                    border.color: "#245B70"
-                    Text {
-                        anchors.centerIn: parent
-                        text: String(window.adbDevices.length)
-                        color: "#52DDF5"
-                        font.pixelSize: 14
-                        font.bold: true
-                    }
-                }
+
             }
 
             RowLayout {
@@ -2393,11 +2379,11 @@ ApplicationWindow {
                     objectName: "wirelessPairingButton"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    Layout.preferredHeight: 42
+                    Layout.preferredHeight: 46
                     text: "إضافة عبر QR"
                     padding: 7
                     contentItem: Text {
-                        text: wirelessPairingButton.text
+                        text: "▦  " + wirelessPairingButton.text
                         color: wirelessPairingButton.enabled ? "#EAFBFF" : "#788695"
                         font.pixelSize: 12
                         font.bold: true
@@ -2407,11 +2393,13 @@ ApplicationWindow {
                         wrapMode: Text.NoWrap
                     }
                     background: Rectangle {
-                        radius: 11
-                        color: wirelessPairingButton.down ? "#123C4B"
-                               : wirelessPairingButton.hovered ? "#173746" : "#122B38"
+                        radius: 13
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: wirelessPairingButton.down ? "#0C4658" : wirelessPairingButton.hovered ? "#1C5365" : "#163B4B" }
+                            GradientStop { position: 1.0; color: wirelessPairingButton.down ? "#092D3A" : "#102A37" }
+                        }
                         border.width: 1
-                        border.color: "#00BBD8"
+                        border.color: wirelessPairingButton.hovered ? "#39DDF5" : "#00BBD8"
                     }
                     onClicked: {
                         if (!appController)
@@ -2425,7 +2413,7 @@ ApplicationWindow {
                     objectName: "legacyAdbWifiButton"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    Layout.preferredHeight: 42
+                    Layout.preferredHeight: 46
                     text: "Android 10 وتحت"
                     enabled: window.selectedAdbSerials.some(function(serial) {
                         return window.adbDevices.some(function(device) {
@@ -2437,7 +2425,7 @@ ApplicationWindow {
                     ToolTip.text: "يعمل عند الضغط فقط للهاتف المحدد، لأجهزة Android 10 وما دونه."
                     padding: 7
                     contentItem: Text {
-                        text: legacyAdbWifiButton.text
+                        text: "⌁  " + legacyAdbWifiButton.text
                         color: legacyAdbWifiButton.enabled ? "#EAF0FF" : "#788695"
                         font.pixelSize: 11
                         font.bold: true
@@ -2447,12 +2435,13 @@ ApplicationWindow {
                         wrapMode: Text.NoWrap
                     }
                     background: Rectangle {
-                        radius: 11
-                        color: !legacyAdbWifiButton.enabled ? "#171E29"
-                               : legacyAdbWifiButton.down ? "#243A59"
-                               : legacyAdbWifiButton.hovered ? "#1D3450" : "#172A40"
+                        radius: 13
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: !legacyAdbWifiButton.enabled ? "#202733" : legacyAdbWifiButton.down ? "#31557B" : legacyAdbWifiButton.hovered ? "#2C5076" : "#203D5C" }
+                            GradientStop { position: 1.0; color: !legacyAdbWifiButton.enabled ? "#171E29" : "#142A43" }
+                        }
                         border.width: 1
-                        border.color: legacyAdbWifiButton.enabled ? "#547EB3" : "#354052"
+                        border.color: legacyAdbWifiButton.enabled ? (legacyAdbWifiButton.hovered ? "#8BB9F0" : "#547EB3") : "#354052"
                     }
                     onClicked: {
                         if (!appController)
@@ -2482,7 +2471,7 @@ ApplicationWindow {
                 delegate: CheckBox {
                     id: deviceSelectionCheckBox
                     width: adbDeviceList.width
-                    height: 58
+                    height: 64
                     leftPadding: 38
                     rightPadding: 10
                     topPadding: 5
@@ -2521,8 +2510,10 @@ ApplicationWindow {
                             height: 22
                             text: deviceSelectionCheckBox.text
                             color: deviceSelectionCheckBox.checked ? "#FFFFFF" : "#DCE6F2"
-                            font.pixelSize: 12
+                            font.pixelSize: 13
                             font.bold: deviceSelectionCheckBox.checked
+                            maximumLineCount: 1
+                            clip: true
                             verticalAlignment: Text.AlignVCenter
                             elide: Text.ElideRight
                             wrapMode: Text.NoWrap
@@ -2532,8 +2523,8 @@ ApplicationWindow {
                             height: 16
                             visible: modelData.type === "usb_storage" || Boolean(modelData.busy)
                             text: modelData.type === "usb_storage"
-                                  ? String(modelData.units || 1) + " وحدة محسوبة  •  القيمة: "
-                                    + String(modelData.billingValue || 0) + "  •  متاح: "
+                                  ? String(modelData.units || 1) + " وحدة  •  قيمة "
+                                    + String(modelData.billingValue || 0) + "  •  متاح "
                                     + String(modelData.freeText || "--")
                                   : "قيد النسخ الآن"
                             color: modelData.type === "usb_storage" ? "#8EA6BC" : "#FFC56E"
@@ -2806,6 +2797,7 @@ ApplicationWindow {
             }
             TextField {
                 id: startupPasswordField
+                objectName: "startupPasswordField"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 46
                 echoMode: TextInput.Password
@@ -2832,23 +2824,27 @@ ApplicationWindow {
                 font.pixelSize: 11
             }
             Button {
+                objectName: "startupPasswordLoginButton"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 44
+                Layout.preferredHeight: 48
                 text: "دخول"
                 onClicked: startupPasswordDialog.submitStartupPassword()
                 contentItem: Text {
                     text: "دخول"
-                    color: "#04151C"
-                    font.pixelSize: 14
+                    color: "#04131B"
+                    font.pixelSize: 15
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
                 background: Rectangle {
-                    radius: 11
-                    color: parent.down ? "#14AFCB" : parent.hovered ? "#39D5ED" : "#20C6E4"
+                    radius: 14
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: parent.down ? "#13AFCB" : parent.hovered ? "#67E6F7" : "#35D6ED" }
+                        GradientStop { position: 1.0; color: parent.down ? "#087C99" : "#0BAAC8" }
+                    }
                     border.width: 1
-                    border.color: "#5BE2F4"
+                    border.color: parent.hovered ? "#A3F2FC" : "#45D8ED"
                 }
             }
         }

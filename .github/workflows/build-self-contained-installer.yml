@@ -179,6 +179,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'ADB discovery invalid-parent-stdin isolation simulation failed.' }
           python validation\multi_device_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Branch regression simulation failed.' }
+          python validation\transfer_history_scope_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Transfer history scope / UI simulation failed.' }
           python validation\transfer_modes_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Transfer mode / USB no-overwrite simulation failed.' }
           python validation\pull_path_mapping_simulation.py
