@@ -3903,8 +3903,32 @@ class AppController(QObject):
     @Slot(result="QVariantMap")
     def startLegacyAdbWifiForSelectedDevice(self):
         """Run legacy ADB-over-TCP setup only after an explicit user action."""
-        serial = str(self.selected_device or "").strip()
+        candidates = []
+        for candidate in [self.selected_device, *self.selected_devices]:
+            candidate = str(candidate or "").strip()
+            if candidate and candidate not in candidates:
+                info = self._device_info.get(candidate, {})
+                if info.get("type") != "usb_storage":
+                    candidates.append(candidate)
+
+        serial = next(
+            (
+                candidate for candidate in candidates
+                if (
+                    self._active_operations.get(candidate) is None
+                    or self._active_operations[candidate].get("completed", False)
+                )
+            ),
+            "",
+        )
         if not serial:
+            if candidates:
+                return self._set_legacy_adb_wifi_state(
+                    "error",
+                    "الهاتف المحدد مشغول بعملية نقل. انتظر انتهاءها ثم أعد المحاولة.",
+                    device_serial=candidates[0],
+                    ip="",
+                )
             return self._set_legacy_adb_wifi_state(
                 "error",
                 "حدد هاتف Android أولاً من قائمة الأجهزة.",
@@ -3913,22 +3937,6 @@ class AppController(QObject):
             )
 
         info = self._device_info.get(serial, {})
-        if info.get("type") == "usb_storage":
-            return self._set_legacy_adb_wifi_state(
-                "error",
-                "هذا الخيار مخصص لهواتف Android وليس لفلاشات USB.",
-                device_serial=serial,
-                ip="",
-            )
-
-        operation = self._active_operations.get(serial)
-        if operation is not None and not operation.get("completed", False):
-            return self._set_legacy_adb_wifi_state(
-                "error",
-                "لا يمكن تغيير اتصال الهاتف أثناء تنفيذ عملية نقل. انتظر انتهاءها ثم أعد المحاولة.",
-                device_serial=serial,
-                ip="",
-            )
 
         with self._legacy_adb_wifi_lock:
             if (
