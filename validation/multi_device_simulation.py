@@ -1206,7 +1206,7 @@ def test_legacy_adb_wifi_is_explicit_and_only_targets_selected_transport():
         if command[-1:] == ["get-state"]:
             return SimpleNamespace(returncode=0, stdout="device\n", stderr="")
         if command[-2:] == ["getprop", "ro.build.version.sdk"]:
-            return SimpleNamespace(returncode=0, stdout="30\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="29\n", stderr="")
         if command[-5:] == ["ip", "-o", "-4", "addr", "show"]:
             return SimpleNamespace(
                 returncode=0,
@@ -1231,7 +1231,7 @@ def test_legacy_adb_wifi_is_explicit_and_only_targets_selected_transport():
     result = engine.enable_legacy_adb_wifi("USB_SERIAL_OLD")
 
     assert result["ok"] is True, result
-    assert result["android_sdk"] == 30
+    assert result["android_sdk"] == 29
     assert result["serial"] == "192.168.10.42:5555"
     assert any(
         command[:3] == ["-s", "USB_SERIAL_OLD", "tcpip"]
