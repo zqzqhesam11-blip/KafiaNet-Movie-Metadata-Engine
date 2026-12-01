@@ -896,6 +896,9 @@ def test_pubg_source_size_selects_sibling_folder():
             assert operation["transfer_backend"] == "adb"
             assert operation["target_package"] == "com.tencent.ig"
             engine.finish(True, "copy complete")
+            # The active target is intentionally deselected during and after
+            # its transfer; selecting it again is an explicit user action.
+            controller.setADBDeviceSelection(["SERIAL_A"])
 
         summary = controller.getTransferSummary()
         assert summary["completed"] == 1
