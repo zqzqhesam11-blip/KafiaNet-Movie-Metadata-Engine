@@ -357,8 +357,8 @@ class EFootballSAFEngine(QObject):
                         transferred, total_bytes, index, total_files
                     )
                     if total_bytes > 0 and speed_bytes > 0:
-                        remaining = max(0, total_bytes - transferred)
-                        eta = self._format_eta(remaining / speed_bytes)
+                        remaining_total_bytes = max(0, total_bytes - transferred)
+                        eta = self._format_eta(remaining_total_bytes / speed_bytes)
                     else:
                         eta = "00:00" if total_bytes <= 0 else "--"
                     self.progressChanged.emit(percent, speed, eta)
