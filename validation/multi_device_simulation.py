@@ -1295,14 +1295,26 @@ def test_adb_transport_switch_preserves_phone_and_usb_selection():
     }]
     controller.selected_devices = [old_usb_serial, flash_serial]
     controller.selected_device = old_usb_serial
+    controller._pending_adb_serial_remap[old_usb_serial] = network_serial
 
-    controller._apply_adb_devices([{
-        "serial": network_serial,
-        "physical_id": "PHYSICAL_PHONE_01",
-        "model": "Samsung",
-        "manufacturer": "Samsung",
-        "name": "Samsung Phone",
-    }])
+    # Both transports can briefly be visible after tcpip; the explicitly
+    # requested Wi-Fi endpoint must win and retain the user's checkbox.
+    controller._apply_adb_devices([
+        {
+            "serial": old_usb_serial,
+            "physical_id": "PHYSICAL_PHONE_01",
+            "model": "Samsung",
+            "manufacturer": "Samsung",
+            "name": "Samsung Phone",
+        },
+        {
+            "serial": network_serial,
+            "physical_id": "PHYSICAL_PHONE_01",
+            "model": "Samsung",
+            "manufacturer": "Samsung",
+            "name": "Samsung Phone",
+        },
+    ])
 
     assert controller.selected_device == network_serial
     assert network_serial in controller.selected_devices
@@ -1318,6 +1330,8 @@ def test_legacy_adb_wifi_button_and_device_labels_stay_inside_popup():
     assert 'text: "تفعيل Wi-Fi للأجهزة القديمة"' in qml
     assert "appController.startLegacyAdbWifiForSelectedDevice()" in qml
     assert "Layout.fillWidth: true" in qml
+    assert "Layout.preferredWidth: (parent.width - 8) / 2" in qml
+    assert "height: 280" in qml
     assert "elide: Text.ElideRight" in qml
     assert "wrapMode: Text.NoWrap" in qml
     assert "physicalId" in qml
