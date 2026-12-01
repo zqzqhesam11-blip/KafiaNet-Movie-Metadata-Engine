@@ -2767,6 +2767,46 @@ class AppController(QObject):
         self.messageChanged.emit(message)
         self.operationRejected.emit(message)
 
+    def _emit_device_busy_state(self):
+        """Refresh only device selection/busy flags; do not run discovery inside a transfer callback."""
+        busy_serials = {
+            serial for serial, operation in self._active_operations.items()
+            if not operation.get("completed", False)
+        }
+        self.selected_devices = [
+            serial for serial in self.selected_devices
+            if serial in self._device_info and serial not in busy_serials
+        ]
+
+        android_serials = {
+            serial for serial, item in self._device_info.items()
+            if item.get("type") != "usb_storage" and serial not in busy_serials
+        }
+        if self.selected_device not in android_serials:
+            self.selected_device = next(
+                (serial for serial in self.selected_devices if serial in android_serials),
+                ""
+            )
+
+        qml_devices = []
+        for serial, item in self._device_info.items():
+            qml_devices.append({
+                "serial": serial,
+                "model": str(item.get("display_name") or item.get("name") or item.get("model") or serial),
+                "name": str(item.get("display_name") or item.get("name") or item.get("model") or serial),
+                "type": item.get("type", "android"),
+                "units": int(item.get("units") or 1),
+                "root": str(item.get("root") or ""),
+                "drive": str(item.get("drive") or ""),
+                "busy": serial in busy_serials,
+                "capacityText": str(item.get("capacity_text") or ""),
+                "freeText": str(item.get("free_text") or ""),
+                "unitPrice": int(item.get("unit_price") or 500),
+                "billingValue": int(item.get("billing_value") or 500),
+                "firstSeen": self._device_first_seen.get(serial, 0.0),
+            })
+        self.adbDevicesChanged.emit(qml_devices)
+
     def _operation_rows(self):
         return [
             {
@@ -2876,7 +2916,7 @@ class AppController(QObject):
         operation.setdefault("eta", "--")
         operation.setdefault("error", "")
         self._active_operations[serial] = operation
-        self._apply_all_devices()
+        self._emit_device_busy_state()
 
         engine.progressChanged.connect(
             lambda percent, speed, eta, s=serial:
@@ -3747,7 +3787,7 @@ class AppController(QObject):
 
         operation["completed"] = True
         operation["phase"] = "final"
-        self._apply_all_devices()
+        self._emit_device_busy_state()
         operation["status"] = (
             "ملغي" if operation.get("cancelled")
             else "اكتمل" if success
