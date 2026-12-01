@@ -3124,7 +3124,7 @@ def test_paths_and_ui():
     assert "readonly property var successfulDevices:" in history_qml
     assert "modelData.successful_copies" in history_qml
     assert "onSuccessfulPhonesChanged(phones)" not in history_qml
-    assert 'modelData.target_type === "usb_storage"' in history_qml
+    assert 'String(entry.target_type || "android") === "usb_storage"' in history_qml
     assert "root.historyDisplayName(modelData)" in history_qml
     assert "entry.card_name" in history_qml
     assert 'text: "سجل الألعاب والبطاقات"' in history_qml
