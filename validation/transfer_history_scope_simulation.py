@@ -70,6 +70,7 @@ assert 'text: String(window.adbDevices.length)' not in main_qml
 assert 'objectName: "startupPasswordField"' in main_qml
 assert 'onAccepted: startupPasswordDialog.submitStartupPassword()' in main_qml
 assert 'objectName: "startupPasswordLoginButton"' in main_qml
+assert 'id: startupPasswordLoginButton' in main_qml
 assert 'startupPasswordDialog.submitStartupPassword()' in main_qml
 assert 'gradient: Gradient {' in main_qml
 

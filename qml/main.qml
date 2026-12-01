@@ -2824,6 +2824,7 @@ ApplicationWindow {
                 font.pixelSize: 11
             }
             Button {
+                id: startupPasswordLoginButton
                 objectName: "startupPasswordLoginButton"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 48
@@ -2840,8 +2841,8 @@ ApplicationWindow {
                 background: Rectangle {
                     radius: 14
                     gradient: Gradient {
-                        GradientStop { position: 0.0; color: parent.down ? "#13AFCB" : parent.hovered ? "#67E6F7" : "#35D6ED" }
-                        GradientStop { position: 1.0; color: parent.down ? "#087C99" : "#0BAAC8" }
+                        GradientStop { position: 0.0; color: startupPasswordLoginButton.down ? "#13AFCB" : startupPasswordLoginButton.hovered ? "#67E6F7" : "#35D6ED" }
+                        GradientStop { position: 1.0; color: startupPasswordLoginButton.down ? "#087C99" : "#0BAAC8" }
                     }
                     border.width: 1
                     border.color: parent.hovered ? "#A3F2FC" : "#45D8ED"
