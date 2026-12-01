@@ -1207,7 +1207,7 @@ def test_legacy_adb_wifi_is_explicit_and_only_targets_selected_transport():
             return SimpleNamespace(returncode=0, stdout="device\n", stderr="")
         if command[-2:] == ["getprop", "ro.build.version.sdk"]:
             return SimpleNamespace(returncode=0, stdout="30\n", stderr="")
-        if command[-6:] == ["ip", "-o", "-4", "addr", "show"]:
+        if command[-5:] == ["ip", "-o", "-4", "addr", "show"]:
             return SimpleNamespace(
                 returncode=0,
                 stdout=(
