@@ -1249,7 +1249,7 @@ def test_legacy_adb_wifi_is_explicit_and_only_targets_selected_transport():
         "default via 192.168.1.1 dev wlan0 proto dhcp src 192.168.1.22 metric 600\n"
     ) == "192.168.1.22"
 
-    # Android 12+ must not be switched by this legacy-only button.
+    # Android 11 must not be switched by this Android 10-and-below button.
     modern_engine = ADBEngine()
     modern_calls = []
 
@@ -1259,13 +1259,13 @@ def test_legacy_adb_wifi_is_explicit_and_only_targets_selected_transport():
         if command[-1:] == ["get-state"]:
             return SimpleNamespace(returncode=0, stdout="device\n", stderr="")
         if command[-2:] == ["getprop", "ro.build.version.sdk"]:
-            return SimpleNamespace(returncode=0, stdout="31\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="30\n", stderr="")
         raise AssertionError("Modern Android should be rejected before Wi-Fi probing.")
 
     modern_engine._run = modern_run
     modern_result = modern_engine.enable_legacy_adb_wifi("SERIAL_ANDROID_12")
     assert modern_result["ok"] is False
-    assert modern_result["android_sdk"] == 31
+    assert modern_result["android_sdk"] == 30
     assert not any(command[-2:] == ["tcpip", "5555"] for command in modern_calls)
 
 
