@@ -2994,7 +2994,7 @@ def test_paths_and_ui():
     assert 'text: window.transferPanelCollapsed ? "تكبير" : "تصغير"' in qml
     assert "transferCompletedBadge" in qml
     assert "onTransferSummaryChanged(summary)" in qml
-    assert qml.index('text: "📱 الأجهزة ووسائط التخزين"') < qml.index("id: transferCompletedBadge")
+    assert qml.index('text: "الأجهزة ▤"') < qml.index("id: transferCompletedBadge")
     assert qml.index("id: transferCompletedBadge") < qml.index("// REFRESH")
     assert "appController.setPubgSourceSize(values[index])" in qml
     assert "حجم PUBG / FLASH" in qml
