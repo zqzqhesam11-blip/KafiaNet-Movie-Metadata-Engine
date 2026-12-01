@@ -1327,7 +1327,7 @@ def test_legacy_adb_wifi_button_and_device_labels_stay_inside_popup():
     assert 'objectName: "wirelessPairingButton"' in qml
     assert 'objectName: "legacyAdbWifiButton"' in qml
     assert 'text: "إضافة عبر QR"' in qml
-    assert 'text: "تفعيل Wi-Fi للأجهزة القديمة"' in qml
+    assert 'text: "Android 10 وتحت"' in qml
     assert "appController.startLegacyAdbWifiForSelectedDevice()" in qml
     assert "Layout.fillWidth: true" in qml
     assert "Layout.preferredWidth: (parent.width - 8) / 2" in qml
