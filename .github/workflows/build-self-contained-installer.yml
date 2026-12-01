@@ -11,6 +11,7 @@ on:
       - feature/break-window-phone-media-copy-20261129
       - fix/adb-native-live-progress-pty-20261130
       - feature/app-folder-access-hardening-20261201
+      - feature/legacy-adb-wifi-usb-one-time-20261202
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
