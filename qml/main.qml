@@ -2272,7 +2272,7 @@ ApplicationWindow {
         objectName: "legacyAdbWifiDialog"
         modal: true
         focus: true
-        title: "تفعيل اتصال Wi-Fi للأجهزة القديمة"
+        title: "تفعيل اتصال Wi-Fi لـ Android 10 وما دونه"
         width: Math.min(440, window.width - 40)
         height: 230
         x: Math.max(20, (window.width - width) / 2)
@@ -2394,7 +2394,7 @@ ApplicationWindow {
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: (parent.width - 8) / 2
                     height: 38
-                    text: "تفعيل Wi-Fi للأجهزة القديمة"
+                    text: "Android 10 وتحت"
                     enabled: window.selectedAdbSerials.some(function(serial) {
                         return window.adbDevices.some(function(device) {
                             return device.serial === serial
@@ -2403,7 +2403,7 @@ ApplicationWindow {
                         })
                     })
                     ToolTip.visible: hovered
-                    ToolTip.text: "يعمل عند الضغط فقط للهاتف المحدد، ويتطلب USB في أول تهيئة."
+                    ToolTip.text: "يعمل عند الضغط فقط للهاتف المحدد، لأجهزة Android 10 وما دونه، ويتطلب USB في أول تهيئة."
                     contentItem: Text {
                         text: legacyAdbWifiButton.text
                         color: legacyAdbWifiButton.enabled ? "#FFFFFF" : "#7D8796"
