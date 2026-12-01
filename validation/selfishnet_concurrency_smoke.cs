@@ -10,7 +10,9 @@ internal static class SelfishNetConcurrencySmokeTest
         VerifyAddCallbackDoesNotHoldListLock();
         VerifyRemoveCallbackDoesNotHoldListLock();
         VerifyThrowingCallbackDoesNotLeakListLock();
+        VerifyPerDeviceRateLimits();
         Console.WriteLine("PASS: PcList callbacks run outside SyncRoot and callback failures do not leak the lock.");
+        Console.WriteLine("PASS: independent per-device upload/download token buckets enforce configured caps.");
     }
 
     private static PC NewDevice(string address)
@@ -132,6 +134,30 @@ internal static class SelfishNetConcurrencySmokeTest
         Assert(callbackExceptionObserved, "The intentional callback exception was not observed.");
         Assert(readerJoined && readerFoundDevice, "A throwing callback left the device-list lock held.");
         list.Dispose();
+    }
+
+    private static void VerifyPerDeviceRateLimits()
+    {
+        PC device = NewDevice("192.0.2.13");
+        device.SetRateCaps(1024, 512);
+
+        Assert(device.CapDown == 1024 && device.CapUp == 512,
+            "Configured per-device caps were not stored.");
+        Assert(device.TryConsumePacket(true, 1500),
+            "The download bucket did not permit its initial packet.");
+        Assert(!device.TryConsumePacket(true, 1000000),
+            "The download bucket allowed a packet beyond its available byte budget.");
+
+        Assert(device.TryConsumePacket(false, 1500),
+            "The upload bucket did not permit its initial packet.");
+        Assert(!device.TryConsumePacket(false, 1000000),
+            "The upload bucket allowed a packet beyond its available byte budget.");
+
+        device.SetRateCaps(0, 0);
+        Assert(device.TryConsumePacket(true, 1000000),
+            "A zero download cap should mean unlimited.");
+        Assert(device.TryConsumePacket(false, 1000000),
+            "A zero upload cap should mean unlimited.");
     }
 
     private static void Assert(bool condition, string message)

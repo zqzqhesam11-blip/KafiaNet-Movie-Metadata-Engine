@@ -80,3 +80,13 @@ The main Devices view is a flat Windows Forms grid with no expandable TreeGridVi
 The **Blocked** view contains ordinary blocked devices and offers **Allow** only. The **No Internet** view is the only place with a manual IPv4 entry. Added addresses must belong to the selected adapter's IPv4 subnet and cannot be the local PC or gateway. Permanent entries are saved separately and also included in the service's blocked-address policy.
 
 **Auto-block new devices** is enabled by default. Newly discovered clients are recorded in the blocked list unless they have previously been explicitly allowed. When the background network engine is stopped, those blocks are queued in the saved policy and become effective when the engine is started. Turn the checkbox off to stop auto-blocking future discoveries.
+
+## Per-device Internet speed limits
+
+The **Download Cap** and **Upload Cap** columns are enforced by the background packet-forwarding service, not only by the desktop window. Values are in KiB/s; **0 means unlimited**. Each direction has its own monotonic token bucket, so the configured rate is maintained independently of the device-list refresh timer. Limits are stored per IPv4 address in \`%ProgramData%\KafiaNet\SelfishNet\engine.cfg\` and remain active while the window is hidden or closed.
+
+## Automatic blocking without manual discovery
+
+While enforcement is enabled, the service learns clients from both ARP requests and ARP replies and schedules another subnet discovery sweep every 60 seconds. The service applies the auto-block policy in its own forwarding loop; it does not depend solely on the desktop window's discovery callback. Explicitly allowed IPv4 addresses are exempt. Blocking and rate limiting take priority over a per-device Spoof exemption because both require the packet forwarder to see that device's traffic.
+
+The enforcement scope remains IPv4 on the selected adapter's local Ethernet segment; it does not filter IPv6 or devices isolated on a different VLAN.

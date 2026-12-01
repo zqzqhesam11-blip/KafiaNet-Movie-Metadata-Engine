@@ -701,31 +701,21 @@ namespace SelfishNet
         {
             try
             {
-                if (e.ColumnIndex == 5 && e.RowIndex >= 0)
+                if ((e.ColumnIndex == 5 || e.ColumnIndex == 6) && e.RowIndex >= 0)
                 {
-                    IPAddress ipAddress = tools.getIpAddress(this.deviceGrid.Rows[e.RowIndex].Cells[1].Value.ToString());
-                    if (this.deviceGrid.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
+                    DataGridViewRow row = this.deviceGrid.Rows[e.RowIndex];
+                    if (row.Cells[1].Value != null)
                     {
-                        PC pCFromIP = this.pcs.getPCFromIP(ipAddress.GetAddressBytes());
-                        if (pCFromIP != null)
+                        IPAddress address;
+                        if (IPAddress.TryParse(row.Cells[1].Value.ToString(), out address))
                         {
-                            Monitor.Enter(pCFromIP);
-                            pCFromIP.CapDown = Convert.ToInt32(this.deviceGrid.Rows[e.RowIndex].Cells[5].Value) * 1024;
-                            Monitor.Exit(pCFromIP);
-                        }
-                    }
-                }
-                if (e.ColumnIndex == 6 && e.RowIndex >= 0)
-                {
-                    IPAddress pAddress = tools.getIpAddress(this.deviceGrid.Rows[e.RowIndex].Cells[1].Value.ToString());
-                    if (this.deviceGrid.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
-                    {
-                        PC num = this.pcs.getPCFromIP(pAddress.GetAddressBytes());
-                        if (num != null)
-                        {
-                            Monitor.Enter(num);
-                            num.CapUp = Convert.ToInt32(this.deviceGrid.Rows[e.RowIndex].Cells[6].Value) * 1024;
-                            Monitor.Exit(num);
+                            PC device = this.pcs.getPCFromIP(address.GetAddressBytes());
+                            if (device != null)
+                            {
+                                int downloadKbps = GetRateLimitKbps(row.Cells[5].Value);
+                                int uploadKbps = GetRateLimitKbps(row.Cells[6].Value);
+                                device.SetRateCaps(downloadKbps * 1024, uploadKbps * 1024);
+                            }
                         }
                     }
                 }
@@ -747,8 +737,9 @@ namespace SelfishNet
                         }
                     }
                 }
-                if ((e.ColumnIndex == 7 || e.ColumnIndex == 8) && e.RowIndex >= 0 &&
-                    !_loadingServiceDeviceState)
+                if ((e.ColumnIndex == 5 || e.ColumnIndex == 6 ||
+                    e.ColumnIndex == 7 || e.ColumnIndex == 8) &&
+                    e.RowIndex >= 0 && !_loadingServiceDeviceState)
                 {
                     // Forwarding and spoof state are applied by the background service.
                     PublishServiceConfiguration();
@@ -763,7 +754,7 @@ namespace SelfishNet
         {
             if (this.deviceGrid.CurrentCell != null &&
                 this.deviceGrid.IsCurrentCellDirty &&
-                this.deviceGrid.CurrentCell.ColumnIndex >= 7)
+                this.deviceGrid.CurrentCell.ColumnIndex >= 5)
             {
                 this.deviceGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
             }

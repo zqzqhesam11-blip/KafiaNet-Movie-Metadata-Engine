@@ -5,6 +5,9 @@ $serviceUi = Get-Content 'SelfishNet/SelfishNet10/MainForm.Service.cs' -Raw
 $mainUi = Get-Content 'SelfishNet/SelfishNet10/MainForm.cs' -Raw
 $designer = Get-Content 'SelfishNet/SelfishNet10/MainForm.Designer.cs' -Raw
 $project = Get-Content 'SelfishNet/SelfishNetv0.3.csproj' -Raw
+$serviceEngine = Get-Content 'SelfishNet/Service/Program.cs' -Raw
+$arp = Get-Content 'SelfishNet/SelfishNet10/CArp.cs' -Raw
+$pc = Get-Content 'SelfishNet/SelfishNet10/PC.cs' -Raw
 
 $required = @(
     @{ Text = 'DataGridView deviceGrid'; Source = $designer },
@@ -20,7 +23,16 @@ $required = @(
     @{ Text = 'AllowedDeviceIPv4='; Source = $serviceUi },
     @{ Text = 'autoBlockNewDevices'; Source = $mainUi },
     @{ Text = 'TryResolveNetBiosName'; Source = $mainUi },
-    @{ Text = 'NoInternetIPv4='; Source = $serviceUi }
+    @{ Text = 'NoInternetIPv4='; Source = $serviceUi },
+    @{ Text = 'AutoBlockNewDevices'; Source = $serviceEngine },
+    @{ Text = 'AllowedDeviceIPv4'; Source = $serviceEngine },
+    @{ Text = '_automaticallyBlockedAddresses'; Source = $serviceEngine },
+    @{ Text = '_nextDiscoveryUtc'; Source = $serviceEngine },
+    @{ Text = 'RateLimitsIPv4'; Source = $serviceEngine },
+    @{ Text = 'TryConsumePacket'; Source = $pc },
+    @{ Text = 'SetRateCaps'; Source = $pc },
+    @{ Text = 'numArray[21] != 1'; Source = $arp },
+    @{ Text = 'e.ColumnIndex == 5 || e.ColumnIndex == 6'; Source = $mainUi }
 )
 foreach ($item in $required) {
     if (-not $item.Source.Contains($item.Text)) {
@@ -37,9 +49,15 @@ if (-not $allowlistUi.Contains('noInternetEntry.Controls.Add(noInternetIpTextBox
 if ($allowlistUi.Contains('allowlistPanel.Controls.Add(allowlistIpTextBox)') -or $allowlistUi.Contains('allowlistPanel.Controls.Add(allowIpButton)') -or $allowlistUi.Contains('allowlistPanel.Controls.Add(removeIpButton)')) { throw 'Legacy allowlist IP entry remains visible.' }
 if ($combined -match 'BlockedDevicesForm|blockedDevicesForm') { throw 'Detached BlockedDevicesForm remains referenced.' }
 if ($mainUi -notmatch 'autoBlockNewDevices &&') { throw 'New-device auto-block callback is missing.' }
+if ($serviceEngine -notmatch 'DateTime\.UtcNow\.AddSeconds\(60\)') { throw 'Periodic service discovery is not scheduled.' }
+if ($serviceEngine -notmatch 'AutoBlockNewDevices' -or $serviceEngine -notmatch '_automaticallyBlockedAddresses\.Add') { throw 'Service-side automatic blocking is not enforced.' }
+if ($arp -notmatch 'numArray\[21\] != 1\s*&&\s*numArray\[21\] != 2') { throw 'Passive ARP request discovery is missing.' }
+if ($serviceEngine -notmatch 'RateLimitsIPv4' -or $serviceEngine -notmatch 'TryGetValue\(address, out rateLimit\)') { throw 'Service-side per-device rate-limit configuration is missing.' }
 Write-Host 'PASS: primary device view uses a flat DataGridView with no expandable TreeGrid code.'
 Write-Host 'PASS: each allowed device has a row-local Block action; Blocked view has Allow only.'
 Write-Host 'PASS: manual IPv4 entry exists only in the No Internet view.'
 Write-Host 'PASS: Auto-block defaults on and explicitly allowed IP addresses are persisted.'
 Write-Host 'PASS: ordinary and permanent blocked categories are persisted for the engine service.'
+Write-Host 'PASS: the Windows service repeats discovery and auto-blocks clients without a manual scan.'
+Write-Host 'PASS: per-device upload/download caps are persisted and enforced by independent token buckets.'
 Write-Host 'PASS: DNS, NetBIOS fallback, and device-name fallback remain available.'

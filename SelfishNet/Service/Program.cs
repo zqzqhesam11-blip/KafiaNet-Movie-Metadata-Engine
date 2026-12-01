@@ -3,6 +3,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -12,16 +13,26 @@ using System.Threading;
 
 namespace KafiaNet.SelfishNetService
 {
+    internal sealed class DeviceRateLimit
+    {
+        internal int DownloadKbps;
+        internal int UploadKbps;
+    }
+
     internal sealed class EngineConfiguration
     {
         internal bool Enabled;
         internal bool AllowlistEnabled;
+        internal bool AutoBlockNewDevices = true;
         internal string AdapterId = "";
         internal string LocalIPv4 = "";
         internal string GatewayIPv4 = "";
         internal readonly HashSet<string> AllowedIPv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        internal readonly HashSet<string> AllowedDeviceIPv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal readonly HashSet<string> BlockedIPv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal readonly HashSet<string> NoSpoofIPv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        internal readonly Dictionary<string, DeviceRateLimit> RateLimitsIPv4 =
+            new Dictionary<string, DeviceRateLimit>(StringComparer.OrdinalIgnoreCase);
 
         internal string NetworkKey
         {
@@ -32,10 +43,18 @@ namespace KafiaNet.SelfishNetService
         {
             get
             {
+                string rateLimits = string.Join(";",
+                    RateLimitsIPv4.OrderBy(x => x.Key, StringComparer.Ordinal)
+                        .Select(x => x.Key + ":" +
+                            x.Value.DownloadKbps.ToString(CultureInfo.InvariantCulture) + ":" +
+                            x.Value.UploadKbps.ToString(CultureInfo.InvariantCulture)));
                 return (AllowlistEnabled ? "1" : "0") + "|" +
+                    (AutoBlockNewDevices ? "1" : "0") + "|" +
                     string.Join(";", AllowedIPv4.OrderBy(x => x, StringComparer.Ordinal)) + "|" +
                     string.Join(";", BlockedIPv4.OrderBy(x => x, StringComparer.Ordinal)) + "|" +
-                    string.Join(";", NoSpoofIPv4.OrderBy(x => x, StringComparer.Ordinal));
+                    string.Join(";", NoSpoofIPv4.OrderBy(x => x, StringComparer.Ordinal)) + "|" +
+                    string.Join(";", AllowedDeviceIPv4.OrderBy(x => x, StringComparer.Ordinal)) + "|" +
+                    rateLimits;
             }
         }
 
@@ -72,13 +91,55 @@ namespace KafiaNet.SelfishNetService
             if (values.TryGetValue("AdapterId", out value)) result.AdapterId = value;
             if (values.TryGetValue("LocalIPv4", out value)) result.LocalIPv4 = value;
             if (values.TryGetValue("GatewayIPv4", out value)) result.GatewayIPv4 = value;
+            if (values.TryGetValue("AutoBlockNewDevices", out value))
+                result.AutoBlockNewDevices = value != "0";
             ReadAddresses(values, "AllowedIPv4", result.AllowedIPv4);
+            ReadAddresses(values, "AllowedDeviceIPv4", result.AllowedDeviceIPv4);
             ReadAddresses(values, "BlockedIPv4", result.BlockedIPv4);
             // The permanent category is also enforced as blocked, even if a writer
             // ever persists it separately from the combined BlockedIPv4 list.
             ReadAddresses(values, "NoInternetIPv4", result.BlockedIPv4);
             ReadAddresses(values, "NoSpoofIPv4", result.NoSpoofIPv4);
+            ReadRateLimits(values, "RateLimitsIPv4", result.RateLimitsIPv4);
             return result;
+        }
+
+        private static void ReadRateLimits(
+            Dictionary<string, string> values,
+            string key,
+            Dictionary<string, DeviceRateLimit> output)
+        {
+            string serialized;
+            if (!values.TryGetValue(key, out serialized) || string.IsNullOrWhiteSpace(serialized))
+                return;
+
+            foreach (string entry in serialized.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] fields = entry.Split(':');
+                if (fields.Length != 3)
+                    continue;
+
+                IPAddress address;
+                int downloadKbps;
+                int uploadKbps;
+                if (!IPAddress.TryParse(fields[0], out address) ||
+                    address.AddressFamily != AddressFamily.InterNetwork ||
+                    !string.Equals(address.ToString(), fields[0], StringComparison.Ordinal) ||
+                    !int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out downloadKbps) ||
+                    !int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out uploadKbps) ||
+                    downloadKbps < 0 || downloadKbps > 10000 ||
+                    uploadKbps < 0 || uploadKbps > 10000)
+                    continue;
+
+                if (downloadKbps == 0 && uploadKbps == 0)
+                    continue;
+
+                output[address.ToString()] = new DeviceRateLimit
+                {
+                    DownloadKbps = downloadKbps,
+                    UploadKbps = uploadKbps
+                };
+            }
         }
 
         private static void ReadAddresses(Dictionary<string, string> values, string key, HashSet<string> output)
@@ -128,13 +189,17 @@ namespace KafiaNet.SelfishNetService
         private readonly CArp _arp;
         private EngineConfiguration _configuration;
         private readonly HashSet<string> _currentlySpoofed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _automaticallyBlockedAddresses =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private DateTime _nextSpoofUtc = DateTime.MinValue;
         private DateTime _nextNetworkValidationUtc = DateTime.MinValue;
+        private DateTime _nextDiscoveryUtc;
         private bool _disposed;
 
         private NetworkEngine(NetworkInterface adapter, EngineConfiguration configuration)
         {
             _configuration = configuration;
+            _nextDiscoveryUtc = DateTime.UtcNow.AddSeconds(60);
             _arp = new CArp(adapter, _devices, ServiceLog.Write);
 
             IPAddress local = new IPAddress(_arp.localIP);
@@ -250,7 +315,7 @@ namespace KafiaNet.SelfishNetService
                 _configuration = configuration;
                 _arp.SetAccessPolicy(configuration.AllowlistEnabled,
                     configuration.AllowedIPv4.Select(IPAddress.Parse).ToArray());
-                ServiceLog.Write("Updated allowlist and per-device forwarding policy.");
+                ServiceLog.Write("Updated auto-block, device access, and bandwidth policy.");
             }
         }
 
@@ -259,20 +324,31 @@ namespace KafiaNet.SelfishNetService
             if (_disposed)
                 return;
 
-            if (DateTime.UtcNow >= _nextNetworkValidationUtc)
+            DateTime now = DateTime.UtcNow;
+            if (now >= _nextNetworkValidationUtc)
             {
                 NetworkInterface adapter = NetworkInterface.GetAllNetworkInterfaces()
                     .FirstOrDefault(x => string.Equals(x.Id, _configuration.AdapterId, StringComparison.OrdinalIgnoreCase));
                 if (adapter == null || adapter.OperationalStatus != OperationalStatus.Up)
                     throw new InvalidOperationException("The selected network adapter disconnected.");
                 ValidateExpectedNetwork(adapter, _configuration);
-                _nextNetworkValidationUtc = DateTime.UtcNow.AddSeconds(10);
+                _nextNetworkValidationUtc = now.AddSeconds(10);
             }
 
-            if (DateTime.UtcNow < _nextSpoofUtc)
+            // Continue to sweep for silent clients while also learning passive
+            // ARP requests/replies from devices as they appear on the LAN.
+            if (now >= _nextDiscoveryUtc)
+            {
+                _nextDiscoveryUtc = now.AddSeconds(60);
+                int discovery = _arp.startArpDiscovery();
+                if (discovery != 0)
+                    ServiceLog.Write("Periodic ARP discovery could not start. Error code: " + discovery);
+            }
+
+            if (now < _nextSpoofUtc)
                 return;
 
-            _nextSpoofUtc = DateTime.UtcNow.AddSeconds(4);
+            _nextSpoofUtc = now.AddSeconds(4);
             PC gateway = _devices.getRouter();
             if (gateway == null)
                 throw new InvalidOperationException("The gateway disappeared from ARP discovery.");
@@ -288,11 +364,34 @@ namespace KafiaNet.SelfishNetService
                     continue;
 
                 string address = device.ip.ToString();
-                bool blocked = _configuration.BlockedIPv4.Contains(address);
+                bool explicitlyAllowed = _configuration.AllowedDeviceIPv4.Contains(address);
+                if (explicitlyAllowed)
+                {
+                    _automaticallyBlockedAddresses.Remove(address);
+                }
+                else if (_configuration.AutoBlockNewDevices &&
+                    !_configuration.BlockedIPv4.Contains(address) &&
+                    _automaticallyBlockedAddresses.Add(address))
+                {
+                    ServiceLog.Write("Auto-blocked newly detected client " + address + ".");
+                }
+
+                bool blocked = _configuration.BlockedIPv4.Contains(address) ||
+                    _automaticallyBlockedAddresses.Contains(address);
+
+                DeviceRateLimit rateLimit;
+                bool hasRateLimit = _configuration.RateLimitsIPv4.TryGetValue(address, out rateLimit);
+                device.SetRateCaps(
+                    hasRateLimit ? rateLimit.DownloadKbps * 1024 : 0,
+                    hasRateLimit ? rateLimit.UploadKbps * 1024 : 0);
+
                 lock (device)
                     device.redirect = !blocked;
 
-                bool shouldSpoof = _configuration.AllowlistEnabled ||
+                // Blocking and bandwidth caps both require interception, so they
+                // override a per-device Spoof exemption.
+                bool shouldSpoof = blocked || hasRateLimit ||
+                    _configuration.AllowlistEnabled ||
                     !_configuration.NoSpoofIPv4.Contains(address);
 
                 if (shouldSpoof)

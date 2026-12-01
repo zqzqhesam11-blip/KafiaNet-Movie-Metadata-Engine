@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
 using System.Net;
 using System.ServiceProcess;
 using System.Text;
@@ -117,6 +118,49 @@ namespace SelfishNet
             return result;
         }
 
+        private Dictionary<string, int[]> ReadServiceRateLimits(
+            Dictionary<string, string> values,
+            bool preserve)
+        {
+            Dictionary<string, int[]> result =
+                new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+            string serialized;
+            if (!preserve || !values.TryGetValue("RateLimitsIPv4", out serialized) ||
+                string.IsNullOrWhiteSpace(serialized))
+                return result;
+
+            foreach (string entry in serialized.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] fields = entry.Split(':');
+                string normalized;
+                int downloadKbps;
+                int uploadKbps;
+                if (fields.Length != 3 || !TryNormalizeIpv4(fields[0], out normalized) ||
+                    !int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out downloadKbps) ||
+                    !int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out uploadKbps) ||
+                    downloadKbps < 0 || downloadKbps > 10000 ||
+                    uploadKbps < 0 || uploadKbps > 10000 ||
+                    (downloadKbps == 0 && uploadKbps == 0))
+                    continue;
+                result[normalized] = new int[] { downloadKbps, uploadKbps };
+            }
+            return result;
+        }
+
+        private static int GetRateLimitKbps(object value)
+        {
+            if (value == null)
+                return 0;
+            decimal numeric;
+            try { numeric = Convert.ToDecimal(value, CultureInfo.InvariantCulture); }
+            catch { return 0; }
+            if (numeric <= 0)
+                return 0;
+            if (numeric >= 10000)
+                return 10000;
+            return decimal.ToInt32(decimal.Truncate(numeric));
+        }
+
         private void RestoreServiceDeviceState(DataGridViewRow node, PC device)
         {
             if (node == null || (device != null && (device.isGateway || device.isLocalPc)))
@@ -134,10 +178,18 @@ namespace SelfishNet
 
                 HashSet<string> blocked = ReadServiceAddressSet(existing, "BlockedIPv4", true);
                 HashSet<string> noSpoof = ReadServiceAddressSet(existing, "NoSpoofIPv4", true);
+                Dictionary<string, int[]> rateLimits = ReadServiceRateLimits(existing, true);
+                int[] rate;
+                int downloadKbps = rateLimits.TryGetValue(address, out rate) ? rate[0] : 0;
+                int uploadKbps = rateLimits.TryGetValue(address, out rate) ? rate[1] : 0;
 
                 _loadingServiceDeviceState = true;
+                node.Cells[5].Value = downloadKbps;
+                node.Cells[6].Value = uploadKbps;
                 node.Cells[7].Value = blocked.Contains(address);
                 node.Cells[8].Value = !noSpoof.Contains(address);
+                if (device != null)
+                    device.SetRateCaps(downloadKbps * 1024, uploadKbps * 1024);
             }
             catch
             {
@@ -201,6 +253,7 @@ namespace SelfishNet
                 // Keep the original "do not spoof" exceptions without mixing them
                 // with the two user-facing blocked-device categories.
                 HashSet<string> noSpoof = ReadServiceAddressSet(existing, "NoSpoofIPv4", sameNetwork);
+                Dictionary<string, int[]> rateLimits = ReadServiceRateLimits(existing, sameNetwork);
                 if (deviceGrid != null && deviceGrid.Rows.Count > 0)
                 {
                     foreach (DataGridViewRow node in deviceGrid.Rows)
@@ -220,6 +273,13 @@ namespace SelfishNet
                             string.Equals(normalized, gatewayAddress, StringComparison.Ordinal))
                             continue;
 
+                        int downloadKbps = GetRateLimitKbps(node.Cells[5].Value);
+                        int uploadKbps = GetRateLimitKbps(node.Cells[6].Value);
+                        if (downloadKbps == 0 && uploadKbps == 0)
+                            rateLimits.Remove(normalized);
+                        else
+                            rateLimits[normalized] = new int[] { downloadKbps, uploadKbps };
+
                         noSpoof.Remove(normalized);
                         // The visible Spoof checkbox remains an advanced per-device exception.
                         if (node.Cells[8].Value != null && !Convert.ToBoolean(node.Cells[8].Value))
@@ -232,10 +292,20 @@ namespace SelfishNet
                 List<string> permanentSorted = new List<string>(permanent);
                 List<string> allowedSorted = new List<string>(allowed);
                 List<string> noSpoofSorted = new List<string>(noSpoof);
+                List<string> rateLimitAddresses = new List<string>(rateLimits.Keys);
+                List<string> rateLimitEntries = new List<string>();
                 blockedSorted.Sort(StringComparer.Ordinal);
                 permanentSorted.Sort(StringComparer.Ordinal);
                 allowedSorted.Sort(StringComparer.Ordinal);
                 noSpoofSorted.Sort(StringComparer.Ordinal);
+                rateLimitAddresses.Sort(StringComparer.Ordinal);
+                foreach (string address in rateLimitAddresses)
+                {
+                    int[] rate = rateLimits[address];
+                    rateLimitEntries.Add(address + ":" +
+                        rate[0].ToString(CultureInfo.InvariantCulture) + ":" +
+                        rate[1].ToString(CultureInfo.InvariantCulture));
+                }
 
                 List<string> lines = new List<string>();
                 lines.Add("Enabled=" + (enabled ? "1" : "0"));
@@ -249,6 +319,7 @@ namespace SelfishNet
                 lines.Add("BlockedIPv4=" + string.Join(";", blockedSorted.ToArray()));
                 lines.Add("NoInternetIPv4=" + string.Join(";", permanentSorted.ToArray()));
                 lines.Add("NoSpoofIPv4=" + string.Join(";", noSpoofSorted.ToArray()));
+                lines.Add("RateLimitsIPv4=" + string.Join(";", rateLimitEntries.ToArray()));
 
                 string directory = Path.GetDirectoryName(ServiceConfigurationPath);
                 Directory.CreateDirectory(directory);

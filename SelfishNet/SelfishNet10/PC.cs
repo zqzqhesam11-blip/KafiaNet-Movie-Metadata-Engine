@@ -1,39 +1,106 @@
 using System;
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 
 namespace SelfishNet
 {
-	public class PC
-	{
-		public IPAddress ip;
+    public class PC
+    {
+        public IPAddress ip;
+        public PhysicalAddress mac;
+        public string name;
+        public bool isGateway;
+        public bool isLocalPc;
+        public int CapDown { set; get; }
+        public int CapUp { set; get; }
+        public bool redirect;
+        public /* modopt(System.Runtime.CompilerServices.IsLong) */ int totalPacketSent;
+        public /* modopt(System.Runtime.CompilerServices.IsLong) */ int totalPacketReceived;
+        public int nbPacketSentSinceLastReset;
+        public int nbPacketReceivedSinceLastReset;
+        public /* modopt(System.Runtime.CompilerServices.IsBoxed), modopt(System.DateTime) */ ValueType timeSinceLastRarp;
 
-		public PhysicalAddress mac;
+        private double downloadTokensBytes = double.NaN;
+        private double uploadTokensBytes = double.NaN;
+        private long lastDownloadRefillTimestamp;
+        private long lastUploadRefillTimestamp;
 
-		public string name;
+        public PC()
+        {
+        }
 
-		public bool isGateway;
+        // Caps are in bytes per second. Zero means unlimited.
+        public void SetRateCaps(int downloadBytesPerSecond, int uploadBytesPerSecond)
+        {
+            downloadBytesPerSecond = Math.Max(0, downloadBytesPerSecond);
+            uploadBytesPerSecond = Math.Max(0, uploadBytesPerSecond);
+            lock (this)
+            {
+                if (CapDown != downloadBytesPerSecond)
+                {
+                    CapDown = downloadBytesPerSecond;
+                    downloadTokensBytes = double.NaN;
+                    lastDownloadRefillTimestamp = 0;
+                }
+                if (CapUp != uploadBytesPerSecond)
+                {
+                    CapUp = uploadBytesPerSecond;
+                    uploadTokensBytes = double.NaN;
+                    lastUploadRefillTimestamp = 0;
+                }
+            }
+        }
 
-		public bool isLocalPc;
+        public bool TryConsumePacket(bool download, int packetBytes)
+        {
+            if (packetBytes <= 0)
+                return true;
 
-		public int CapDown { set; get; }
+            lock (this)
+            {
+                int rate = download ? CapDown : CapUp;
+                if (rate <= 0)
+                    return true;
 
-		public int CapUp { set; get; }
+                long now = Stopwatch.GetTimestamp();
+                if (download)
+                    return TryConsume(ref downloadTokensBytes, ref lastDownloadRefillTimestamp,
+                        rate, packetBytes, now);
 
-		public bool redirect;
+                return TryConsume(ref uploadTokensBytes, ref lastUploadRefillTimestamp,
+                    rate, packetBytes, now);
+            }
+        }
 
-		public /* modopt(System.Runtime.CompilerServices.IsLong) */ int totalPacketSent;
+        private static bool TryConsume(
+            ref double tokens,
+            ref long lastTimestamp,
+            int bytesPerSecond,
+            int packetBytes,
+            long now)
+        {
+            double capacity = Math.Max((double)bytesPerSecond, (double)packetBytes);
+            if (lastTimestamp == 0 || double.IsNaN(tokens))
+            {
+                tokens = capacity;
+                lastTimestamp = now;
+            }
+            else
+            {
+                long elapsedTicks = now - lastTimestamp;
+                if (elapsedTicks > 0)
+                {
+                    double elapsedSeconds = (double)elapsedTicks / Stopwatch.Frequency;
+                    tokens = Math.Min(capacity, tokens + elapsedSeconds * bytesPerSecond);
+                    lastTimestamp = now;
+                }
+            }
 
-		public /* modopt(System.Runtime.CompilerServices.IsLong) */ int totalPacketReceived;
-
-		public int nbPacketSentSinceLastReset;
-
-		public int nbPacketReceivedSinceLastReset;
-
-		public /* modopt(System.Runtime.CompilerServices.IsBoxed), modopt(System.DateTime) */ ValueType timeSinceLastRarp;
-
-		public PC()
-		{
-		}
-	}
+            if (tokens + 0.000001d < packetBytes)
+                return false;
+            tokens -= packetBytes;
+            return true;
+        }
+    }
 }

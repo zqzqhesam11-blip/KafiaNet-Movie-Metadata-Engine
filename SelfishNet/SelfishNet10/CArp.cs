@@ -172,20 +172,33 @@ namespace SelfishNet
             isListeningArp = true;
             do
             {
-                if (pcaparp.pcapnet_next_ex(out packetHeader, out numArray) == 0)
+                if (pcaparp.pcapnet_next_ex(out packetHeader, out numArray) == 0 ||
+                    numArray == null || numArray.Length < 42)
                 {
                     continue;
                 }
+
+                if (numArray[12] != 8 || numArray[13] != 6 || numArray[20] != 0 ||
+                    (numArray[21] != 1 && numArray[21] != 2))
+                {
+                    continue;
+                }
+
                 byte[] numArray1 = new byte[6];
-                Array.Copy(numArray, 6, numArray1, 0, 6);
-                if (tools.areValuesEqual(numArray1, localMAC) || numArray[21].ToString().CompareTo("2") != 0)
-                {
-                    continue;
-                }
                 byte[] numArray2 = new byte[4];
                 byte[] numArray3 = new byte[6];
+                Array.Copy(numArray, 6, numArray1, 0, 6);
                 Array.Copy(numArray, 22, numArray3, 0, 6);
                 Array.Copy(numArray, 28, numArray2, 0, 4);
+
+                // Learn hosts from ARP requests as well as replies.
+                if (tools.areValuesEqual(numArray1, localMAC) ||
+                    tools.areValuesEqual(numArray3, localMAC) ||
+                    numArray2[0] == 0 || numArray2[0] >= 224 ||
+                    tools.areValuesEqual(numArray2, localIP))
+                {
+                    continue;
+                }
                 PC pC = new PC()
                 {
                     ip = new IPAddress(numArray2),
@@ -207,7 +220,7 @@ namespace SelfishNet
                 }
                 else
                 {
-                    routerMAC = numArray1;
+                    routerMAC = numArray3;
                     pC.isGateway = true;
                 }
                 pcList.addPcToList(pC);
@@ -443,8 +456,8 @@ namespace SelfishNet
                             {
                                 continue;
                             }
-                            int num = pCFromMac.CapUp;
-                            if (num != 0 && num <= pCFromMac.nbPacketSentSinceLastReset || !ShouldForward(pCFromMac))
+                            if (!ShouldForward(pCFromMac) ||
+                                !pCFromMac.TryConsumePacket(false, (int)packetHeader.caplen))
                             {
                                 continue;
                             }
@@ -463,8 +476,8 @@ namespace SelfishNet
                                 {
                                     continue;
                                 }
-                                int num1 = pCFromIP.CapDown;
-                                if (num1 != 0 && num1 <= pCFromIP.nbPacketReceivedSinceLastReset || !ShouldForward(pCFromIP))
+                                if (!ShouldForward(pCFromIP) ||
+                                    !pCFromIP.TryConsumePacket(true, (int)packetHeader.caplen))
                                 {
                                     continue;
                                 }
