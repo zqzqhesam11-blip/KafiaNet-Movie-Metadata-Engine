@@ -94,13 +94,16 @@ def main():
         # guard against copying a source into the same physical drive.
         usb_root = root / "USB"
         usb_root.mkdir()
-        original_splitdrive = __import__("os").path.splitdrive
+        import os
+        original_splitdrive = os.path.splitdrive
+        resolved_usb_root = str(usb_root.resolve(strict=True)).casefold().rstrip("\\\\/")
         def fake_splitdrive(path):
-            value = str(path).casefold()
-            if value.startswith(str(usb_root).casefold()):
+            value = str(path).casefold().rstrip("\\\\/")
+            if value == resolved_usb_root or value.startswith(
+                resolved_usb_root + os.sep.casefold()
+            ):
                 return ("U:", str(path))
             return original_splitdrive(path)
-        import os
         os.path.splitdrive = fake_splitdrive
         try:
             usb_plan = AppController._break_usb_copy_plan(mixed_plan, usb_root)
