@@ -3018,6 +3018,14 @@ class AppController(QObject):
         )
         label = str(part.get("label") or "ملفات اللعبة")
 
+        if is_usb_target:
+            previous_stats = getattr(operation.get("engine"), "copy_stats", {}) or {}
+            accumulated = operation.setdefault(
+                "_usb_copy_stats", {"copied_files": 0, "skipped_files": 0}
+            )
+            accumulated["copied_files"] += max(0, int(previous_stats.get("copied_files", 0)))
+            accumulated["skipped_files"] += max(0, int(previous_stats.get("skipped_files", 0)))
+
         engine = TransferEngine() if is_usb_target else ADBEngine()
         operation["engine"] = engine
         engine.progressChanged.connect(
@@ -3693,8 +3701,15 @@ class AppController(QObject):
             engine = operation.get("engine")
             stats_name = "copy_stats" if operation.get("target_type") == "usb_storage" else "pull_stats"
             stats = getattr(engine, stats_name, {}) if engine is not None else {}
-            operation["copied_files"] = max(0, int(stats.get("copied_files", 0)))
-            operation["skipped_files"] = max(0, int(stats.get("skipped_files", 0)))
+            accumulated = operation.get("_usb_copy_stats", {}) if operation.get("target_type") == "usb_storage" else {}
+            operation["copied_files"] = (
+                max(0, int(accumulated.get("copied_files", 0)))
+                + max(0, int(stats.get("copied_files", 0)))
+            )
+            operation["skipped_files"] = (
+                max(0, int(accumulated.get("skipped_files", 0)))
+                + max(0, int(stats.get("skipped_files", 0)))
+            )
 
         if (
             not success
