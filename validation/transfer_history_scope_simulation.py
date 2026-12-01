@@ -75,6 +75,8 @@ assert 'wrapMode: Text.NoWrap' in main_qml
 assert 'text: String(window.adbDevices.length)' not in main_qml
 
 # Enter submits the startup password, and the primary login control is identifiable/styled.
+assert 'height: Math.min(286, window.height - 32)' in main_qml
+assert 'anchors.margins: 20' in main_qml
 assert 'objectName: "startupPasswordField"' in main_qml
 assert 'onAccepted: startupPasswordDialog.submitStartupPassword()' in main_qml
 assert 'objectName: "startupPasswordLoginButton"' in main_qml

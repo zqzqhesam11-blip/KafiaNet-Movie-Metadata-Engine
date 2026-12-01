@@ -2741,7 +2741,7 @@ ApplicationWindow {
         closePolicy: Popup.NoAutoClose
         visible: true
         width: Math.min(400, window.width - 36)
-        height: 258
+        height: Math.min(286, window.height - 32)
         anchors.centerIn: parent
         standardButtons: Dialog.NoButton
 
@@ -2771,8 +2771,8 @@ ApplicationWindow {
 
         contentItem: ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 24
-            spacing: 14
+            anchors.margins: 20
+            spacing: 12
             Rectangle {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.preferredWidth: 42
