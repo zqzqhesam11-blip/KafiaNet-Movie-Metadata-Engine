@@ -3054,7 +3054,7 @@ def test_paths_and_ui():
     assert "مسح سجل النقل" not in history_qml
     assert "appController.getSuccessfulPhones()" not in history_qml
     assert 'id: periodSelector' in history_qml
-    assert 'model: ["كل الفترات", "اليوم", "أمس", "آخر شهرين", "مخصص"]' in history_qml
+    assert 'model: ["كل الفترات", "اليوم", "أمس", "آخر 7 أيام", "آخر شهرين", "مخصص"]' in history_qml
     assert 'property string periodMode: "today"' in history_qml
     assert 'root.periodMode === "all"' in history_qml
     assert "function isGameCardHistoryEntry(entry)" in history_qml
