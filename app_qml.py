@@ -664,6 +664,7 @@ class AppController(QObject):
     destinationChanged = Signal(str)
     adbDevicesChanged = Signal(list)
     wirelessPairingChanged = Signal(dict)
+    legacyAdbWifiChanged = Signal(dict)
     adbDiscoveryCompleted = Signal(list)
     transferHistoryChanged = Signal(list)
     transferSummaryChanged = Signal(dict)
@@ -854,6 +855,17 @@ class AppController(QObject):
             "qr_url": "",
             "service_name": "",
             "device_serial": "",
+        }
+
+        # Legacy ADB-over-TCP is opt-in only: no transport changes occur during
+        # normal USB/Wi-Fi discovery or until the user clicks the dedicated button.
+        self._legacy_adb_wifi_lock = threading.RLock()
+        self._legacy_adb_wifi_thread = None
+        self._legacy_adb_wifi_state = {
+            "status": "idle",
+            "message": "حدد هاتف Android ثم اختر تفعيل الاتصال للأجهزة القديمة.",
+            "device_serial": "",
+            "ip": "",
         }
 
         self._last_adb_devices = []
@@ -2795,6 +2807,7 @@ class AppController(QObject):
         for serial, item in self._device_info.items():
             qml_devices.append({
                 "serial": serial,
+                "physicalId": str(item.get("physical_id") or ""),
                 "model": str(item.get("display_name") or item.get("name") or item.get("model") or serial),
                 "name": str(item.get("display_name") or item.get("name") or item.get("model") or serial),
                 "type": item.get("type", "android"),
@@ -3867,6 +3880,158 @@ class AppController(QObject):
         if operation.get("engine") is not None:
             operation["engine"] = None
 
+    def _get_legacy_adb_wifi_state(self):
+        with self._legacy_adb_wifi_lock:
+            return dict(self._legacy_adb_wifi_state)
+
+    def _set_legacy_adb_wifi_state(self, status, message, **updates):
+        with self._legacy_adb_wifi_lock:
+            state = dict(self._legacy_adb_wifi_state)
+            state.update(updates)
+            state["status"] = str(status)
+            state["message"] = str(message)
+            self._legacy_adb_wifi_state = state
+        self.legacyAdbWifiChanged.emit(dict(state))
+        return state
+
+    @Slot(result="QVariantMap")
+    def getLegacyAdbWifiState(self):
+        return self._get_legacy_adb_wifi_state()
+
+    @Slot(result="QVariantMap")
+    def startLegacyAdbWifiForSelectedDevice(self):
+        """Run legacy ADB-over-TCP setup only after an explicit user action."""
+        serial = str(self.selected_device or "").strip()
+        if not serial:
+            return self._set_legacy_adb_wifi_state(
+                "error",
+                "حدد هاتف Android أولاً من قائمة الأجهزة.",
+                device_serial="",
+                ip="",
+            )
+
+        info = self._device_info.get(serial, {})
+        if info.get("type") == "usb_storage":
+            return self._set_legacy_adb_wifi_state(
+                "error",
+                "هذا الخيار مخصص لهواتف Android وليس لفلاشات USB.",
+                device_serial=serial,
+                ip="",
+            )
+
+        operation = self._active_operations.get(serial)
+        if operation is not None and not operation.get("completed", False):
+            return self._set_legacy_adb_wifi_state(
+                "error",
+                "لا يمكن تغيير اتصال الهاتف أثناء تنفيذ عملية نقل. انتظر انتهاءها ثم أعد المحاولة.",
+                device_serial=serial,
+                ip="",
+            )
+
+        with self._legacy_adb_wifi_lock:
+            if (
+                self._legacy_adb_wifi_thread is not None
+                and self._legacy_adb_wifi_thread.is_alive()
+            ):
+                return dict(self._legacy_adb_wifi_state)
+
+            state = self._set_legacy_adb_wifi_state(
+                "starting",
+                "يجري فحص الهاتف المحدد وتجهيز اتصال ADB عبر Wi-Fi. لا تفصل الكابل الآن.",
+                device_serial=serial,
+                ip="",
+            )
+            physical_id = str(info.get("physical_id") or "").strip()
+            worker = threading.Thread(
+                target=self._legacy_adb_wifi_worker,
+                args=(serial, physical_id),
+                name="CN-PlayHub-Legacy-ADB-WiFi",
+                daemon=True,
+            )
+            self._legacy_adb_wifi_thread = worker
+            worker.start()
+            return state
+
+    def _legacy_adb_wifi_worker(self, old_serial, expected_physical_id):
+        try:
+            self._set_legacy_adb_wifi_state(
+                "checking",
+                "يتم الآن فحص إصدار Android وعنوان Wi-Fi للهاتف المحدد...",
+                device_serial=old_serial,
+                ip="",
+            )
+            result = self.adb_engine.enable_legacy_adb_wifi(old_serial)
+            if not result.get("ok"):
+                self._set_legacy_adb_wifi_state(
+                    "error",
+                    str(result.get("message") or "تعذر تفعيل اتصال ADB عبر Wi-Fi."),
+                    device_serial=old_serial,
+                    ip=str(result.get("ip") or ""),
+                    android_sdk=result.get("android_sdk"),
+                )
+                return
+
+            endpoint = str(result.get("serial") or "").strip()
+            if not endpoint:
+                raise RuntimeError("لم يُرجع محرك ADB عنوان اتصال الهاتف بعد التهيئة.")
+
+            self._set_legacy_adb_wifi_state(
+                "connecting",
+                "تم تفعيل وضع TCP/IP؛ يجري التحقق من ظهور الهاتف بالاتصال اللاسلكي...",
+                device_serial=endpoint,
+                ip=str(result.get("ip") or ""),
+                android_sdk=result.get("android_sdk"),
+            )
+            devices = self.adb_engine.get_devices()
+            connected = next(
+                (
+                    item for item in devices
+                    if str(item.get("serial") or "") == endpoint
+                ),
+                None,
+            )
+            if connected is None:
+                raise RuntimeError(
+                    "نجح أمر ADB، لكن الهاتف لم يظهر ضمن الأجهزة المتصلة بعد إعادة الاكتشاف."
+                )
+
+            actual_physical_id = str(connected.get("physical_id") or "").strip()
+            if (
+                expected_physical_id
+                and actual_physical_id
+                and expected_physical_id.casefold() != actual_physical_id.casefold()
+            ):
+                raise RuntimeError(
+                    "تغيّرت هوية الهاتف أثناء التحويل؛ أوقفت تحديث التحديد لتجنب اختيار جهاز آخر."
+                )
+
+            # The UI/controller remaps the selected serial by physical_id when
+            # the USB transport is replaced by IP:5555.
+            self.adbDiscoveryCompleted.emit(devices)
+            self._set_legacy_adb_wifi_state(
+                "connected",
+                str(result.get("message") or "الهاتف جاهز للاتصال عبر Wi-Fi. يمكنك فصل الكابل."),
+                device_serial=endpoint,
+                ip=str(result.get("ip") or ""),
+                android_sdk=result.get("android_sdk"),
+            )
+        except Exception as exc:
+            print(
+                "LEGACY ADB WIFI ACTIVATION FAILED:",
+                type(exc).__name__,
+                str(exc),
+            )
+            self._set_legacy_adb_wifi_state(
+                "error",
+                "تعذر تفعيل الاتصال عبر Wi-Fi: " + str(exc),
+                device_serial=old_serial,
+                ip="",
+            )
+        finally:
+            with self._legacy_adb_wifi_lock:
+                if self._legacy_adb_wifi_thread is threading.current_thread():
+                    self._legacy_adb_wifi_thread = None
+
     def _get_wireless_pairing_state(self):
         with self._wireless_pairing_state_lock:
             return dict(self._wireless_pairing_state)
@@ -4246,6 +4411,55 @@ class AppController(QObject):
             for item in (devices or [])
             if str(item.get("type") or "android") != "usb_storage"
         ]
+
+        # A USB serial becomes IP:5555 after the explicit legacy Wi-Fi setup.
+        # Keep the user's current selection attached to the same physical phone.
+        previous_info = self._device_info
+        incoming_by_physical_id = {}
+        for item in android_devices:
+            physical_id = str(item.get("physical_id") or "").strip().casefold()
+            if physical_id:
+                incoming_by_physical_id.setdefault(physical_id, []).append(
+                    str(item.get("serial") or "")
+                )
+
+        remapped_selection = []
+        for old_serial in self.selected_devices:
+            old_item = previous_info.get(old_serial, {})
+            physical_id = str(old_item.get("physical_id") or "").strip().casefold()
+            candidates = incoming_by_physical_id.get(physical_id, []) if physical_id else []
+            replacement = next(
+                (candidate for candidate in candidates if candidate),
+                "",
+            )
+            candidate_serial = replacement or old_serial
+            if any(
+                str(item.get("serial") or "") == candidate_serial
+                for item in android_devices
+            ) and candidate_serial not in remapped_selection:
+                remapped_selection.append(candidate_serial)
+
+        old_selected_device = self.selected_device
+        old_selected_info = previous_info.get(old_selected_device, {})
+        selected_physical_id = str(
+            old_selected_info.get("physical_id") or ""
+        ).strip().casefold()
+        selected_candidates = (
+            incoming_by_physical_id.get(selected_physical_id, [])
+            if selected_physical_id else []
+        )
+        if selected_candidates:
+            self.selected_device = next(
+                (candidate for candidate in selected_candidates if candidate),
+                old_selected_device,
+            )
+        elif any(
+            str(item.get("serial") or "") == old_selected_device
+            for item in android_devices
+        ):
+            self.selected_device = old_selected_device
+        self.selected_devices = remapped_selection
+
         preferred_serials = set(self.selected_devices)
         if self.selected_device:
             preferred_serials.add(self.selected_device)
@@ -4332,6 +4546,7 @@ class AppController(QObject):
             serial = str(item.get("serial") or "")
             qml_devices.append({
                 "serial": serial,
+                "physicalId": str(item.get("physical_id") or ""),
                 "model": item.get("display_name", serial),
                 "name": item.get("display_name", serial),
                 "type": item.get("type", "android"),
