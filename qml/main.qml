@@ -49,6 +49,16 @@ ApplicationWindow {
     property string wirelessPairingQrUrl: ""
     property string wirelessPairingMessage: "جاهز لإضافة هاتف Android عبر QR."
     property string wirelessPairingStatus: "idle"
+    property string legacyAdbWifiMessage: "حدد هاتف Android ثم اضغط تفعيل الاتصال للأجهزة القديمة."
+    property string legacyAdbWifiStatus: "idle"
+
+    function updateLegacyAdbWifiState(state) {
+        var value = state || {}
+        window.legacyAdbWifiMessage = String(
+            value.message || "بانتظار تهيئة اتصال الهاتف."
+        )
+        window.legacyAdbWifiStatus = String(value.status || "idle")
+    }
 
     function updateWirelessPairingState(state) {
         var value = state || {}
@@ -1465,6 +1475,8 @@ ApplicationWindow {
     Component.onCompleted: {
         window.refreshDashboardGameCount()
         window.refreshDailyTransferCount()
+        if (appController && appController.getLegacyAdbWifiState)
+            window.updateLegacyAdbWifiState(appController.getLegacyAdbWifiState())
         if (appController && appController.getSourceState) {
             var sourceState = appController.getSourceState()
             window.activeSource = sourceState.source || "WIRELESS"
@@ -1568,19 +1580,47 @@ ApplicationWindow {
 
         function onAdbDevicesChanged(devices) {
             console.log("COPY TARGETS FROM PYTHON:", devices || [])
-            window.adbDevices = devices || []
-            window.selectedAdbSerials = window.selectedAdbSerials.filter(
-                function(serial) {
-                    return window.adbDevices.some(function(device) {
-                        return device.serial === serial
-                    })
+            var previousDevices = window.adbDevices || []
+            var incomingDevices = devices || []
+            var remappedSelection = []
+
+            for (var i = 0; i < window.selectedAdbSerials.length; ++i) {
+                var previousSerial = window.selectedAdbSerials[i]
+                var exactMatch = incomingDevices.some(function(device) {
+                    return device.serial === previousSerial
+                })
+                if (exactMatch) {
+                    remappedSelection.push(previousSerial)
+                    continue
                 }
-            )
+
+                var previousDevice = previousDevices.find(function(device) {
+                    return device.serial === previousSerial
+                })
+                var physicalId = previousDevice
+                                 ? String(previousDevice.physicalId || "").toLowerCase()
+                                 : ""
+                if (!physicalId)
+                    continue
+
+                var replacement = incomingDevices.find(function(device) {
+                    return String(device.physicalId || "").toLowerCase() === physicalId
+                })
+                if (replacement && remappedSelection.indexOf(replacement.serial) === -1)
+                    remappedSelection.push(replacement.serial)
+            }
+
+            window.adbDevices = incomingDevices
+            window.selectedAdbSerials = remappedSelection
             window.updateAdbDeviceStatus()
         }
 
         function onWirelessPairingChanged(state) {
             window.updateWirelessPairingState(state)
+        }
+
+        function onLegacyAdbWifiChanged(state) {
+            window.updateLegacyAdbWifiState(state)
         }
 
     }
@@ -2250,6 +2290,51 @@ ApplicationWindow {
         }
     }
 
+    Dialog {
+        id: legacyAdbWifiDialog
+        objectName: "legacyAdbWifiDialog"
+        modal: true
+        focus: true
+        title: "تفعيل اتصال Wi-Fi للأجهزة القديمة"
+        width: Math.min(440, window.width - 40)
+        height: 220
+        x: Math.max(20, (window.width - width) / 2)
+        y: Math.max(20, (window.height - height) / 2)
+        standardButtons: Dialog.Ok
+
+        background: Rectangle {
+            color: "#111722"
+            radius: 14
+            border.width: 1
+            border.color: "#26768A"
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            Text {
+                Layout.fillWidth: true
+                text: "يتم تنفيذ التهيئة للهاتف المحدد فقط، ولا يتغير اتصال أي هاتف آخر. أبقِ كابل USB موصولاً حتى يؤكد البرنامج نجاح الاتصال."
+                color: "#DCE4F0"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: window.legacyAdbWifiMessage
+                color: window.legacyAdbWifiStatus === "connected"
+                       ? "#42D995"
+                       : window.legacyAdbWifiStatus === "error"
+                         ? "#FF8A8A" : "#B9C3D2"
+                font.pixelSize: 13
+                font.bold: true
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+            }
+        }
+    }
+
     Popup {
         id: adbDevicePopup
 
@@ -2279,18 +2364,75 @@ ApplicationWindow {
                 font.bold: true
             }
 
-            Button {
-                objectName: "wirelessPairingButton"
+            RowLayout {
                 width: parent.width
-                height: 38
-                text: "إضافة هاتف لاسلكيًا عبر QR"
-                onClicked: {
-                    if (!appController)
-                        return
-                    window.updateWirelessPairingState(
-                        appController.startWirelessPairing()
-                    )
-                    wirelessPairingDialog.open()
+                spacing: 8
+
+                Button {
+                    id: wirelessPairingButton
+                    objectName: "wirelessPairingButton"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    height: 38
+                    text: "إضافة عبر QR"
+                    contentItem: Text {
+                        text: wirelessPairingButton.text
+                        color: wirelessPairingButton.enabled ? "#FFFFFF" : "#7D8796"
+                        font.pixelSize: 11
+                        font.bold: true
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                        leftPadding: 4
+                        rightPadding: 4
+                    }
+                    onClicked: {
+                        if (!appController)
+                            return
+                        window.updateWirelessPairingState(
+                            appController.startWirelessPairing()
+                        )
+                        wirelessPairingDialog.open()
+                    }
+                }
+
+                Button {
+                    id: legacyAdbWifiButton
+                    objectName: "legacyAdbWifiButton"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    height: 38
+                    text: "تفعيل Wi-Fi للأجهزة القديمة"
+                    enabled: window.selectedAdbSerials.some(function(serial) {
+                        return window.adbDevices.some(function(device) {
+                            return device.serial === serial
+                                   && device.type !== "usb_storage"
+                                   && !Boolean(device.busy)
+                        })
+                    })
+                    ToolTip.visible: hovered
+                    ToolTip.text: "يعمل عند الضغط فقط للهاتف المحدد، ويتطلب USB في أول تهيئة."
+                    contentItem: Text {
+                        text: legacyAdbWifiButton.text
+                        color: legacyAdbWifiButton.enabled ? "#FFFFFF" : "#7D8796"
+                        font.pixelSize: 10
+                        font.bold: true
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                        leftPadding: 3
+                        rightPadding: 3
+                    }
+                    onClicked: {
+                        if (!appController)
+                            return
+                        window.updateLegacyAdbWifiState(
+                            appController.startLegacyAdbWifiForSelectedDevice()
+                        )
+                        legacyAdbWifiDialog.open()
+                    }
                 }
             }
 
@@ -2306,12 +2448,13 @@ ApplicationWindow {
                     height: 42
                     padding: 8
                     spacing: 8
+                    clip: true
                     text: (modelData.type === "usb_storage"
                           ? "💾 " + modelData.model + " — "
                             + modelData.units + " وحدات محسوبة ("
                             + modelData.billingValue + ") — متاح: "
                             + modelData.freeText
-                          : "📱 " + modelData.model + " / " + modelData.serial)
+                          : "📱 " + modelData.model)
                           + (modelData.busy ? " — قيد النسخ" : "")
                     enabled: !Boolean(modelData.busy)
                     checked: window.selectedAdbSerials.indexOf(
@@ -2355,7 +2498,11 @@ ApplicationWindow {
                         leftPadding: deviceSelectionCheckBox.indicator.width
                                      + deviceSelectionCheckBox.spacing
                         rightPadding: 8
+                        width: parent.width
                         elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                        maximumLineCount: 1
+                        clip: true
                     }
 
                     background: Rectangle {
@@ -2385,10 +2532,13 @@ ApplicationWindow {
                 }
             }
 
-            Row {
-                spacing: 8
+            RowLayout {
+                width: parent.width
+                spacing: 6
 
                 Button {
+                    Layout.preferredWidth: 90
+                    Layout.minimumWidth: 78
                     text: "تحديد الكل"
                     onClicked: {
                         var selected = []
@@ -2406,6 +2556,8 @@ ApplicationWindow {
                 }
 
                 Button {
+                    Layout.preferredWidth: 82
+                    Layout.minimumWidth: 72
                     text: "مسح الكل"
                     onClicked: {
                         var keepBusy = []
@@ -2422,10 +2574,17 @@ ApplicationWindow {
                 }
 
                 Text {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     text: window.deviceUnitsForSerials(window.selectedAdbSerials)
-                          + " وحدات محسوبة (" + window.selectedAdbSerials.length + " وسائط)"
+                          + " وحدة محسوبة (" + window.selectedAdbSerials.length + " وسائط)"
                     color: "#B9C3D2"
-                    anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: 10
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideLeft
+                    wrapMode: Text.NoWrap
+                    clip: true
                 }
             }
         }
