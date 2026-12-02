@@ -1389,9 +1389,41 @@ class AppController(QObject):
             return False
         return bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(source))))
 
+    @Slot(str, result=bool)
+    def hasDiscoveredAndroidFolders(self, source_path):
+        """Return whether a discovered game folder contains a safe data/obb subtree."""
+        try:
+            source_root = Path(self.source_root).resolve()
+            source = Path(str(source_path or "")).resolve(strict=True)
+            source.relative_to(source_root)
+            if source == source_root or not source.is_dir():
+                raise ValueError("Invalid discovered source.")
+        except (OSError, RuntimeError, ValueError, TypeError):
+            return False
+
+        for child_name in ("data", "obb"):
+            child = self._find_case_insensitive_child_directory(source, child_name)
+            if child is None:
+                continue
+            try:
+                resolved = child.resolve(strict=True)
+                resolved.relative_to(source)
+                if resolved.is_dir():
+                    return True
+            except (OSError, RuntimeError, ValueError):
+                # Do not advertise an Android data tree whose real path escapes
+                # the selected game's own folder.
+                continue
+        return False
+
+    @Slot(str, str, result=bool)
     @Slot(str, str, str, result=bool)
-    def copyDiscoveredFolder(self, source_path, game_name, android_destination):
-        """Copy a discovered folder to selected USB devices or an explicit Android path."""
+    def copyDiscoveredFolder(self, source_path, game_name, android_destination=""):
+        """Copy discovered data/obb trees to their package-specific Android roots.
+
+        A third argument retains the manual destination path for ordinary
+        discovered folders that do not contain Android data/obb directories.
+        """
         name = str(game_name or "").strip()
         if not name or name in (".", "..") or "/" in name or "\\" in name:
             self.messageChanged.emit("اسم المجلد غير صالح.")
@@ -1403,7 +1435,7 @@ class AppController(QObject):
             source.relative_to(source_root)
             if source == source_root or not source.is_dir() or source.name != name:
                 raise ValueError("Source/name mismatch.")
-        except (OSError, ValueError, TypeError):
+        except (OSError, RuntimeError, ValueError, TypeError):
             self.messageChanged.emit("مجلد اللعبة غير موجود داخل مصدر الألعاب الحالي.")
             return False
 
@@ -1414,30 +1446,98 @@ class AppController(QObject):
             self._reject_operation("حدد هاتفًا أو فلاشة قبل نسخ المجلد المكتشف.")
             return False
 
-        remote_destination = str(android_destination or "").strip().replace("\\", "/")
         android_targets = [
             serial for serial in target_serials
             if self._device_info.get(serial, {}).get("type") != "usb_storage"
         ]
+        copy_parts = []
+        target_package = ""
+        remote_destination = str(android_destination or "").strip().replace("\\", "/")
+        auto_android_tree = False
+
         if android_targets:
-            unsafe_characters = any(
-                ord(character) < 32
-                or character in {chr(34), chr(39), chr(96), "$", ";", "&", "|", "<", ">", "*", "?"}
-                for character in remote_destination
-            )
-            remote_parts = remote_destination.rstrip("/").split("/")
-            if (
-                not remote_destination.startswith("/sdcard/")
-                or len(remote_parts) < 3
-                or any(part in ("", ".", "..") for part in remote_parts[1:])
-                or unsafe_characters
+            discovered_parts = []
+            for child_name, destination_root, label in (
+                ("data", "/sdcard/Android/data/", "بيانات اللعبة"),
+                ("obb", "/sdcard/Android/obb/", "ملفات OBB"),
             ):
-                self.messageChanged.emit(
-                    "أدخل وجهة Android صريحة تبدأ بـ /sdcard/ ولا تحتوي على . أو .. "
-                    "أو رموز غير مسموحة."
+                child_folder = self._find_case_insensitive_child_directory(
+                    source, child_name
                 )
-                return False
-            remote_destination = remote_destination.rstrip("/") + "/"
+                if child_folder is None:
+                    continue
+                try:
+                    child_folder = child_folder.resolve(strict=True)
+                    child_folder.relative_to(source)
+                    if not child_folder.is_dir():
+                        raise ValueError("Not a directory.")
+                except (OSError, RuntimeError, ValueError):
+                    self.messageChanged.emit(
+                        "مجلد " + child_name + " يخرج عن مجلد اللعبة أو ليس مجلدًا صالحًا: "
+                        + str(child_folder)
+                    )
+                    return False
+                discovered_parts.append((child_name, child_folder, destination_root, label))
+
+            if discovered_parts:
+                # The APK/XAPK metadata is the only accepted source of the app ID.
+                # Never derive a package ID from the card name or folder name.
+                target_package = self._discovered_folder_package_id(name)
+                if not target_package:
+                    return False
+
+                for child_name, child_folder, destination_root, label in discovered_parts:
+                    package_child = self._find_case_insensitive_child_directory(
+                        child_folder, target_package
+                    )
+                    if package_child is not None:
+                        try:
+                            package_child = package_child.resolve(strict=True)
+                            package_child.relative_to(child_folder)
+                            if not package_child.is_dir():
+                                raise ValueError("Not a directory.")
+                        except (OSError, RuntimeError, ValueError):
+                            self.messageChanged.emit(
+                                "مجلد الحزمة داخل " + child_name
+                                + " غير صالح أو خارج مجلد المصدر."
+                            )
+                            return False
+                        child_folder = package_child
+
+                    copy_parts.append({
+                        "source": str(child_folder),
+                        "destination": destination_root + target_package + "/",
+                        "label": label,
+                    })
+
+                if not copy_parts:
+                    self.messageChanged.emit(
+                        "لم يتم العثور على مجلد data أو obb صالح داخل: " + str(source)
+                    )
+                    return False
+                remote_destination = copy_parts[0]["destination"]
+                auto_android_tree = True
+            else:
+                # Keep the old manual-path workflow for ordinary discovered
+                # folders that do not contain Android data/obb subdirectories.
+                unsafe_characters = any(
+                    ord(character) < 32
+                    or character in {chr(34), chr(39), chr(96), "$", ";", "&", "|", "<", ">", "*", "?"}
+                    for character in remote_destination
+                )
+                remote_parts = remote_destination.rstrip("/").split("/")
+                if (
+                    not remote_destination.startswith("/sdcard/")
+                    or len(remote_parts) < 3
+                    or any(part in ("", ".", "..") for part in remote_parts[1:])
+                    or unsafe_characters
+                ):
+                    self.messageChanged.emit(
+                        "أدخل وجهة Android صريحة تبدأ بـ /sdcard/ ولا تحتوي على . أو .. "
+                        "أو رموز غير مسموحة."
+                    )
+                    return False
+                remote_destination = remote_destination.rstrip("/") + "/"
 
         live_usb = {}
         if any(
@@ -1483,9 +1583,20 @@ class AppController(QObject):
                         "المصدر والفلاشة على نفس وحدة التخزين؛ اختر مصدرًا من قرص آخر."
                     )
                     continue
+                operation_source = str(source)
                 destination = target_root / "CN PlayHub" / name
+                operation_parts = []
+                phase = "local_usb_copy"
             else:
-                destination = remote_destination
+                operation_parts = list(copy_parts)
+                operation_source = (
+                    str(operation_parts[0]["source"]) if operation_parts else str(source)
+                )
+                destination = (
+                    str(operation_parts[0]["destination"])
+                    if operation_parts else remote_destination
+                )
+                phase = "adb_direct"
 
             operation = {
                 "serial": serial,
@@ -1498,11 +1609,17 @@ class AppController(QObject):
                 "game": name,
                 "game_version": "",
                 "kind": "copy",
-                "source": str(source),
+                "source": operation_source,
                 "destination": str(destination),
+                "copy_parts": operation_parts,
+                "copy_part_index": 0,
                 "status": "جاري التجهيز",
                 "percent": 0,
-                "operation": "جاري تجهيز المجلد المكتشف للنسخ",
+                "operation": (
+                    "نسخ مجلدي data وobb إلى وجهتهما في Android"
+                    if auto_android_tree and target_type != "usb_storage"
+                    else "جاري تجهيز المجلد المكتشف للنسخ"
+                ),
                 "speed": "--",
                 "eta": "--",
                 "error": "",
@@ -1512,9 +1629,9 @@ class AppController(QObject):
                 "history_excluded": True,
                 "source_label": self._source_label(),
                 "source_root": str(source_root),
-                "target_package": "",
+                "target_package": target_package if target_type != "usb_storage" else "",
                 "shizuku_fallback_attempted": False,
-                "phase": "local_usb_copy" if target_type == "usb_storage" else "adb_direct",
+                "phase": phase,
             }
             self._start_operation(operation)
             started += 1
@@ -1523,7 +1640,11 @@ class AppController(QObject):
             self._reject_operation("لم يبدأ النسخ؛ تحقق من اتصال الجهاز أو انشغال العملية.")
             return False
 
-        self.messageChanged.emit("بدأ نسخ المجلد المكتشف: " + name)
+        self.messageChanged.emit(
+            "بدأ النسخ التلقائي إلى Android/data وAndroid/obb: " + name
+            if auto_android_tree
+            else "بدأ نسخ المجلد المكتشف: " + name
+        )
         return True
 
     @Slot(result=bool)

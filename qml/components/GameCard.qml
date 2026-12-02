@@ -320,7 +320,10 @@ Item {
                             height: 36 * root.cardScale
                             onClicked: {
                                 if (root.isCustom) {
-                                    root.openCustomCopyDialog()
+                                    if (appController.hasDiscoveredAndroidFolders(root.sourcePath))
+                                        appController.copyDiscoveredFolder(root.sourcePath, root.gameName)
+                                    else
+                                        root.openCustomCopyDialog()
                                     return
                                 }
                                 if (root.hasVersions && !root.selectedVersion) {

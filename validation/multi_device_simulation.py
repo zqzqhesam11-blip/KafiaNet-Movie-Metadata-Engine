@@ -3015,6 +3015,100 @@ def test_dashboard_discovers_new_source_folders_without_duplicate_known_cards():
         assert discovered[0]["sourceExists"] is True
 
 
+
+def test_discovered_folder_copy_routes_data_and_obb_to_package_roots():
+    import zipfile
+
+    controller = make_controller()
+    package_id = "com.example.discovered"
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        controller.source_root = root
+        game = root / "لعبة تلقائية"
+        data_package = game / "Data" / package_id
+        obb_package = game / "OBB" / package_id
+        (data_package / "files").mkdir(parents=True)
+        obb_package.mkdir(parents=True)
+        (data_package / "files" / "asset.dat").write_bytes(b"data")
+        (obb_package / "main.1.example.obb").write_bytes(b"obb")
+
+        xapk = game / "game.xapk"
+        with zipfile.ZipFile(xapk, "w") as archive:
+            archive.writestr(
+                "manifest.json",
+                json.dumps({"package_name": package_id}),
+            )
+
+        controller._device_info["SERIAL_A"] = {
+            "serial": "SERIAL_A",
+            "type": "android",
+            "model": "Samsung A",
+            "name": "Samsung A",
+            "display_name": "Samsung A",
+        }
+        controller.selected_devices = ["SERIAL_A"]
+        controller.selected_device = "SERIAL_A"
+
+        assert controller.hasDiscoveredAndroidFolders(str(game)) is True
+        # This two-argument call is the automatic path: no destination prompt
+        # or manually entered Android path is involved.
+        assert controller.copyDiscoveredFolder(str(game), game.name) is True
+
+        operation = controller._active_operations["SERIAL_A"]
+        assert operation["target_package"] == package_id
+        assert operation["copy_parts"] == [
+            {
+                "source": str(data_package.resolve()),
+                "destination": "/sdcard/Android/data/" + package_id + "/",
+                "label": "بيانات اللعبة",
+            },
+            {
+                "source": str(obb_package.resolve()),
+                "destination": "/sdcard/Android/obb/" + package_id + "/",
+                "label": "ملفات OBB",
+            },
+        ]
+        assert operation["source"] == str(data_package.resolve())
+        assert operation["destination"] == "/sdcard/Android/data/" + package_id + "/"
+        assert engine_for("SERIAL_A").calls == [
+            (
+                "push",
+                "SERIAL_A",
+                str(data_package.resolve()),
+                "/sdcard/Android/data/" + package_id + "/",
+            )
+        ]
+
+
+def test_discovered_folder_without_android_subfolders_keeps_manual_destination():
+    controller = make_controller()
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        game = root / "مجلد عادي"
+        game.mkdir()
+        (game / "readme.txt").write_text("files", encoding="utf-8")
+        controller.source_root = root
+        controller._device_info["SERIAL_A"] = {
+            "serial": "SERIAL_A",
+            "type": "android",
+            "model": "Samsung A",
+            "name": "Samsung A",
+            "display_name": "Samsung A",
+        }
+        controller.selected_devices = ["SERIAL_A"]
+        controller.selected_device = "SERIAL_A"
+
+        assert controller.hasDiscoveredAndroidFolders(str(game)) is False
+        assert controller.copyDiscoveredFolder(
+            str(game), game.name, "/sdcard/Download/Game/"
+        ) is True
+        operation = controller._active_operations["SERIAL_A"]
+        assert operation["copy_parts"] == []
+        assert operation["source"] == str(game.resolve())
+        assert operation["destination"] == "/sdcard/Download/Game/"
+
+
+
 def test_discovered_folder_package_ids_are_resolved_without_guessing():
     import zipfile
 
@@ -3259,6 +3353,7 @@ def test_paths_and_ui():
     assert "نسخ المجلد المكتشف" not in card_qml
     assert "appController.openDashboardFolder(root.sourcePath)" not in card_qml
     assert "appController.copyDiscoveredFolder(" in card_qml
+    assert "appController.hasDiscoveredAndroidFolders(root.sourcePath)" in card_qml
     assert "visible: !root.isCustom" not in card_qml
     assert "visible: root.isCustom" not in card_qml
     assert "if (root.isCustom)" in card_qml
@@ -3836,6 +3931,8 @@ def run_once():
     test_windows_task_manager_policy_is_scoped_and_restored()
     test_dashboard_discovers_new_source_folders_without_duplicate_known_cards()
     test_discovered_folder_package_ids_are_resolved_without_guessing()
+    test_discovered_folder_copy_routes_data_and_obb_to_package_roots()
+    test_discovered_folder_without_android_subfolders_keeps_manual_destination()
     test_paths_and_ui()
 
 
