@@ -11,6 +11,7 @@ Item {
     property bool isCustom: false
     property bool hasVersions: !isCustom && (gameName === "eFootball" || gameName === "Grand Theft Auto")
     property string selectedVersion: ""
+    property real cardScale: Math.max(0.72, Math.min(1.0, root.width / 245))
 
     function openCustomCopyDialog() {
         var safeName = root.gameName.replace(/[\\/]/g, "_")
@@ -40,7 +41,7 @@ Item {
 
         anchors.fill: parent
 
-        radius: 22
+        radius: 22 * root.cardScale
 
         color: "#151927"
 
@@ -63,7 +64,7 @@ Item {
             Text {
                 anchors.centerIn: parent
                 text: "🎮"
-                font.pixelSize: 76
+                font.pixelSize: 76 * root.cardScale
                 opacity: 0.7
             }
         }
@@ -114,16 +115,16 @@ Item {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
 
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            anchors.bottomMargin: 16
+            anchors.leftMargin: 18 * root.cardScale
+            anchors.rightMargin: 18 * root.cardScale
+            anchors.bottomMargin: 16 * root.cardScale
 
             objectName: "gameCardNameLabel"
             text: root.gameName
 
             color: "white"
 
-            font.pixelSize: 20
+            font.pixelSize: 20 * root.cardScale
             font.bold: true
             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
 
@@ -147,7 +148,7 @@ Item {
         Rectangle {
             anchors.fill: parent
 
-            radius: 22
+            radius: 22 * root.cardScale
 
             color: "#E6111522"
 
@@ -164,24 +165,24 @@ Item {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
 
-                anchors.margins: 20
+                anchors.margins: 20 * root.cardScale
 
-                spacing: 8
+                spacing: 8 * root.cardScale
 
                 Text {
                     text: root.gameName
                     width: parent.width
                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                     color: "white"
-                    font.pixelSize: 18
+                    font.pixelSize: 18 * root.cardScale
                     font.bold: true
                 }
 
                 Rectangle {
-                    width: 45
-                    height: 3
+                    width: 45 * root.cardScale
+                    height: 3 * root.cardScale
 
-                    radius: 2
+                    radius: 2 * root.cardScale
 
                     color: root.gameColor
                 }
@@ -191,7 +192,7 @@ Item {
 
                     color: "#D0D5E0"
 
-                    font.pixelSize: 12
+                    font.pixelSize: 12 * root.cardScale
 
                     elide: Text.ElideRight
 
@@ -203,7 +204,7 @@ Item {
 
                     color: root.gameColor
 
-                    font.pixelSize: 13
+                    font.pixelSize: 13 * root.cardScale
                     font.bold: true
                 }
 
@@ -212,25 +213,25 @@ Item {
 
                     color: "#B8BDCA"
 
-                    font.pixelSize: 12
+                    font.pixelSize: 12 * root.cardScale
                 }
 
                 Rectangle {
                     visible: root.hasVersions
                     width: parent.width
-                    height: 34
-                    radius: 10
+                    height: 34 * root.cardScale
+                    radius: 10 * root.cardScale
                     color: "#182C39"
                     border.width: 1
                     border.color: root.gameColor
                     Text {
                         anchors.fill: parent
-                        anchors.margins: 7
+                        anchors.margins: 7 * root.cardScale
                         text: root.selectedVersion.length > 0
                               ? "الإصدار المختار: " + root.selectedVersion
                               : "اضغط البطاقة لاختيار الإصدار"
                         color: "#E7F8FF"
-                        font.pixelSize: 11
+                        font.pixelSize: 11 * root.cardScale
                         font.bold: true
                         elide: Text.ElideLeft
                         verticalAlignment: Text.AlignVCenter
@@ -240,16 +241,16 @@ Item {
 
                 Column {
                     width: parent.width
-                    spacing: 7
+                    spacing: 7 * root.cardScale
                     visible: true
 
                     Row {
                         width: parent.width
-                        spacing: 7
+                        spacing: 7 * root.cardScale
 
                         Button {
-                            width: (parent.width - 7) / 2
-                            height: 36
+                            width: (parent.width - 7 * root.cardScale) / 2
+                            height: 36 * root.cardScale
 
 
                             onClicked: {
@@ -270,7 +271,7 @@ Item {
                             contentItem: Text {
                                 text: "تثبيت"
                                 color: "white"
-                                font.pixelSize: 13
+                                font.pixelSize: 13 * root.cardScale
                                 font.bold: true
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
@@ -278,8 +279,8 @@ Item {
                         }
 
                         Button {
-                            width: (parent.width - 7) / 2
-                            height: 36
+                            width: (parent.width - 7 * root.cardScale) / 2
+                            height: 36 * root.cardScale
 
 
                             onClicked: {
@@ -302,7 +303,7 @@ Item {
                             contentItem: Text {
                                 text: "فتح اللعبة"
                                 color: "white"
-                                font.pixelSize: 12
+                                font.pixelSize: 12 * root.cardScale
                                 font.bold: true
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
@@ -312,11 +313,11 @@ Item {
 
                     Row {
                         width: parent.width
-                        spacing: 7
+                        spacing: 7 * root.cardScale
 
                         Button {
-                            width: (parent.width - 7) / 2
-                            height: 36
+                            width: (parent.width - 7 * root.cardScale) / 2
+                            height: 36 * root.cardScale
                             onClicked: {
                                 if (root.isCustom) {
                                     root.openCustomCopyDialog()
@@ -339,7 +340,7 @@ Item {
                             contentItem: Text {
                                 text: "نسخ"
                                 color: "white"
-                                font.pixelSize: 13
+                                font.pixelSize: 13 * root.cardScale
                                 font.bold: true
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
@@ -347,8 +348,8 @@ Item {
                         }
 
                         Button {
-                            width: (parent.width - 7) / 2
-                            height: 36
+                            width: (parent.width - 7 * root.cardScale) / 2
+                            height: 36 * root.cardScale
                             onClicked: {
                                 if (root.hasVersions && !root.selectedVersion) {
                                     root.showVersionPicker()
@@ -367,7 +368,7 @@ Item {
                             contentItem: Text {
                                 text: "إزالة التثبيت"
                                 color: "#FFC0C7"
-                                font.pixelSize: 11
+                                font.pixelSize: 11 * root.cardScale
                                 font.bold: true
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
@@ -377,7 +378,7 @@ Item {
 
                     Button {
                         width: parent.width
-                        height: 36
+                        height: 36 * root.cardScale
                         onClicked: {
                             if (root.hasVersions && !root.selectedVersion) {
                                 root.showVersionPicker()

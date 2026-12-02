@@ -131,6 +131,12 @@ ApplicationWindow {
     property var transferDevices: []
     property bool transferPanelDismissed: false
     property bool transferPanelCollapsed: false
+    // Scales floating UI with the application client area while preserving
+    // the normal 1500x900 appearance.
+    property real compactUiScale: Math.max(
+        0.72,
+        Math.min(1.0, Math.min(window.width / 1500, window.height / 900))
+    )
     property bool transferCompletedCountVisible: true
 
     // Full-screen guard is an application-level kiosk-style lock.
@@ -845,7 +851,7 @@ ApplicationWindow {
                                 ComboBox {
                                     id: pubgSourceSizeSelector
                                     width: parent.width
-                                    height: 30
+                                    height: 34
                                     model: ["كامل", "متوسط", "منخفض"]
                                     currentIndex: window.pubgSourceSize === "Medium"
                                                   ? 1
@@ -856,21 +862,106 @@ ApplicationWindow {
                                         appController.setPubgSourceSize(values[index])
                                     }
 
+                                    indicator: Text {
+                                        x: pubgSourceSizeSelector.width - width - 11
+                                        y: (pubgSourceSizeSelector.height - height) / 2
+                                        text: pubgSourceSizeSelector.popup.visible ? "⌃" : "⌄"
+                                        color: "#67D9EA"
+                                        font.pixelSize: 16
+                                        font.bold: true
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+
                                     background: Rectangle {
-                                        radius: 7
-                                        color: "#151C29"
+                                        radius: 10
+                                        color: pubgSourceSizeSelector.pressed
+                                               ? "#1B2B3D" : "#111C2B"
                                         border.width: 1
-                                        border.color: "#2B3A50"
+                                        border.color: pubgSourceSizeSelector.popup.visible
+                                                      ? "#29B7D1" : "#344A63"
+                                        gradient: Gradient {
+                                            GradientStop { position: 0.0; color: "#19283B" }
+                                            GradientStop { position: 1.0; color: "#101925" }
+                                        }
                                     }
 
                                     contentItem: Text {
                                         text: pubgSourceSizeSelector.displayText
-                                        color: "#F0F5FC"
-                                        font.pixelSize: 11
+                                        color: "#F3F7FC"
+                                        font.pixelSize: 12
                                         font.bold: true
                                         verticalAlignment: Text.AlignVCenter
-                                        horizontalAlignment: Text.AlignHCenter
-                                        rightPadding: 18
+                                        horizontalAlignment: Text.AlignRight
+                                        leftPadding: 12
+                                        rightPadding: 34
+                                        elide: Text.ElideRight
+                                    }
+
+                                    delegate: ItemDelegate {
+                                        width: pubgSourceSizeSelector.width
+                                        height: 40
+                                        highlighted: pubgSourceSizeSelector.highlightedIndex === index
+
+                                        contentItem: Row {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 11
+                                            anchors.rightMargin: 11
+                                            spacing: 9
+
+                                            Text {
+                                                width: 18
+                                                height: parent.height
+                                                text: pubgSourceSizeSelector.currentIndex === index ? "✓" : ""
+                                                color: "#52D6E8"
+                                                font.pixelSize: 13
+                                                font.bold: true
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+
+                                            Text {
+                                                width: parent.width - 27
+                                                height: parent.height
+                                                text: modelData
+                                                color: pubgSourceSizeSelector.currentIndex === index
+                                                       ? "#FFFFFF" : "#C7D2E2"
+                                                font.pixelSize: 12
+                                                font.bold: pubgSourceSizeSelector.currentIndex === index
+                                                horizontalAlignment: Text.AlignRight
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+
+                                        background: Rectangle {
+                                            radius: 8
+                                            color: parent.highlighted ? "#1B3C4A"
+                                                   : parent.pressed ? "#213044" : "transparent"
+                                            border.width: parent.highlighted ? 1 : 0
+                                            border.color: "#2CAFC7"
+                                        }
+                                    }
+
+                                    popup: Popup {
+                                        y: pubgSourceSizeSelector.height + 5
+                                        width: pubgSourceSizeSelector.width
+                                        implicitHeight: contentItem.implicitHeight + 12
+                                        padding: 6
+
+                                        background: Rectangle {
+                                            radius: 12
+                                            color: "#0D1521"
+                                            border.width: 1
+                                            border.color: "#2B5369"
+                                        }
+
+                                        contentItem: ListView {
+                                            clip: true
+                                            implicitHeight: contentHeight
+                                            model: pubgSourceSizeSelector.popup.visible
+                                                   ? pubgSourceSizeSelector.delegateModel : null
+                                            currentIndex: pubgSourceSizeSelector.highlightedIndex
+                                            spacing: 3
+                                            boundsBehavior: Flickable.StopAtBounds
+                                        }
                                     }
                                 }
                             }
@@ -1661,9 +1752,7 @@ ApplicationWindow {
         id: transferPanel
         objectName: "transferPanel"
 
-        visible: window.transferDevices.length > 0
-                 && !window.transferPanelDismissed
-                 && window.visibility !== Window.Minimized
+        visible: window.transferDevices.length > 0 && !window.transferPanelDismissed
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.rightMargin: 16
@@ -1677,6 +1766,8 @@ ApplicationWindow {
         border.width: 1
         border.color: window.operationBusy ? "#00AFCF" : "#2A3445"
         z: 20
+        scale: window.compactUiScale
+        transformOrigin: Item.BottomRight
 
         Column {
             anchors.fill: parent

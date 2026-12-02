@@ -54,10 +54,22 @@ Item {
                 width: parent.width
                 columns: width >= 1250 ? 4 : width >= 850 ? 3 : 2
                 spacing: 22
+                property real responsiveCardScale: Math.max(
+                    0.72, Math.min(1.0, root.width / 1260)
+                )
+                property real cardWidth: Math.max(
+                    150,
+                    Math.min(
+                        245 * responsiveCardScale,
+                        (width - spacing * (columns - 1)) / columns
+                    )
+                )
 
                 Repeater {
                     model: root.games
                     delegate: GameCard {
+                        width: grid.cardWidth
+                        height: width * 310 / 245
                         gameName: String(modelData.name || "")
                         imageSource: String(modelData.imageSource || "")
                         gameColor: String(modelData.color || "#00D9FF")

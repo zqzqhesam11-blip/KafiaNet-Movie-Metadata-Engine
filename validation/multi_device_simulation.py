@@ -3171,6 +3171,11 @@ def test_paths_and_ui():
     assert "ScrollBar.AsNeeded" in history_qml
     assert "Layout.minimumHeight: 260" in history_qml
     game_card_qml = Path("qml/components/GameCard.qml").read_text(encoding="utf-8")
+    dashboard_qml = Path("qml/pages/Dashboard.qml").read_text(encoding="utf-8")
+    assert "property real responsiveCardScale" in dashboard_qml
+    assert "width: grid.cardWidth" in dashboard_qml
+    assert "property real cardScale" in game_card_qml
+    assert "font.pixelSize: 20 * root.cardScale" in game_card_qml
     assert "versionPicker" in game_card_qml
     assert "GridView" in game_card_qml
     assert "appController.getGameVersions(root.gameName)" in game_card_qml
@@ -3599,7 +3604,12 @@ def test_paths_and_ui():
     assert "text: deviceSelectionCheckBox.text" in qml
     assert 'deviceSelectionCheckBox.checked' in qml
     assert "enabled: !Boolean(modelData.busy) || checked" in qml
-    assert "window.visibility !== Window.Minimized" in qml
+    assert "window.visibility !== Window.Minimized" not in qml
+    assert "scale: window.compactUiScale" in qml
+    assert "transformOrigin: Item.BottomRight" in qml
+    assert "delegate: ItemDelegate" in qml
+    assert "popup: Popup" in qml
+    assert "pubgSourceSizeSelector.delegateModel" in qml
     assert "window.selectedAdbSerials = []" in qml
     assert '"#FFFFFF"' in qml
     assert '"#DCE4F0"' in qml
