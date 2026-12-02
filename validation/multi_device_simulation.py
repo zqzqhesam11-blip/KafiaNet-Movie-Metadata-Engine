@@ -1767,22 +1767,21 @@ def test_zero_selection(controller):
     assert "تحديد هاتف" in rejected[1]
 
 
-def test_busy_phone_stays_selected_until_transfer_finishes():
+def test_busy_phone_can_be_deselected_without_interrupting_transfer():
     controller = make_controller()
-    controller._device_info["SERIAL_A"] = {
-        "serial": "SERIAL_A",
-        "type": "android",
-        "model": "Samsung A",
-        "name": "Samsung A",
-        "display_name": "Samsung A",
-    }
-    controller._device_info["SERIAL_B"] = {
-        "serial": "SERIAL_B",
-        "type": "android",
-        "model": "Samsung B",
-        "name": "Samsung B",
-        "display_name": "Samsung B",
-    }
+    for serial, model in (
+        ("SERIAL_A", "Samsung A"),
+        ("SERIAL_B", "Samsung B"),
+        ("SERIAL_C", "Samsung C"),
+    ):
+        controller._device_info[serial] = {
+            "serial": serial,
+            "type": "android",
+            "model": model,
+            "name": model,
+            "display_name": model,
+        }
+
     controller.selected_devices = ["SERIAL_A"]
     controller.selected_device = "SERIAL_A"
     device_models = []
@@ -1792,30 +1791,59 @@ def test_busy_phone_stays_selected_until_transfer_finishes():
         dict(rows(["SERIAL_A"])[0], source="src", destination="dst")
     )
     assert controller.selected_devices == ["SERIAL_A"]
-    assert controller.selected_device == "SERIAL_A"
     assert next(row for row in device_models[-1] if row["serial"] == "SERIAL_A")["busy"] is True
 
-    # A stale/bulk-clear update cannot unselect the active phone.
-    controller.setADBDeviceSelection([])
-    assert controller.selected_devices == ["SERIAL_A"]
-    assert controller.selected_device == "SERIAL_A"
-
-    # A different phone already busy cannot be newly selected.
-    controller._start_operation(
-        dict(rows(["SERIAL_B"])[0], source="src", destination="dst")
-    )
-    controller.setADBDeviceSelection(["SERIAL_B"])
-    assert controller.selected_devices == ["SERIAL_A"]
-
-    engine_for("SERIAL_A").finish(True, "copy complete")
-    assert controller.selected_devices == ["SERIAL_A"]
-    assert controller.selected_device == "SERIAL_A"
-    assert next(row for row in device_models[-1] if row["serial"] == "SERIAL_A")["busy"] is False
-
-    # Once the operation is finished, the user can deselect it normally.
+    # Deselecting a busy phone changes only the next-operation selection.
+    # The running transfer keeps its own serial and remains active.
     controller.setADBDeviceSelection([])
     assert controller.selected_devices == []
     assert controller.selected_device == ""
+    assert "SERIAL_A" in controller._active_operations
+    assert not controller._active_operations["SERIAL_A"].get("completed", False)
+    assert next(row for row in device_models[-1] if row["serial"] == "SERIAL_A")["busy"] is True
+
+    # An idle second phone can be selected and used while the first copy runs.
+    controller.setADBDeviceSelection(["SERIAL_B"])
+    assert controller.selected_devices == ["SERIAL_B"]
+    assert controller.selected_device == "SERIAL_B"
+    assert not controller._active_operations["SERIAL_A"].get("completed", False)
+
+    controller._start_operation(
+        dict(rows(["SERIAL_B"])[0], source="src", destination="dst")
+    )
+    assert set(controller._active_operations) == {"SERIAL_A", "SERIAL_B"}
+    assert engine_for("SERIAL_A").calls[-1][1] == "SERIAL_A"
+    assert engine_for("SERIAL_B").calls[-1][1] == "SERIAL_B"
+
+    # A different phone that is already busy cannot be newly selected.
+    controller._start_operation(
+        dict(rows(["SERIAL_C"])[0], source="src", destination="dst")
+    )
+    controller.setADBDeviceSelection(["SERIAL_B", "SERIAL_C"])
+    assert controller.selected_devices == ["SERIAL_B"]
+    assert controller.selected_device == "SERIAL_B"
+
+    # Clear all can remove a currently busy phone from the next-operation
+    # selection without cancelling any running operation.
+    controller.setADBDeviceSelection([])
+    assert controller.selected_devices == []
+    assert controller.selected_device == ""
+    assert all(
+        not controller._active_operations[serial].get("completed", False)
+        for serial in ("SERIAL_A", "SERIAL_B", "SERIAL_C")
+    )
+
+    for serial in ("SERIAL_A", "SERIAL_B", "SERIAL_C"):
+        engine_for(serial).finish(True, "copy complete")
+    assert controller.selected_devices == []
+    assert controller.selected_device == ""
+    for serial in ("SERIAL_A", "SERIAL_B", "SERIAL_C"):
+        assert next(row for row in device_models[-1] if row["serial"] == serial)["busy"] is False
+
+    # Completed phones can be selected again for a later copy.
+    controller.setADBDeviceSelection(["SERIAL_A", "SERIAL_B"])
+    assert controller.selected_devices == ["SERIAL_A", "SERIAL_B"]
+
 
 
 def test_independent_operations(controller):
@@ -3570,6 +3598,8 @@ def test_paths_and_ui():
     assert "id: deviceSelectionCheckBox" in qml
     assert "text: deviceSelectionCheckBox.text" in qml
     assert 'deviceSelectionCheckBox.checked' in qml
+    assert "enabled: !Boolean(modelData.busy) || checked" in qml
+    assert "window.visibility !== Window.Minimized" in qml
     assert '"#FFFFFF"' in qml
     assert '"#DCE4F0"' in qml
     assert '? "#153545"' in qml
@@ -3776,7 +3806,7 @@ def run_once():
     test_adb_game_close_is_silent_and_package_scoped()
     test_custom_source_keeps_game_specific_phone_destination(make_controller())
     test_busy_serial_and_idle_serial(make_controller())
-    test_busy_phone_stays_selected_until_transfer_finishes()
+    test_busy_phone_can_be_deselected_without_interrupting_transfer()
     test_adb_source_arguments_and_progress_offset()
     test_failure_cancel_and_completion_isolation(make_controller())
     test_install_operations(make_controller())

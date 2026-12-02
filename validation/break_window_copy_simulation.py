@@ -159,7 +159,7 @@ def main():
         assert "function clearSelection()" in break_qml
         assert 'text: "↶ رجوع (آخر عنصر)"' in break_qml
         assert 'text: "مسح الكل"' in break_qml
-        assert "enabled: !Boolean(modelData.busy)" in main_qml
+        assert "enabled: !Boolean(modelData.busy) || checked" in main_qml
 
         # Separate Explorer drops accumulate in order and retain earlier folders.
         first_drop = AppController._inspect_break_media_drop_paths([

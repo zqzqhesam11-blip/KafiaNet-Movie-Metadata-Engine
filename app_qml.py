@@ -2820,9 +2820,9 @@ class AppController(QObject):
             serial for serial, operation in self._active_operations.items()
             if not operation.get("completed", False)
         }
-        # Keep an already-selected target selected while its transfer is active.
-        # The QML checkbox is disabled by the busy flag; disconnected devices
-        # are the only devices removed from the saved selection.
+        # Selection is independent of in-flight operations: the active operation
+        # retains its target serial in _active_operations even when the user
+        # deselects that phone to prepare the next transfer.
         self.selected_devices = [
             serial for serial in self.selected_devices
             if serial in self._device_info
@@ -4681,12 +4681,6 @@ class AppController(QObject):
                 and (device not in busy or device in previously_selected)
                 and device not in selected
             ):
-                selected.append(device)
-
-        # Keep an active target selected even if a stale/bulk-clear UI update
-        # omits it. New busy targets are still rejected above.
-        for device in self.selected_devices:
-            if device in known and device in busy and device not in selected:
                 selected.append(device)
 
         self.selected_devices = selected

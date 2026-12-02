@@ -1661,7 +1661,9 @@ ApplicationWindow {
         id: transferPanel
         objectName: "transferPanel"
 
-        visible: window.transferDevices.length > 0 && !window.transferPanelDismissed
+        visible: window.transferDevices.length > 0
+                 && !window.transferPanelDismissed
+                 && window.visibility !== Window.Minimized
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.rightMargin: 16
@@ -2479,8 +2481,9 @@ ApplicationWindow {
                     spacing: 7
                     clip: true
                     text: String(modelData.name || modelData.model || "Android")
-                    enabled: !Boolean(modelData.busy)
                     checked: window.selectedAdbSerials.indexOf(modelData.serial) !== -1
+                    // A busy phone can be unchecked, but cannot be newly selected.
+                    enabled: !Boolean(modelData.busy) || checked
                     ToolTip.visible: hovered
                     ToolTip.text: deviceSelectionCheckBox.text
                     indicator: Rectangle {
@@ -2609,15 +2612,10 @@ ApplicationWindow {
                         border.color: "#624350"
                     }
                     onClicked: {
-                        var keepBusy = []
-                        for (var i = 0; i < window.adbDevices.length; i++) {
-                            var serial = window.adbDevices[i].serial
-                            if (Boolean(window.adbDevices[i].busy)
-                                    && window.selectedAdbSerials.indexOf(serial) !== -1)
-                                keepBusy.push(serial)
-                        }
-                        window.selectedAdbSerials = keepBusy
-                        appController.setADBDeviceSelection(keepBusy)
+                        // Active transfers retain their own target snapshots;
+                        // clearing this list only prepares the next transfer.
+                        window.selectedAdbSerials = []
+                        appController.setADBDeviceSelection([])
                         window.updateAdbDeviceStatus()
                     }
                 }
