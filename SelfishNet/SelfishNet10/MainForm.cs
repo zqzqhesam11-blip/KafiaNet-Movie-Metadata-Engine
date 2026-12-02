@@ -418,45 +418,81 @@ namespace SelfishNet
 
         public void NicIsSelected(NetworkInterface nic)
         {
-            pcs = new PcList();
-            pcs.SetCallBackOnNewPC(CallbackOnNewPC);
-            pcs.SetCallBackOnPCRemove(callbackOnPCRemove);
-            nicNet = nic;
-            deviceListsLoaded = false;
-            blockedDeviceIPv4.Clear();
-            noInternetDeviceIPv4.Clear();
-            /* modopt(System.Runtime.CompilerServices.IsConst) */
-            CArp cArp = new CArp(nic, this.pcs);
-            this.cArp = cArp;
-            this.UpdateEngineAccessPolicy();
-            cArp.startArpListener();
-            this.cArp.findMacRouter();
-            PC pC = new PC()
+            IPAddress localIPv4;
+            IPAddress gatewayIPv4;
+            if (!CAdapter.TryGetIPv4NetworkDetails(nic, out localIPv4, out gatewayIPv4))
+                throw new InvalidOperationException("The selected adapter is not active or has no usable IPv4 gateway.");
+
+            PcList selectedPcs = new PcList();
+            selectedPcs.SetCallBackOnNewPC(CallbackOnNewPC);
+            selectedPcs.SetCallBackOnPCRemove(callbackOnPCRemove);
+
+            CArp selectedArp = null;
+            try
             {
-                ip = new IPAddress(this.cArp.localIP),
-                mac = new PhysicalAddress(this.cArp.localMAC),
-                CapDown = 0,
-                CapUp = 0,
-                isLocalPc = true,
-                name = "",
-                nbPacketReceivedSinceLastReset = 0,
-                nbPacketSentSinceLastReset = 0,
-                redirect = false,
-                timeSinceLastRarp = DateTime.Now,
-                totalPacketReceived = 0,
-                totalPacketSent = 0,
-                isGateway = false
-            };
-            this.pcs.addPcToList(pC);
-            this.timer2.Interval = 5000;
-            this.timer2.Start();
-                        cArp.startArpDiscovery();
-            SaveSelectedAdapter(nic);
-            PublishServiceConfiguration();
-            RestoreServiceButtonState();
-            if (_startHiddenOnLaunch && UnlockHotkeyRegistered)
+                selectedArp = new CArp(nic, selectedPcs);
+                if (selectedArp.localIP == null || selectedArp.netmask == null ||
+                    selectedArp.routerIP == null || selectedArp.routerIP.Length != 4)
+                    throw new InvalidOperationException("The selected adapter did not provide a complete IPv4 address, mask, and gateway.");
+
+                pcs = selectedPcs;
+                nicNet = nic;
+                cArp = selectedArp;
+                deviceListsLoaded = false;
+                blockedDeviceIPv4.Clear();
+                noInternetDeviceIPv4.Clear();
+                UpdateEngineAccessPolicy();
+
+                int listenerResult = selectedArp.startArpListener();
+                if (listenerResult != 0)
+                    throw new InvalidOperationException(
+                        "The selected adapter could not open its ARP listener (code " +
+                        listenerResult + "). Check Npcap and adapter permissions.");
+
+                selectedArp.findMacRouter();
+
+                PC localPc = new PC()
+                {
+                    ip = new IPAddress(selectedArp.localIP),
+                    mac = new PhysicalAddress(selectedArp.localMAC),
+                    CapDown = 0,
+                    CapUp = 0,
+                    isLocalPc = true,
+                    name = "",
+                    nbPacketReceivedSinceLastReset = 0,
+                    nbPacketSentSinceLastReset = 0,
+                    redirect = false,
+                    timeSinceLastRarp = DateTime.Now,
+                    totalPacketReceived = 0,
+                    totalPacketSent = 0,
+                    isGateway = false
+                };
+                selectedPcs.addPcToList(localPc);
+
+                int discoveryResult = selectedArp.startArpDiscovery();
+                if (discoveryResult != 0)
+                    throw new InvalidOperationException(
+                        "The selected adapter could not start IPv4 discovery (code " +
+                        discoveryResult + ").");
+
+                timer2.Interval = 5000;
+                timer2.Start();
+                SaveSelectedAdapter(nic);
+                PublishServiceConfiguration();
+                RestoreServiceButtonState();
+                if (_startHiddenOnLaunch && UnlockHotkeyRegistered)
+                    BeginInvoke(new MethodInvoker(HideWindowSecurely));
+            }
+            catch
             {
-                this.BeginInvoke(new MethodInvoker(HideWindowSecurely));
+                try { selectedArp?.Dispose(); }
+                catch { }
+                if (ReferenceEquals(cArp, selectedArp))
+                    cArp = null;
+                nicNet = null;
+                pcs = null;
+                timer2.Stop();
+                throw;
             }
         }
 

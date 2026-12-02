@@ -492,9 +492,7 @@ namespace SelfishNet
             try
             {
                 if (!File.Exists(SelectedAdapterPath))
-                {
                     return false;
-                }
                 savedId = File.ReadAllText(SelectedAdapterPath, Encoding.UTF8).Trim();
             }
             catch
@@ -503,20 +501,19 @@ namespace SelfishNet
             }
 
             if (savedId.Length == 0)
-            {
                 return false;
-            }
 
             try
             {
                 foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
                 {
-                    if (!string.Equals(nic.Id, savedId, StringComparison.OrdinalIgnoreCase) ||
-                        nic.OperationalStatus != OperationalStatus.Up ||
-                        nic.GetIPProperties().GatewayAddresses.Count == 0)
-                    {
+                    if (!string.Equals(nic.Id, savedId, StringComparison.OrdinalIgnoreCase))
                         continue;
-                    }
+
+                    IPAddress localIPv4;
+                    IPAddress gatewayIPv4;
+                    if (!CAdapter.TryGetIPv4NetworkDetails(nic, out localIPv4, out gatewayIPv4))
+                        return false;
 
                     NicIsSelected(nic);
                     return true;
@@ -526,7 +523,6 @@ namespace SelfishNet
             {
                 return false;
             }
-
             return false;
         }
 

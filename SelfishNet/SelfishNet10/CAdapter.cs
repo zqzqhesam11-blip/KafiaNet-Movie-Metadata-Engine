@@ -1,5 +1,5 @@
 using System;
-using System.Collections;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Net;
@@ -35,9 +35,7 @@ namespace SelfishNet
 
 		private Label labelTypeText;
 
-		private NetworkInterface[] nics;
-
-		private IEnumerator nicsEnum;
+		private readonly List<NetworkInterface> availableNics = new List<NetworkInterface>();
 
 		public NetworkInterface selectedNic;
 
@@ -46,87 +44,156 @@ namespace SelfishNet
 
 		public CAdapter()
 		{
-			try
-			{
-				InitializeComponent();
-				nics = NetworkInterface.GetAllNetworkInterfaces();
-				buttonOK.Enabled = false;
-				packetsHaveToBeRedirected = false;
-				buttonCancel.Text = "Quit";
-			}
-            catch { }
+			InitializeComponent();
+			buttonOK.Enabled = false;
+			packetsHaveToBeRedirected = false;
+			buttonCancel.Text = "Quit";
 		}
 
-        private void buttonCancel_Click(object sender, EventArgs e)
+		/// <summary>
+		/// Returns the IPv4 address and IPv4 gateway belonging to the same active
+		/// interface. SelfishNet uses IPv4 ARP and must not accept an IPv6 gateway.
+		/// </summary>
+		public static bool TryGetIPv4NetworkDetails(
+			NetworkInterface nic,
+			out IPAddress localIPv4,
+			out IPAddress gatewayIPv4)
+		{
+			localIPv4 = null;
+			gatewayIPv4 = null;
+			if (nic == null || nic.OperationalStatus != OperationalStatus.Up)
+				return false;
+
+			try
+			{
+				IPInterfaceProperties properties = nic.GetIPProperties();
+				foreach (UnicastIPAddressInformation address in properties.UnicastAddresses)
+				{
+					if (address.Address == null ||
+						address.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
+						IPAddress.Any.Equals(address.Address) ||
+						IPAddress.IsLoopback(address.Address) ||
+						address.IPv4Mask == null)
+						continue;
+					localIPv4 = address.Address;
+					break;
+				}
+
+				foreach (GatewayIPAddressInformation gateway in properties.GatewayAddresses)
+				{
+					IPAddress address = gateway.Address;
+					if (address == null ||
+						address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
+						IPAddress.Any.Equals(address) ||
+						IPAddress.None.Equals(address))
+						continue;
+					gatewayIPv4 = address;
+					break;
+				}
+			}
+			catch
+			{
+				localIPv4 = null;
+				gatewayIPv4 = null;
+				return false;
+			}
+
+			return localIPv4 != null && gatewayIPv4 != null;
+		}
+
+		private void buttonCancel_Click(object sender, EventArgs e)
 		{
 			if (buttonCancel.Text.CompareTo("Quit") != 0)
 			{
-				MainForm.instance.Enabled = true;
+				if (MainForm.instance != null && !MainForm.instance.IsDisposed)
+					MainForm.instance.Enabled = true;
 				base.Hide();
 			}
 			else
 			{
 				IDisposable disposable = MainForm.instance;
 				if (disposable != null)
-				{
 					disposable.Dispose();
-				}
 			}
 		}
 
 		private void buttonOK_Click(object sender, EventArgs e)
 		{
-			buttonCancel.Text = "Cancel";
-			MainForm.instance.Enabled = true;
-			base.Hide();
-			MainForm.instance.NicIsSelected(selectedNic);
+			NetworkInterface nic = selectedNic;
+			IPAddress localIPv4;
+			IPAddress gatewayIPv4;
+			if (!TryGetIPv4NetworkDetails(nic, out localIPv4, out gatewayIPv4))
+			{
+				selectedNic = null;
+				buttonOK.Enabled = false;
+				MessageBox.Show(this,
+					"The selected adapter is no longer active or has no valid IPv4 gateway. Select an active adapter again.",
+					"KafiaNet SelfishNet - Network adapter",
+					MessageBoxButtons.OK,
+					MessageBoxIcon.Warning);
+				RefreshAvailableAdapters();
+				return;
+			}
+
+			try
+			{
+				if (MainForm.instance == null || MainForm.instance.IsDisposed)
+					throw new InvalidOperationException("The main SelfishNet window is not available.");
+				MainForm.instance.NicIsSelected(nic);
+				buttonCancel.Text = "Cancel";
+				MainForm.instance.Enabled = true;
+				base.Hide();
+			}
+			catch (Exception exception)
+			{
+				buttonOK.Enabled = false;
+				MessageBox.Show(this,
+					"The selected network adapter could not be started:\r\n" + exception.Message,
+					"KafiaNet SelfishNet - Network selection failed",
+					MessageBoxButtons.OK,
+					MessageBoxIcon.Error);
+			}
 		}
 
 		private void comboBox1_SelectedIndexChanged(object sender, EventArgs e)
 		{
-			IEnumerator enumerator = nics.GetEnumerator();
-			nicsEnum = enumerator;
-			if (enumerator.MoveNext())
+			selectedNic = null;
+			buttonOK.Enabled = false;
+			labelIpText.Text = "0.0.0.0";
+			labelGWText.Text = "0.0.0.0";
+			labelTypeText.Text = "—";
+
+			int selectedIndex = comboBox1.SelectedIndex;
+			if (selectedIndex < 0 || selectedIndex >= availableNics.Count)
+				return;
+
+			NetworkInterface current = availableNics[selectedIndex];
+			IPAddress localIPv4;
+			IPAddress gatewayIPv4;
+			if (!TryGetIPv4NetworkDetails(current, out localIPv4, out gatewayIPv4))
 			{
-				do
-				{
-					NetworkInterface current = (NetworkInterface)nicsEnum.Current;
-					if (current.Description.CompareTo(comboBox1.SelectedItem.ToString()) != 0)
-					{
-						continue;
-					}
-					labelTypeText.Text = ((int)((NetworkInterfaceType)(object)current.NetworkInterfaceType)).ToString();
-					int num = 0;
-					if (0 < current.GetIPProperties().UnicastAddresses.Count)
-					{
-						while (Convert.ToString(current.GetIPProperties().UnicastAddresses[num].Address.AddressFamily).EndsWith("V6"))
-						{
-							num++;
-							if (num < current.GetIPProperties().UnicastAddresses.Count)
-							{
-								continue;
-							}
-							goto Label1;
-						}
-						labelIpText.Text = current.GetIPProperties().UnicastAddresses[num].Address.ToString();
-					}
-				Label1:
-					if (current.GetIPProperties().GatewayAddresses.Count <= 0 || current.GetIPProperties().GatewayAddresses[0].Address.ToString().CompareTo("0.0.0.0") == 0)
-					{
-						labelGWText.Text = "No Gateway !";
-						buttonOK.Enabled = false;
-						return;
-					}
-					else
-					{
-						labelGWText.Text = current.GetIPProperties().GatewayAddresses[0].Address.ToString();
-						buttonOK.Enabled = true;
-						selectedNic = current;
-						return;
-					}
-				}
-				while (nicsEnum.MoveNext());
+				labelGWText.Text = "No active IPv4 gateway";
+				return;
 			}
+
+			selectedNic = current;
+			labelTypeText.Text = current.NetworkInterfaceType.ToString();
+			labelIpText.Text = localIPv4.ToString();
+			labelGWText.Text = gatewayIPv4.ToString();
+			try
+			{
+				IPv4InterfaceProperties ipv4Properties = current.GetIPProperties().GetIPv4Properties();
+				packetsHaveToBeRedirected = ipv4Properties == null || !ipv4Properties.IsForwardingEnabled;
+			}
+			catch
+			{
+				packetsHaveToBeRedirected = true;
+			}
+
+			labelRedirectInfo.Text = packetsHaveToBeRedirected
+				? "Windows IPv4 forwarding is disabled; internal redirection will be enabled."
+				: "Windows IPv4 forwarding is enabled; internal redirection will be left unchanged.";
+			buttonOK.Enabled = true;
 		}
 
 		protected override void Dispose([MarshalAs(UnmanagedType.U1)] bool P_0)
@@ -290,72 +357,72 @@ namespace SelfishNet
 			base.PerformLayout();
 		}
 
+		private void RefreshAvailableAdapters()
+		{
+			availableNics.Clear();
+			comboBox1.BeginUpdate();
+			try
+			{
+				comboBox1.Items.Clear();
+				foreach (NetworkInterface current in NetworkInterface.GetAllNetworkInterfaces())
+				{
+					IPAddress localIPv4;
+					IPAddress gatewayIPv4;
+					if (!TryGetIPv4NetworkDetails(current, out localIPv4, out gatewayIPv4))
+						continue;
+
+					// The exact NIC object and visible ComboBox item always have the same index.
+					availableNics.Add(current);
+					string displayName = string.IsNullOrWhiteSpace(current.Name)
+						? current.Description
+						: current.Name;
+					comboBox1.Items.Add(displayName + " [" + localIPv4 + "] - " + current.Description);
+				}
+			}
+			finally
+			{
+				comboBox1.EndUpdate();
+			}
+			selectedNic = null;
+			buttonOK.Enabled = false;
+			labelIpText.Text = "0.0.0.0";
+			labelGWText.Text = "0.0.0.0";
+			labelTypeText.Text = "—";
+		}
+
 		public void show(IWin32Window owner)
 		{
 			base.Show(owner);
-			MainForm.instance.Enabled = false;
-			IEnumerator enumerator = nics.GetEnumerator();
-			nicsEnum = enumerator;
-			enumerator.MoveNext();
-			if (!((NetworkInterface)nicsEnum.Current).GetIPProperties().GetIPv4Properties().IsForwardingEnabled)
+			if (MainForm.instance != null && !MainForm.instance.IsDisposed)
+				MainForm.instance.Enabled = false;
+
+			try
 			{
-				labelRedirectInfo.Text = "Windows does not redirect packet,\n internal redirection will be turned on";
-				packetsHaveToBeRedirected = true;
+				RefreshAvailableAdapters();
 			}
-			else
+			catch (Exception exception)
 			{
-				labelRedirectInfo.Text = "Windows does redirect packet,\n internal redirection will be turned off";
-				packetsHaveToBeRedirected = false;
+				MessageBox.Show(this,
+					"Network adapters could not be enumerated:\r\n" + exception.Message,
+					"KafiaNet SelfishNet - Network adapters",
+					MessageBoxButtons.OK,
+					MessageBoxIcon.Error);
+				return;
 			}
-			nicsEnum.Reset();
-			if (nicsEnum.MoveNext())
+
+			if (availableNics.Count == 0)
 			{
-				do
-				{
-					NetworkInterface current = (NetworkInterface)nicsEnum.Current;
-					if (current.GetIPProperties().GatewayAddresses.Count <= 0 || current.OperationalStatus != OperationalStatus.Up)
-					{
-						continue;
-					}
-					comboBox1.Items.Add(((NetworkInterface)nicsEnum.Current).Description);
-				}
-				while (nicsEnum.MoveNext());
+				labelGWText.Text = "No IPv4 gateway found";
+				MessageBox.Show(this,
+					"No active network adapter with both an IPv4 address and an IPv4 gateway was found.",
+					"KafiaNet SelfishNet - Network adapters",
+					MessageBoxButtons.OK,
+					MessageBoxIcon.Warning);
+				return;
 			}
-			if (comboBox1.Items.Count > 1)
-			{
-				int num = 0;
-				nicsEnum.Reset();
-				if (nicsEnum.MoveNext())
-				{
-					do
-					{
-						NetworkInterface networkInterface = (NetworkInterface)nicsEnum.Current;
-						if (networkInterface.GetIPProperties().GatewayAddresses.Count <= 0 || networkInterface.GetIPProperties().GatewayAddresses[0].Address.ToString().CompareTo("0.0.0.0") == 0)
-						{
-							num++;
-						}
-						else
-						{
-							comboBox1.SelectedIndex = num;
-							return;
-						}
-					}
-					while (nicsEnum.MoveNext());
-				}
-			}
-			if (comboBox1.Items.Count != 1)
-			{
-				MessageBox.Show("No network card with a gateway has been found!");
-				IDisposable disposable = MainForm.instance;
-				if (disposable != null)
-				{
-					disposable.Dispose();
-				}
-			}
-			else
-			{
-				comboBox1.SelectedIndex = 0;
-			}
+
+			comboBox1.SelectedIndex = 0;
 		}
+
 	}
 }

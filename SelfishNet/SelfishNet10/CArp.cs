@@ -66,29 +66,32 @@ namespace SelfishNet
             errorReporter = errorHandler;
             pcList = pclist;
             this.networkInterface = networkInterface;
-            int num = 0;
-            if (0 < networkInterface.GetIPProperties().UnicastAddresses.Count)
+            IPInterfaceProperties ipProperties = networkInterface.GetIPProperties();
+
+            foreach (UnicastIPAddressInformation address in ipProperties.UnicastAddresses)
             {
-                do
-                {
-                    if (!Convert.ToString(this.networkInterface.GetIPProperties().UnicastAddresses[num].Address.AddressFamily).EndsWith("V6"))
-                    {
-                        CArp addressBytes = this;
-                        addressBytes.localIP = addressBytes.networkInterface.GetIPProperties().UnicastAddresses[num].Address.GetAddressBytes();
-                        CArp cArp = this;
-                        cArp.netmask = cArp.networkInterface.GetIPProperties().UnicastAddresses[num].IPv4Mask.GetAddressBytes();
-                    }
-                    num++;
-                }
-                while (num < this.networkInterface.GetIPProperties().UnicastAddresses.Count);
+                if (address.Address == null ||
+                    address.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
+                    address.IPv4Mask == null)
+                    continue;
+                localIP = address.Address.GetAddressBytes();
+                netmask = address.IPv4Mask.GetAddressBytes();
+                break;
             }
-            CArp addressBytes1 = this;
-            addressBytes1.localMAC = addressBytes1.networkInterface.GetPhysicalAddress().GetAddressBytes();
-            if (this.networkInterface.GetIPProperties().GatewayAddresses.Count > 0)
+
+            localMAC = networkInterface.GetPhysicalAddress().GetAddressBytes();
+
+            foreach (GatewayIPAddressInformation gateway in ipProperties.GatewayAddresses)
             {
-                CArp cArp1 = this;
-                cArp1.routerIP = cArp1.networkInterface.GetIPProperties().GatewayAddresses[0].Address.GetAddressBytes();
+                if (gateway.Address == null ||
+                    gateway.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
+                    IPAddress.Any.Equals(gateway.Address) ||
+                    IPAddress.None.Equals(gateway.Address))
+                    continue;
+                routerIP = gateway.Address.GetAddressBytes();
+                break;
             }
+
             byte[] numArray = new byte[6];
             broadcastMac = numArray;
             int num1 = 0;
