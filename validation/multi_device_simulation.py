@@ -3600,6 +3600,7 @@ def test_paths_and_ui():
     assert 'deviceSelectionCheckBox.checked' in qml
     assert "enabled: !Boolean(modelData.busy) || checked" in qml
     assert "window.visibility !== Window.Minimized" in qml
+    assert "window.selectedAdbSerials = []" in qml
     assert '"#FFFFFF"' in qml
     assert '"#DCE4F0"' in qml
     assert '? "#153545"' in qml
