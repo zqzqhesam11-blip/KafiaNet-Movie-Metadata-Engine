@@ -13,7 +13,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -119,6 +125,110 @@ public final class TransferUserService extends ITransferUserService.Stub {
     @Override
     public String ping() {
         return "uid=" + Process.myUid() + ";pid=" + Process.myPid();
+    }
+
+    private static final Pattern INSTALL_ID_PATTERN =
+            Pattern.compile("[a-fA-F0-9]{24,64}");
+
+    private static String readInstallOutput(File file, int maxBytes) {
+        if (file == null || !file.isFile()) return "";
+        try (FileInputStream input = new FileInputStream(file);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int remaining = maxBytes;
+            while (remaining > 0) {
+                int count = input.read(buffer, 0, Math.min(buffer.length, remaining));
+                if (count < 0) break;
+                output.write(buffer, 0, count);
+                remaining -= count;
+            }
+            return output.toString("UTF-8");
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static void deleteInstallTree(File file) {
+        if (file == null || !file.exists()) return;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) deleteInstallTree(child);
+            }
+        }
+        if (!file.delete()) {
+            android.util.Log.w("KafiaNetBridge", "Could not remove staged install file: " + file);
+        }
+    }
+
+    @Override
+    public String installPackages(String installId, String[] apkPaths, boolean replace) {
+        JSONObject result = new JSONObject();
+        File stagingRoot = null;
+        try {
+            if (installId == null || !INSTALL_ID_PATTERN.matcher(installId).matches()) {
+                throw new SecurityException("Invalid install session id");
+            }
+            File installBase = new File("/data/local/tmp/cnplayhub_install").getCanonicalFile();
+            stagingRoot = new File(installBase, installId).getCanonicalFile();
+            if (!installBase.equals(stagingRoot.getParentFile())
+                    || !stagingRoot.isDirectory()) {
+                throw new SecurityException("Install staging directory is invalid");
+            }
+            if (apkPaths == null || apkPaths.length < 1 || apkPaths.length > 32) {
+                throw new IllegalArgumentException("Expected between 1 and 32 APK files");
+            }
+
+            List<String> command = new ArrayList<>();
+            command.add("/system/bin/pm");
+            command.add(apkPaths.length == 1 ? "install" : "install-multiple");
+            if (replace) command.add("-r");
+
+            for (String rawPath : apkPaths) {
+                if (rawPath == null || rawPath.trim().isEmpty()) {
+                    throw new IllegalArgumentException("An APK path is empty");
+                }
+                File apk = new File(rawPath).getCanonicalFile();
+                if (!stagingRoot.equals(apk.getParentFile())
+                        || !apk.isFile()
+                        || apk.length() <= 0
+                        || !apk.getName().toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                    throw new SecurityException("APK is outside the private install staging directory: " + rawPath);
+                }
+                command.add(apk.getAbsolutePath());
+            }
+
+            File outputFile = new File(stagingRoot, "pm_install.log");
+            Process process = new ProcessBuilder(command)
+                    .redirectErrorStream(true)
+                    .redirectOutput(outputFile)
+                    .start();
+            int exitCode = process.waitFor();
+            String output = readInstallOutput(outputFile, 64 * 1024);
+            String normalized = output.toLowerCase(Locale.ROOT);
+            boolean success = exitCode == 0
+                    && !normalized.contains("failure [")
+                    && !normalized.contains("install_failed_");
+
+            result.put("success", success);
+            result.put("exitCode", exitCode);
+            result.put("output", output);
+            result.put("installId", installId);
+            android.util.Log.i("KafiaNetBridge",
+                    "Shizuku Package Manager install completed; success=" + success
+                            + ", files=" + apkPaths.length + ", exitCode=" + exitCode);
+        } catch (Throwable failure) {
+            try {
+                result.put("success", false);
+                result.put("exitCode", -1);
+                result.put("error", failure.toString());
+            } catch (Exception ignored) {
+            }
+            android.util.Log.e("KafiaNetBridge", "Shizuku Package Manager install failed", failure);
+        } finally {
+            deleteInstallTree(stagingRoot);
+        }
+        return result.toString();
     }
 
     private File checkedDestination(String path) throws Exception {

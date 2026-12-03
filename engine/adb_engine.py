@@ -2633,8 +2633,110 @@ class ADBEngine(QObject):
                 self._current_process = None
             self._process_paused = False
 
+    def _install_files_via_shizuku_bridge(self, device, apk_paths, bridge):
+        """Stage APK splits and install them through the Shizuku shell Package Manager."""
+        local_paths = []
+        for raw_path in list(apk_paths or []):
+            local = Path(str(raw_path or "")).resolve(strict=True)
+            if not local.is_file() or local.suffix.casefold() != ".apk":
+                raise ValueError("ملف APK غير صالح للتثبيت عبر Shizuku: " + str(local))
+            local_paths.append(str(local))
+        if not local_paths or len(local_paths) > 32:
+            raise ValueError("عدد ملفات APK للتثبيت غير صالح.")
+
+        try:
+            port = int((bridge or {}).get("port") or 0)
+            token = str((bridge or {}).get("token") or "")
+        except (TypeError, ValueError):
+            port, token = 0, ""
+        if not port or not token:
+            raise RuntimeError("جلسة Shizuku الخاصة بالتثبيت غير جاهزة.")
+
+        install_id = secrets.token_hex(12)
+        remote_root = "/data/local/tmp/cnplayhub_install/" + install_id
+        created = False
+        try:
+            mkdir_result = self._run(
+                ["-s", str(device), "shell", "mkdir", "-p", remote_root],
+                timeout=30,
+            )
+            if mkdir_result.returncode != 0:
+                raise RuntimeError(
+                    "تعذر تجهيز مجلد APK المؤقت على الهاتف: "
+                    + str(mkdir_result.stderr or mkdir_result.stdout or "").strip()
+                )
+            created = True
+
+            remote_paths = []
+            for index, local_path in enumerate(local_paths):
+                if self._cancel_event.is_set():
+                    raise RuntimeError("تم إلغاء تثبيت الحزم عبر Shizuku.")
+                source_name = Path(local_path).name
+                safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", source_name).strip("._")
+                if not safe_name.lower().endswith(".apk"):
+                    safe_name = "split_" + str(index + 1) + ".apk"
+                remote_path = remote_root + "/" + f"{index:03d}_" + safe_name
+                self.statusChanged.emit(
+                    "جاري إرسال ملف التثبيت إلى الهاتف عبر ADB Shell "
+                    + f"({index + 1}/{len(local_paths)})..."
+                )
+                push_result = self._run_install_command(
+                    ["-s", str(device), "push", local_path, remote_path],
+                    timeout=3600,
+                )
+                if push_result.returncode != 0:
+                    detail = (
+                        str(push_result.stderr or "").strip()
+                        + "\n"
+                        + str(push_result.stdout or "").strip()
+                    ).strip()
+                    raise RuntimeError(
+                        "تعذر إرسال ملف APK المؤقت إلى الهاتف: "
+                        + (detail or source_name)
+                    )
+                remote_paths.append(remote_path)
+
+            payload = {
+                "installId": install_id,
+                "apkPaths": remote_paths,
+                "replace": True,
+            }
+            request = urllib.request.Request(
+                "http://127.0.0.1:" + str(port) + "/install",
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={
+                    "X-Kafia-Token": token,
+                    "Content-Type": "application/json; charset=utf-8",
+                },
+                method="POST",
+            )
+            self.statusChanged.emit(
+                "جاري تثبيت APK عبر Package Manager باستخدام Shizuku..."
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=3600) as response:
+                    raw = response.read().decode("utf-8", errors="replace")
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")
+                raise RuntimeError("Shizuku Package Manager HTTP " + str(exc.code) + ": " + detail)
+            result = json.loads(raw) if raw else {}
+            output = str(result.get("output") or result.get("error") or "").strip()
+            if result.get("success") is not True:
+                raise RuntimeError(output or "فشل تثبيت الحزمة عبر Shizuku Package Manager.")
+            self.logChanged.emit("اكتمل التثبيت عبر Shizuku Package Manager.")
+            return {"success": True, "output": output or "Success"}
+        finally:
+            if created:
+                try:
+                    self._run(
+                        ["-s", str(device), "shell", "rm", "-rf", remote_root],
+                        timeout=30,
+                    )
+                except Exception as cleanup_error:
+                    print("SHIZUKU INSTALL STAGING CLEANUP WARNING:", device, cleanup_error)
+
     @Slot(str, list)
-    def install_batch(self, device, entries):
+    def install_batch(self, device, entries, shizuku_bridge=None):
         """Install APK, APKS, split-APK and XAPK entries from a PC source folder."""
         self._cancel_event.clear()
         self._cancelled_by_user = False
@@ -2843,26 +2945,33 @@ class ADBEngine(QObject):
                     if self._cancel_event.is_set():
                         break
 
-                    if len(apk_paths) > 1:
-                        command = [
-                            "-s", str(device), "install-multiple", "-r",
-                            *apk_paths
-                        ]
+                    if shizuku_bridge:
+                        install_result = self._install_files_via_shizuku_bridge(
+                            device, apk_paths, shizuku_bridge
+                        )
+                        output = str(install_result.get("output") or "").strip()
+                        install_success = install_result.get("success") is True
                     else:
-                        command = [
-                            "-s", str(device), "install", "-r", apk_paths[0]
-                        ]
+                        if len(apk_paths) > 1:
+                            command = [
+                                "-s", str(device), "install-multiple", "-r",
+                                *apk_paths
+                            ]
+                        else:
+                            command = [
+                                "-s", str(device), "install", "-r", apk_paths[0]
+                            ]
 
-                    result = self._run_install_command(command, timeout=3600)
-                    output = (
-                        str(result.stdout or "").strip()
-                        + "\n"
-                        + str(result.stderr or "").strip()
-                    ).strip()
-                    install_success = (
-                        result.returncode == 0
-                        and "failure" not in output.casefold()
-                    )
+                        result = self._run_install_command(command, timeout=3600)
+                        output = (
+                            str(result.stdout or "").strip()
+                            + "\n"
+                            + str(result.stderr or "").strip()
+                        ).strip()
+                        install_success = (
+                            result.returncode == 0
+                            and "failure" not in output.casefold()
+                        )
 
                     if install_success and obb_targets:
                         remote_obb_directory = (
@@ -2955,7 +3064,7 @@ class ADBEngine(QObject):
         ).start()
 
     @Slot(str, str)
-    def install_apks(self, device, apks_file):
+    def install_apks(self, device, apks_file, shizuku_bridge=None):
 
         self._cancel_event.clear()
 
@@ -3016,29 +3125,33 @@ class ADBEngine(QObject):
                     "جاري تثبيت حزمة Free Fire..."
                 )
 
-                result = self._run_install_command(
-                    [
-                        "-s",
-                        device,
-                        "install-multiple",
-                        "-r",
-                        *apk_files
-                    ],
-                    timeout=3600
-                )
+                if shizuku_bridge:
+                    install_result = self._install_files_via_shizuku_bridge(
+                        device, apk_files, shizuku_bridge
+                    )
+                    output = str(install_result.get("output") or "").strip()
+                    install_success = install_result.get("success") is True
+                    print("SHIZUKU INSTALL-MULTIPLE:", output)
+                else:
+                    result = self._run_install_command(
+                        [
+                            "-s",
+                            device,
+                            "install-multiple",
+                            "-r",
+                            *apk_files
+                        ],
+                        timeout=3600
+                    )
+                    output = (
+                        result.stdout.strip()
+                        + "\n"
+                        + result.stderr.strip()
+                    ).strip()
+                    print("ADB INSTALL-MULTIPLE:", output)
+                    install_success = result.returncode == 0
 
-                output = (
-                    result.stdout.strip()
-                    + "\n"
-                    + result.stderr.strip()
-                ).strip()
-
-                print(
-                    "ADB INSTALL-MULTIPLE:",
-                    output
-                )
-
-                if result.returncode == 0:
+                if install_success:
 
                     self.statusChanged.emit(
                         "اكتمل التثبيت"
@@ -4382,7 +4495,7 @@ exit 3
 
 
     @Slot(str)
-    def install(self, device, apk):
+    def install(self, device, apk, shizuku_bridge=None):
 
         self._cancel_event.clear()
 
@@ -4402,26 +4515,33 @@ exit 3
                     "جاري تثبيت التطبيق..."
                 )
 
-                result = self._run_install_command(
-                    [
-                        "-s",
-                        device,
-                        "install",
-                        "-r",
-                        apk
-                    ],
-                    timeout=3600
-                )
+                if shizuku_bridge:
+                    install_result = self._install_files_via_shizuku_bridge(
+                        device, [apk], shizuku_bridge
+                    )
+                    output = str(install_result.get("output") or "").strip()
+                    install_success = install_result.get("success") is True
+                    print("SHIZUKU INSTALL:", output)
+                else:
+                    result = self._run_install_command(
+                        [
+                            "-s",
+                            device,
+                            "install",
+                            "-r",
+                            apk
+                        ],
+                        timeout=3600
+                    )
+                    output = (
+                        result.stdout.strip()
+                        + "\n"
+                        + result.stderr.strip()
+                    ).strip()
+                    print("ADB INSTALL:", output)
+                    install_success = result.returncode == 0
 
-                output = (
-                    result.stdout.strip()
-                    + "\n"
-                    + result.stderr.strip()
-                ).strip()
-
-                print("ADB INSTALL:", output)
-
-                if result.returncode == 0:
+                if install_success:
 
                     self.statusChanged.emit(
                         "اكتمل التثبيت"

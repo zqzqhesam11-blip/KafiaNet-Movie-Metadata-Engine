@@ -34,6 +34,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Collections;
 import java.util.Set;
@@ -214,7 +215,7 @@ public final class MainActivity extends Activity {
                     .daemon(false)
                     .processNameSuffix("transfer")
                     .debuggable(false)
-                    .version(13)
+                    .version(14)
                     .tag("kafianet-file-transfer");
 
     @Override
@@ -745,6 +746,26 @@ public final class MainActivity extends Activity {
                     throw new IllegalStateException("Shizuku is not ready for destination inspection");
                 }
                 result = new JSONObject(userService.inspectDestination(destination));
+            } else if ("POST".equals(method) && "/install".equals(path)) {
+                JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
+                String installId = payload.getString("installId");
+                JSONArray pathArray = payload.getJSONArray("apkPaths");
+                ArrayList<String> apkPaths = new ArrayList<>();
+                for (int i = 0; i < pathArray.length(); i++) {
+                    apkPaths.add(pathArray.getString(i));
+                }
+                boolean replace = payload.optBoolean("replace", true);
+                if (userService == null || !state.startsWith("ready_")) {
+                    throw new IllegalStateException("Shizuku is not ready for package installation");
+                }
+                BridgeKeepAliveService.transferStarted(this, installId);
+                try {
+                    result = new JSONObject(userService.installPackages(
+                            installId, apkPaths.toArray(new String[0]), replace
+                    ));
+                } finally {
+                    BridgeKeepAliveService.transferFinished(this, installId);
+                }
             } else if ("POST".equals(method) && "/stream/check".equals(path)) {
                 JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
                 String jobId = payload.getString("jobId");

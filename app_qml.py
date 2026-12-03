@@ -3059,6 +3059,58 @@ class AppController(QObject):
         )
         self.messageChanged.emit(message)
 
+    @staticmethod
+    def _install_package_for_operation(operation):
+        """Read a real package id from the selected APK/bundle for the Shizuku bridge."""
+        candidates = []
+        direct_apk = str(operation.get("apk") or "").strip()
+        if direct_apk:
+            candidates.append(direct_apk)
+        for entry in list(operation.get("batch_entries") or []):
+            if not isinstance(entry, dict):
+                continue
+            path = str(entry.get("path") or "").strip()
+            if path:
+                candidates.append(path)
+            candidates.extend(
+                str(item).strip()
+                for item in list(entry.get("paths") or [])
+                if str(item).strip()
+            )
+        for candidate in candidates:
+            try:
+                package_id = _extract_apk_package_name(candidate)
+            except Exception:
+                package_id = ""
+            if package_id:
+                return package_id
+        return "com.kafianet.install"
+
+    def _dispatch_install_operation(self, serial, operation, shizuku_bridge=None):
+        """Keep all existing install cards on ADBEngine; only the package transport changes."""
+        engine = operation.get("engine")
+        if engine is None:
+            raise RuntimeError("ADBEngine is not available for this install operation.")
+        install_type = str(operation.get("install_type") or "apk")
+        if install_type == "batch":
+            engine.install_batch(
+                serial, operation.get("batch_entries") or [], shizuku_bridge
+            )
+        elif install_type == "apks":
+            engine.install_apks(serial, operation["apk"], shizuku_bridge)
+        elif install_type == "xapk":
+            engine.install_batch(
+                serial,
+                [{
+                    "name": str(operation.get("game") or "التطبيق"),
+                    "type": "xapk",
+                    "path": operation["apk"],
+                }],
+                shizuku_bridge,
+            )
+        else:
+            engine.install(serial, operation["apk"], shizuku_bridge)
+
     def _start_operation(self, operation):
         serial = operation["serial"]
         is_usb_target = operation.get("target_type") == "usb_storage"
@@ -3149,18 +3201,31 @@ class AppController(QObject):
         )
 
         if is_install:
-            if operation.get("install_type") == "batch":
-                engine.install_batch(serial, operation.get("batch_entries") or [])
-            elif operation["install_type"] == "apks":
-                engine.install_apks(serial, operation["apk"])
-            elif operation["install_type"] == "xapk":
-                engine.install_batch(serial, [{
-                    "name": str(operation.get("game") or "التطبيق"),
-                    "type": "xapk",
-                    "path": operation["apk"],
-                }])
-            else:
-                engine.install(serial, operation["apk"])
+            install_id = secrets.token_hex(12)
+            session_token = secrets.token_hex(24)
+            package_name = self._install_package_for_operation(operation)
+            operation.update({
+                "phase": "shizuku_prepare",
+                "shizuku_install_id": install_id,
+                "shizuku_session_token": session_token,
+                "shizuku_package_name": package_name,
+            })
+            self._update_operation(
+                serial,
+                status="جاري تجهيز Shizuku للتثبيت",
+                operation_text="تجهيز محرك التثبيت عبر Shizuku",
+                speed="--",
+                eta="--",
+                error="",
+            )
+            engine.prepare_shizuku_bridge(
+                serial,
+                str(build_shizuku_apk_path()),
+                str(build_shizuku_helper_apk_path()),
+                session_token,
+                package_name,
+                "/data/local/tmp/cnplayhub_install/" + install_id,
+            )
         elif is_uninstall:
             engine.uninstall(serial, operation["package_id"])
         elif is_usb_target:
@@ -3374,6 +3439,83 @@ class AppController(QObject):
             return
 
         if phase == "shizuku_prepare":
+            if operation.get("kind") == "install":
+                if not success:
+                    operation["shizuku_prepare_error"] = str(message or "تعذر تجهيز Shizuku")
+                    operation["phase"] = "install_adb_fallback"
+                    self._update_operation(
+                        serial,
+                        status="جاري التثبيت عبر ADB",
+                        operation_text="متابعة التثبيت باستخدام محرك ADB الحالي",
+                        speed="--",
+                        eta="--",
+                        error="",
+                    )
+                    try:
+                        self._dispatch_install_operation(serial, operation, None)
+                    except Exception as dispatch_error:
+                        operation["phase"] = "final"
+                        self._finished_for_device(serial, False, str(dispatch_error))
+                    return
+                try:
+                    bridge = json.loads(str(message or "{}"))
+                    port = int(bridge["port"])
+                    token = str(bridge["token"])
+                    if port <= 0 or not token:
+                        raise ValueError("Invalid Shizuku bridge endpoint")
+                except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                    if engine is not None:
+                        threading.Thread(
+                            target=engine.cleanup_shizuku_bridge,
+                            args=(serial,),
+                            daemon=True,
+                        ).start()
+                    operation["phase"] = "install_adb_fallback"
+                    operation["shizuku_prepare_error"] = str(exc)
+                    self._update_operation(
+                        serial,
+                        status="جاري التثبيت عبر ADB",
+                        operation_text="متابعة التثبيت باستخدام محرك ADB الحالي",
+                        speed="--",
+                        eta="--",
+                        error="",
+                    )
+                    try:
+                        self._dispatch_install_operation(serial, operation, None)
+                    except Exception as dispatch_error:
+                        operation["phase"] = "final"
+                        self._finished_for_device(serial, False, str(dispatch_error))
+                    return
+
+                operation["shizuku_port"] = port
+                operation["shizuku_token"] = token
+                operation["phase"] = "shizuku_install"
+                operation["status"] = "جاري التثبيت عبر Shizuku"
+                operation["operation"] = "تثبيت APK/APKS/XAPK عبر Package Manager باستخدام Shizuku"
+                self._update_operation(
+                    serial,
+                    percent=0,
+                    status=operation["status"],
+                    operation_text=operation["operation"],
+                    speed="--",
+                    eta="--",
+                    error="",
+                )
+                try:
+                    self._dispatch_install_operation(
+                        serial, operation, {"port": port, "token": token}
+                    )
+                except Exception as dispatch_error:
+                    if engine is not None:
+                        threading.Thread(
+                            target=engine.cleanup_shizuku_bridge,
+                            args=(serial,),
+                            daemon=True,
+                        ).start()
+                    operation["phase"] = "final"
+                    self._finished_for_device(serial, False, str(dispatch_error))
+                return
+
             if not success:
                 combined = (
                     "تعذر تجهيز Shizuku قبل بدء إرسال الملفات؛ لم يتم تأكيد رفض الكتابة "
@@ -3431,6 +3573,17 @@ class AppController(QObject):
                 operation["destination"],
                 operation["target_relative"]
             )
+            return
+
+        if phase == "shizuku_install":
+            if engine is not None:
+                threading.Thread(
+                    target=engine.cleanup_shizuku_bridge,
+                    args=(serial,),
+                    daemon=True,
+                ).start()
+            operation["phase"] = "final"
+            self._finished_for_device(serial, success, message)
             return
 
         if phase == "shizuku_copy":

@@ -98,7 +98,7 @@ jobs:
 
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\aapt.exe'
           $badging = (& $aapt dump badging $helperApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='18' versionName='1.7.2'") {
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='19' versionName='1.7.3'") {
             throw "Unified Android assistant identity/version validation failed: $badging"
           }
           Get-FileHash -Algorithm SHA256 -LiteralPath $helperApk | Format-List
@@ -189,6 +189,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Phone-to-PC skip-existing / live progress simulation failed.' }
           python validation\shizuku_transfer_policy_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Shizuku transfer policy simulation failed.' }
+          python validation\shizuku_install_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Shizuku game installation simulation failed.' }
           python validation\dashboard_artwork_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
           python validation\transfer_summary_today_simulation.py
@@ -223,6 +225,7 @@ jobs:
             'validation\elevated_drop_simulation.py',
             'android-helper\app\src\main\AndroidManifest.xml',
             'android-helper\app\build.gradle',
+            'android-helper\app\src\main\aidl\com\kafianet\shizukubridge\ITransferUserService.aidl',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\MainActivity.java',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\HomeActivity.java',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\BridgeKeepAliveService.java',
