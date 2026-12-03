@@ -57,6 +57,8 @@ def main():
     require('.version(14)' in activity, "Shizuku user-service ABI version was not advanced.")
     require('versionCode 19' in gradle and "versionName '1.7.3'" in gradle,
             "Android helper version was not advanced.")
+    require("installed_code >= 19" in engine and "1.7.3" in engine,
+            "ADBEngine does not upgrade existing helper installations to 1.7.3.")
     require("versionCode='19' versionName='1.7.3'" in workflow,
             "Windows workflow does not validate the new helper APK identity.")
     require('validation\\shizuku_install_simulation.py' in workflow,
