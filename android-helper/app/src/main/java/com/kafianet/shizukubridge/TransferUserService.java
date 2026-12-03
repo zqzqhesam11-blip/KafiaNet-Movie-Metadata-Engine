@@ -199,11 +199,11 @@ public final class TransferUserService extends ITransferUserService.Stub {
             }
 
             File outputFile = new File(stagingRoot, "pm_install.log");
-            Process process = new ProcessBuilder(command)
+            java.lang.Process installProcess = new ProcessBuilder(command)
                     .redirectErrorStream(true)
                     .redirectOutput(outputFile)
                     .start();
-            int exitCode = process.waitFor();
+            int exitCode = installProcess.waitFor();
             String output = readInstallOutput(outputFile, 64 * 1024);
             String normalized = output.toLowerCase(Locale.ROOT);
             boolean success = exitCode == 0
