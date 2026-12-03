@@ -65,8 +65,9 @@ def main():
             "Windows workflow does not run the Shizuku install regression check.")
 
     # No QML/game catalog changes: existing names, cards, and icons remain in place.
-    require('GameCard' in card and 'installGame' in card,
-            "Existing GameCard install wiring was unexpectedly removed.")
+    require('property string gameName: ""' in card and
+            'appController.installGame(root.gameName)' in card,
+            "Existing GameCard component/install wiring was unexpectedly removed.")
     require('"Fortnite"' in games and '"PUBG Mobile"' in games,
             "Existing game names/catalog entries were unexpectedly removed.")
 
