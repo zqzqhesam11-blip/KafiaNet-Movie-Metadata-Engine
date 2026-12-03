@@ -106,17 +106,26 @@ class FakeOperationEngine(QObject):
             "prepare_game_permissions_via_shizuku", serial, port, token, destination
         ))
 
-    def install(self, serial, apk):
+    def install(self, serial, apk, shizuku_bridge=None):
         self.serial = serial
-        self.calls.append(("install", serial, apk))
+        call = ("install", serial, apk)
+        if shizuku_bridge is not None:
+            call += (dict(shizuku_bridge),)
+        self.calls.append(call)
 
-    def install_batch(self, serial, entries):
+    def install_batch(self, serial, entries, shizuku_bridge=None):
         self.serial = serial
-        self.calls.append(("install_batch", serial, [dict(item) for item in entries]))
+        call = ("install_batch", serial, [dict(item) for item in entries])
+        if shizuku_bridge is not None:
+            call += (dict(shizuku_bridge),)
+        self.calls.append(call)
 
-    def install_apks(self, serial, apk):
+    def install_apks(self, serial, apk, shizuku_bridge=None):
         self.serial = serial
-        self.calls.append(("install_apks", serial, apk))
+        call = ("install_apks", serial, apk)
+        if shizuku_bridge is not None:
+            call += (dict(shizuku_bridge),)
+        self.calls.append(call)
 
     def uninstall(self, serial, package_id):
         self.serial = serial
@@ -528,7 +537,15 @@ def test_amount_based_install_randomly_selects_unique_game_folders():
         assert len(operation["selected_games"]) == 10
         assert len(set(operation["selected_games"])) == 10
         assert len({entry["gameKey"] for entry in operation["batch_entries"]}) == 10
-        assert FakeOperationEngine.instances[-1].calls[0][0] == "install_batch"
+        fake_engine = FakeOperationEngine.instances[-1]
+        assert fake_engine.calls[0][0] == "prepare_shizuku_bridge"
+        fake_engine.finish(
+            True, json.dumps({"port": 18765, "token": "session-token"})
+        )
+        assert fake_engine.calls[1][0] == "install_batch"
+        assert fake_engine.calls[1][3] == {
+            "port": 18765, "token": "session-token"
+        }
 
         # Invalid text must not queue a second operation.
         assert controller.installGamesByAmount("abc") is False
@@ -729,7 +746,15 @@ def test_amount_install_targets_only_primary_selected_phone():
         assert operation["install_target_scope"] == "selected_device"
         assert operation["game_count"] == 10
         assert FakeOperationEngine.instances[-1].serial == "SERIAL_B"
-        assert FakeOperationEngine.instances[-1].calls[0][0] == "install_batch"
+        fake_engine = FakeOperationEngine.instances[-1]
+        assert fake_engine.calls[0][0] == "prepare_shizuku_bridge"
+        fake_engine.finish(
+            True, json.dumps({"port": 18765, "token": "selected-phone-token"})
+        )
+        assert fake_engine.calls[1][0] == "install_batch"
+        assert fake_engine.calls[1][3] == {
+            "port": 18765, "token": "selected-phone-token"
+        }
 
 
 def test_amount_install_uses_all_games_when_source_is_smaller_than_tier():
