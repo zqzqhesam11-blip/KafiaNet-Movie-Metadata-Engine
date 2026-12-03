@@ -83,6 +83,10 @@ class FakeOperationEngine(QObject):
             token, package, destination
         ))
 
+    def cleanup_shizuku_bridge(self, serial):
+        self.serial = serial
+        self.calls.append(("cleanup_shizuku_bridge", serial))
+
     def copy_via_shizuku_bridge(self, serial, port, token, job_id, staging, destination, relative):
         self.serial = serial
         self.calls.append((
@@ -2062,6 +2066,17 @@ def test_install_operations(controller):
     )
     controller.cancelDevice("SERIAL_A")
     assert not engine_for("SERIAL_B").cancelled
+    # First complete Shizuku preparation, then report each Package Manager result.
+    engine_for("SERIAL_A").finish(False, "Shizuku unavailable")
+    engine_for("SERIAL_B").finish(False, "Shizuku unavailable")
+    engine_for("SERIAL_C").finish(
+        True, json.dumps({"port": 18765, "token": "install-session"})
+    )
+    assert engine_for("SERIAL_A").calls[-1][0] == "install"
+    assert engine_for("SERIAL_B").calls[-1][0] == "install"
+    assert engine_for("SERIAL_C").calls[-1][0] == "install"
+
+    # Complete the actual installs after the setup/fallback stage.
     engine_for("SERIAL_A").finish(False, "cancelled")
     engine_for("SERIAL_B").finish(False, "B install error")
     engine_for("SERIAL_C").finish(True, "C installed")
