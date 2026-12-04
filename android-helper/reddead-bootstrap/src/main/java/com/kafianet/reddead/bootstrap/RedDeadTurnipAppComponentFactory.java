@@ -118,6 +118,12 @@ public final class RedDeadTurnipAppComponentFactory extends AppComponentFactory 
                 || className.equals(RedDeadTurnipAppComponentFactory.class.getName())) {
             return null;
         }
+        className = className.trim();
+        if (className.startsWith(".")) {
+            className = info.packageName + className;
+        } else if (!className.contains(".")) {
+            className = info.packageName + "." + className;
+        }
         try {
             ClassLoader loader = RedDeadTurnipAppComponentFactory.class.getClassLoader();
             Class<?> type = Class.forName(className, true, loader);
