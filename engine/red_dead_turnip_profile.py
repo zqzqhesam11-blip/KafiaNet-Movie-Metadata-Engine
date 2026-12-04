@@ -44,7 +44,7 @@ SOC_TO_ADRENO = {
     "SM8845": 825,
 }
 
-_GPU_PATTERN = re.compile(r"(?i)\badreno[\s_-]*(\d{3})\b")
+_GPU_PATTERN = re.compile(r"(?i)\badreno(?:\s*\(tm\))?[\s_-]*(\d{3})\b")
 _SOC_PATTERN = re.compile(r"(?i)\b(SM\d{4})\b")
 _NON_ADRENO_MARKERS = (
     "mali",
