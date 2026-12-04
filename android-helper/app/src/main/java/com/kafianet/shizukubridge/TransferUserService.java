@@ -231,6 +231,168 @@ public final class TransferUserService extends ITransferUserService.Stub {
         return result.toString();
     }
 
+    private static final String RED_DEAD_PACKAGE_NAME = "com.netflix.NGP.Kamo";
+
+    private static final class PmCommandResult {
+        final int exitCode;
+        final String output;
+
+        PmCommandResult(int exitCode, String output) {
+            this.exitCode = exitCode;
+            this.output = output == null ? "" : output;
+        }
+    }
+
+    private static PmCommandResult runRedDeadPmCommand(
+            List<String> command, File stagingRoot, String logName) throws Exception {
+        File outputFile = new File(stagingRoot, logName);
+        java.lang.Process process = new ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .redirectOutput(outputFile)
+                .start();
+        int exitCode = process.waitFor();
+        return new PmCommandResult(exitCode, readInstallOutput(outputFile, 64 * 1024));
+    }
+
+    private static boolean redDeadSignatureConflict(String output) {
+        String normalized = output == null ? "" : output.toLowerCase(Locale.ROOT);
+        return normalized.contains("install_failed_update_incompatible")
+                || normalized.contains("signatures do not match")
+                || normalized.contains("signature mismatch");
+    }
+
+    private static boolean isRedDeadPackageInstalled(File stagingRoot, String suffix)
+            throws Exception {
+        PmCommandResult query = runRedDeadPmCommand(
+                java.util.Arrays.asList("/system/bin/pm", "path", RED_DEAD_PACKAGE_NAME),
+                stagingRoot,
+                "red_dead_package_path_" + suffix + ".log");
+        return query.output.contains("package:");
+    }
+
+    private static List<String> redDeadInstallCommand(
+            List<String> stagedApks, boolean replace) {
+        List<String> command = new ArrayList<>();
+        command.add("/system/bin/pm");
+        command.add(stagedApks.size() == 1 ? "install" : "install-multiple");
+        if (replace) command.add("-r");
+        command.addAll(stagedApks);
+        return command;
+    }
+
+    /**
+     * Red Dead-only install entry point. If Android reports a signing-certificate
+     * conflict, this method removes only com.netflix.NGP.Kamo and retries cleanly.
+     * It does not preserve old app data because the owner chose a clean install.
+     */
+    @Override
+    public String installRedDeadPackages(
+            String installId, String[] apkPaths, boolean replace, String packageName) {
+        JSONObject result = new JSONObject();
+        File stagingRoot = null;
+        boolean cleanInstallPerformed = false;
+        try {
+            if (!RED_DEAD_PACKAGE_NAME.equals(packageName)) {
+                throw new SecurityException("Red Dead install endpoint only accepts " + RED_DEAD_PACKAGE_NAME);
+            }
+            if (installId == null || !INSTALL_ID_PATTERN.matcher(installId).matches()) {
+                throw new SecurityException("Invalid Red Dead install session id");
+            }
+            File installBase = new File("/data/local/tmp/cnplayhub_install").getCanonicalFile();
+            stagingRoot = new File(installBase, installId).getCanonicalFile();
+            if (!installBase.equals(stagingRoot.getParentFile()) || !stagingRoot.isDirectory()) {
+                throw new SecurityException("Red Dead install staging directory is invalid");
+            }
+            if (apkPaths == null || apkPaths.length < 1 || apkPaths.length > 32) {
+                throw new IllegalArgumentException("Expected between 1 and 32 Red Dead APK files");
+            }
+
+            List<String> stagedApks = new ArrayList<>();
+            for (String rawPath : apkPaths) {
+                if (rawPath == null || rawPath.trim().isEmpty()) {
+                    throw new IllegalArgumentException("A Red Dead APK path is empty");
+                }
+                File apk = new File(rawPath).getCanonicalFile();
+                if (!stagingRoot.equals(apk.getParentFile())
+                        || !apk.isFile()
+                        || apk.length() <= 0
+                        || !apk.getName().toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                    throw new SecurityException(
+                            "Red Dead APK is outside the private install staging directory: " + rawPath);
+                }
+                stagedApks.add(apk.getAbsolutePath());
+            }
+
+            PmCommandResult install = runRedDeadPmCommand(
+                    redDeadInstallCommand(stagedApks, replace),
+                    stagingRoot,
+                    "red_dead_pm_install_first.log");
+            String normalized = install.output.toLowerCase(Locale.ROOT);
+            boolean success = install.exitCode == 0
+                    && !normalized.contains("failure [")
+                    && !normalized.contains("install_failed_");
+
+            if (!success && redDeadSignatureConflict(install.output)) {
+                // Never uninstall on a generic install failure. First confirm that this exact
+                // Red Dead package is present, then remove only this package (and its local data).
+                if (isRedDeadPackageInstalled(stagingRoot, "before_clean")) {
+                    PmCommandResult uninstall = runRedDeadPmCommand(
+                            java.util.Arrays.asList("/system/bin/pm", "uninstall", RED_DEAD_PACKAGE_NAME),
+                            stagingRoot,
+                            "red_dead_pm_uninstall.log");
+                    String uninstallText = uninstall.output.toLowerCase(Locale.ROOT);
+                    if (uninstall.exitCode != 0 || !uninstallText.contains("success")) {
+                        throw new IllegalStateException(
+                                "Signature mismatch found, but Red Dead-only clean uninstall failed: "
+                                        + uninstall.output);
+                    }
+                    if (isRedDeadPackageInstalled(stagingRoot, "after_clean")) {
+                        throw new IllegalStateException(
+                                "Red Dead package still appears installed after the clean uninstall.");
+                    }
+
+                    cleanInstallPerformed = true;
+                    install = runRedDeadPmCommand(
+                            redDeadInstallCommand(stagedApks, false),
+                            stagingRoot,
+                            "red_dead_pm_install_clean.log");
+                    normalized = install.output.toLowerCase(Locale.ROOT);
+                    success = install.exitCode == 0
+                            && !normalized.contains("failure [")
+                            && !normalized.contains("install_failed_");
+                }
+            }
+
+            boolean packageVerified = success && isRedDeadPackageInstalled(stagingRoot, "after_install");
+            success = success && packageVerified;
+            result.put("success", success);
+            result.put("exitCode", install.exitCode);
+            result.put("output", install.output);
+            result.put("installId", installId);
+            result.put("packageName", RED_DEAD_PACKAGE_NAME);
+            result.put("cleanInstallPerformed", cleanInstallPerformed);
+            result.put("packagePathVerified", packageVerified);
+            android.util.Log.i("KafiaNetBridge",
+                    "Red Dead-only Package Manager install completed; success=" + success
+                            + ", cleanInstall=" + cleanInstallPerformed
+                            + ", files=" + stagedApks.size()
+                            + ", exitCode=" + install.exitCode);
+        } catch (Throwable failure) {
+            try {
+                result.put("success", false);
+                result.put("exitCode", -1);
+                result.put("packageName", RED_DEAD_PACKAGE_NAME);
+                result.put("cleanInstallPerformed", cleanInstallPerformed);
+                result.put("error", failure.toString());
+            } catch (Exception ignored) {
+            }
+            android.util.Log.e("KafiaNetBridge", "Red Dead-only Package Manager install failed", failure);
+        } finally {
+            deleteInstallTree(stagingRoot);
+        }
+        return result.toString();
+    }
+
     private File checkedDestination(String path) throws Exception {
         if (path == null || path.trim().isEmpty()) {
             throw new IllegalArgumentException("Destination path is empty");
