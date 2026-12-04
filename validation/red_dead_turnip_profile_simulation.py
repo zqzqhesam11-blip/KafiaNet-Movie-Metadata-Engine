@@ -119,7 +119,22 @@ def run() -> None:
         supported_abis=("arm64-v8a",),
         gpu_evidence="Adreno 640",
     )
-    expect(android_9.eligible, f"Android 9 API 28 must pass the minimum API check: {android_9}")
+    expect(
+        not android_9.eligible and android_9.support_level == "unsupported_android",
+        f"Android 9/API 28 must be rejected because instantiateClassLoader requires API 29: {android_9}",
+    )
+
+    android_10 = classify_red_dead_device(
+        serial="android10",
+        android_api=29,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        gpu_evidence="Adreno 640",
+    )
+    expect(
+        android_10.eligible and android_10.auto_select_driver,
+        f"Android 10/API 29 must pass the bootstrap minimum API check: {android_10}",
+    )
 
     x86 = classify_red_dead_device(
         serial="x86",
