@@ -152,9 +152,10 @@ def run() -> None:
         bad_dir = Path(temp) / "bad-archive"
         bad_dir.mkdir()
         bad_path = bad_dir / TURNIP_STANDARD_RELEASE["asset"]
+        bad_elf = b"\x7fELF" + bytes([2, 1]) + bytes(12) + (0xB7).to_bytes(2, "little") + b"test-driver-bytes"
         with zipfile.ZipFile(bad_path, "w") as archive:
-            archive.writestr("meta.json", json.dumps({"vendor": "Mesa", "libraryName": "other.so", "minApi": 28, "driverVersion": "x"}))
-            archive.writestr("libvulkan_freedreno.so", elf)
+            archive.writestr("meta.json", json.dumps({"schemaVersion": 1, "vendor": "Mesa", "libraryName": "other.so", "minApi": 28, "driverVersion": "x"}))
+            archive.writestr("libvulkan_freedreno.so", bad_elf)
         bad_hash = hashlib.sha256(bad_path.read_bytes()).hexdigest()
         expect_value_error(
             lambda: validate_turnip_standard_archive(bad_path, expected_sha256=bad_hash),
