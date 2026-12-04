@@ -29,6 +29,32 @@ bool contains_vulkan_name(const char* name) {
     return name != nullptr && std::strstr(name, "libvulkan.so") != nullptr;
 }
 
+bool begins_with_app_path(const char* value, const std::string& prefix) {
+    if (value == nullptr || prefix.empty()
+            || std::strncmp(value, prefix.c_str(), prefix.size()) != 0) {
+        return false;
+    }
+    return value[prefix.size()] == '\\0' || value[prefix.size()] == '/';
+}
+
+bool allow_game_caller(const char* caller_path, void*) {
+    if (caller_path == nullptr) return false;
+    if (std::strstr(caller_path, "libkafianet_red_dead_bridge.so") != nullptr
+            || std::strstr(caller_path, "libbytehook.so") != nullptr
+            || std::strstr(caller_path, "libshadowhook.so") != nullptr
+            || std::strstr(caller_path, "libhook_impl.so") != nullptr
+            || std::strstr(caller_path, "libmain_hook.so") != nullptr
+            || std::strstr(caller_path, "libvulkan_freedreno.so") != nullptr) {
+        return false;
+    }
+    if (begins_with_app_path(caller_path, g_app_data_dir)
+            || begins_with_app_path(caller_path, g_native_library_dir)) {
+        return true;
+    }
+    return std::strncmp(caller_path, "/data/app/", 10) == 0
+            && std::strstr(caller_path, ".apk!/lib/arm64-v8a/") != nullptr;
+}
+
 
 void hook_status(
         bytehook_stub_t,
@@ -126,10 +152,12 @@ VKAPI_ATTR VkResult VKAPI_CALL hook_vkCreateInstance(
 }
 
 bool install_bytehook(const char* symbol, void* replacement) {
-    // ByteHook runs only inside the Red Dead process. Hooking all callers in
-    // this process is intentional: Android's loader / HWUI can request Vulkan
-    // on behalf of the app before its game libraries call dlopen themselves.
-    bytehook_stub_t stub = bytehook_hook_all(
+    // Restrict the PLT/GOT interception to Red Dead's own extracted native
+    // libraries and its APK-mapped arm64 native objects. Do not hook Android
+    // framework/HWUI callers merely because they share the process.
+    bytehook_stub_t stub = bytehook_hook_partial(
+            allow_game_caller,
+            nullptr,
             nullptr,
             symbol,
             replacement,
