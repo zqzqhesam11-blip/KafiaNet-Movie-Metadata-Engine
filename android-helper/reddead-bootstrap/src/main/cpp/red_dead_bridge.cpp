@@ -24,15 +24,9 @@ PFN_vkCreateInstance g_create_instance = nullptr;
 std::atomic<bool> g_ready{false};
 std::string g_app_data_dir;
 std::string g_native_library_dir;
-std::string g_app_code_dir;
 
 bool contains_vulkan_name(const char* name) {
     return name != nullptr && std::strstr(name, "libvulkan.so") != nullptr;
-}
-
-bool begins_with(const char* value, const std::string& prefix) {
-    return value != nullptr && !prefix.empty()
-            && std::strncmp(value, prefix.c_str(), prefix.size()) == 0;
 }
 
 
@@ -164,7 +158,6 @@ Java_com_kafianet_reddead_bootstrap_RedDeadTurnipAppComponentFactory_nativeIniti
 
     g_native_library_dir = native_dir != nullptr ? native_dir : "";
     g_app_data_dir = data_dir != nullptr ? data_dir : "";
-    g_app_code_dir = g_native_library_dir;
     const std::string custom_driver_dir = driver_dir != nullptr ? driver_dir : "";
     const std::string custom_driver_name = driver_name != nullptr ? driver_name : "";
 
@@ -173,10 +166,13 @@ Java_com_kafianet_reddead_bootstrap_RedDeadTurnipAppComponentFactory_nativeIniti
     if (driver_dir) env->ReleaseStringUTFChars(driver_directory, driver_dir);
     if (driver_name) env->ReleaseStringUTFChars(driver_library_name, driver_name);
 
+    const std::string private_driver_prefix =
+            g_app_data_dir + "/files/kafianet_red_dead_turnip";
     if (g_native_library_dir.empty() || g_app_data_dir.empty()
             || custom_driver_dir.empty()
-            || custom_driver_name != "libvulkan_freedreno.so") {
-        LOGE("Invalid Red Dead Turnip paths or library name.");
+            || custom_driver_name != "libvulkan_freedreno.so"
+            || custom_driver_dir.rfind(private_driver_prefix, 0) != 0) {
+        LOGE("Invalid Red Dead Turnip paths or non-private driver directory.");
         return JNI_FALSE;
     }
 
@@ -233,19 +229,20 @@ Java_com_kafianet_reddead_bootstrap_RedDeadTurnipAppComponentFactory_nativeIniti
         LOGE("ShadowHook initialization failed: %d", shadow_status);
         return JNI_FALSE;
     }
-    const int byte_status = bytehook_init(BYTEHOOK_MODE_AUTOMATIC, false);
-    if (byte_status != BYTEHOOK_STATUS_CODE_OK) {
-        LOGE("ByteHook initialization failed: %d", byte_status);
-        return JNI_FALSE;
-    }
-
-    // Exclude hook infrastructure and the driver itself from the app-only PLT hooks.
+    // Exclude hook infrastructure and the driver itself before the automatic
+    // loader monitor starts observing newly loaded libraries.
     bytehook_add_ignore("libkafianet_red_dead_bridge.so");
     bytehook_add_ignore("libbytehook.so");
     bytehook_add_ignore("libshadowhook.so");
     bytehook_add_ignore("libhook_impl.so");
     bytehook_add_ignore("libmain_hook.so");
     bytehook_add_ignore("libvulkan_freedreno.so");
+
+    const int byte_status = bytehook_init(BYTEHOOK_MODE_AUTOMATIC, false);
+    if (byte_status != BYTEHOOK_STATUS_CODE_OK) {
+        LOGE("ByteHook initialization failed: %d", byte_status);
+        return JNI_FALSE;
+    }
 
     g_vulkan_handle = handle;
     g_get_instance_proc_addr = get_proc;
