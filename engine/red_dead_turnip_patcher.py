@@ -133,7 +133,7 @@ def _require_tools(paths: dict[str, Path]) -> None:
 def _safe_archive_name(raw: str) -> PurePosixPath | None:
     normalized = str(raw or "").replace("\\", "/")
     member = PurePosixPath(normalized)
-    if member.is_absolute() or not member.parts:
+    if member.is_absolute() or not member.parts or re.match(r"^[A-Za-z]:", normalized):
         return None
     if any(part in ("", ".", "..") for part in member.parts):
         return None
@@ -195,6 +195,8 @@ def _extract_install_set(source: Path, workspace: Path) -> tuple[list[_ApkInput]
                 if member.suffix.casefold() == ".obb" and suffix != ".xapk":
                     continue
                 if member.suffix.casefold() == ".obb":
+                    if int(info.file_size) > MAX_OWNED_ARCHIVE_ENTRY_BYTES:
+                        raise ValueError(f"OBB exceeds the 16 GiB per-file limit: {member.name}")
                     obb_name = member.name
                     if obb_name.casefold() in seen_obb:
                         raise ValueError(f"Duplicate OBB filename: {obb_name}")
