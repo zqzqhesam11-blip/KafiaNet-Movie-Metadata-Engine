@@ -12,6 +12,7 @@ on:
       - fix/adb-native-live-progress-pty-20261130
       - feature/app-folder-access-hardening-20261201
       - feature/legacy-adb-wifi-usb-one-time-20261202
+      - feature/red-dead-turnip-pc-pipeline-20261204
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
