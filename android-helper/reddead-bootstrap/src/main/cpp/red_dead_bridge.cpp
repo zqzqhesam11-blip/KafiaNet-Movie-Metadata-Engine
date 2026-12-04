@@ -257,19 +257,29 @@ Java_com_kafianet_reddead_bootstrap_RedDeadTurnipAppComponentFactory_nativeIniti
         LOGE("ShadowHook initialization failed: %d", shadow_status);
         return JNI_FALSE;
     }
-    // Exclude hook infrastructure and the driver itself before the automatic
-    // loader monitor starts observing newly loaded libraries.
-    bytehook_add_ignore("libkafianet_red_dead_bridge.so");
-    bytehook_add_ignore("libbytehook.so");
-    bytehook_add_ignore("libshadowhook.so");
-    bytehook_add_ignore("libhook_impl.so");
-    bytehook_add_ignore("libmain_hook.so");
-    bytehook_add_ignore("libvulkan_freedreno.so");
-
     const int byte_status = bytehook_init(BYTEHOOK_MODE_AUTOMATIC, false);
     if (byte_status != BYTEHOOK_STATUS_CODE_OK) {
         LOGE("ByteHook initialization failed: %d", byte_status);
         return JNI_FALSE;
+    }
+
+    // ByteHook 1.0.10 creates its ELF manager during bytehook_init().
+    // Therefore the ignore rules must be registered after successful init,
+    // and before any Red Dead-specific interception hooks are installed.
+    const char* ignored_libraries[] = {
+        "libkafianet_red_dead_bridge.so",
+        "libbytehook.so",
+        "libshadowhook.so",
+        "libhook_impl.so",
+        "libmain_hook.so",
+        "libvulkan_freedreno.so"
+    };
+    for (const char* library : ignored_libraries) {
+        const int ignored = bytehook_add_ignore(library);
+        if (ignored != BYTEHOOK_STATUS_CODE_OK) {
+            LOGE("ByteHook could not ignore %s (status=%d)", library, ignored);
+            return JNI_FALSE;
+        }
     }
 
     g_vulkan_handle = handle;
