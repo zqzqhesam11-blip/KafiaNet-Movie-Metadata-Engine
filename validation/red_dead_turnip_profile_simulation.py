@@ -101,12 +101,12 @@ def run() -> None:
 
     pre_android_10 = classify_red_dead_device(
         serial="old",
-        android_api=28,
+        android_api=27,
         primary_abi="arm64-v8a",
         supported_abis=("arm64-v8a",),
         gpu_evidence="Adreno 640",
     )
-    expect(not pre_android_10.eligible, "Android 9 must be rejected by this initial integration profile.")
+    expect(not pre_android_10.eligible, "Android 8.1 must be rejected; the bootstrap uses API 28 AppComponentFactory.")
 
     x86 = classify_red_dead_device(
         serial="x86",
