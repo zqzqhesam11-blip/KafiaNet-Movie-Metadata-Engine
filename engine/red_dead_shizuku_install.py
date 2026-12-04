@@ -415,7 +415,18 @@ def run_red_dead_shizuku_install(
                     )
 
         success = True
-        message = output or "تم تثبيت Red Dead بنجاح عبر Shizuku."
+        clean_replacement = bool(result.get("cleanInstallPerformed"))
+        if clean_replacement:
+            engine.statusChanged.emit(
+                "تمت إزالة نسخة Red Dead السابقة فقط بسبب تعارض توقيع Netflix، "
+                "ثم تثبيت النسخة المعدّلة كتثبيت نظيف."
+            )
+            message = (
+                "تم استبدال نسخة Red Dead السابقة بتثبيت نظيف بسبب اختلاف شهادة التوقيع.\n"
+                + (output or "تم تثبيت Red Dead بنجاح عبر Shizuku.")
+            )
+        else:
+            message = output or "تم تثبيت Red Dead بنجاح عبر Shizuku."
         engine.statusChanged.emit("اكتمل تثبيت Red Dead عبر Shizuku.")
     except Exception as exc:
         message = str(exc)
