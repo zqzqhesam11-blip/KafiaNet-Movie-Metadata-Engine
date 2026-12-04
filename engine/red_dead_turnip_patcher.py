@@ -483,10 +483,18 @@ def prepare_red_dead_turnip_install_set(
 
     has_vulkan, evidence = _has_vulkan_linkage(apk_inputs)
     if not has_vulkan:
-        raise RuntimeError(
-            "No Vulkan linkage evidence was found in the Red Dead native APK files. "
-            "The game may use OpenGL ES; Turnip would not affect an OpenGL ES-only renderer. "
-            "Original APK files were preserved and no patched APK was produced."
+        return RedDeadInstallSet(
+            package_name=RED_DEAD_PACKAGE,
+            apk_paths=tuple(str(item.local_path) for item in apk_inputs),
+            obb_files=tuple(obbs),
+            patched=False,
+            reason=(
+                "No Vulkan linkage evidence was found in the APK native libraries. "
+                "The game may use OpenGL ES; Turnip would not change an OpenGL ES-only renderer. "
+                "The original APK set will be installed unchanged."
+            ),
+            source_sha256=source_hash,
+            certificate_sha256=None,
         )
 
     original_base = base.local_path
