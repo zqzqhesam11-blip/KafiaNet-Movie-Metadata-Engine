@@ -34,10 +34,23 @@ def export(apk: Path, out_dir: Path) -> None:
 
     try:
         with zipfile.ZipFile(apk, "r") as archive:
-            dex = archive.read("classes.dex")
-            if not dex.startswith(b"dex\n") or len(dex) < 112:
-                raise RuntimeError("Staging APK has no valid classes.dex.")
-            (out_dir / "classes.dex").write_bytes(dex)
+            dex_names = [
+                name for name in archive.namelist()
+                if name == "classes.dex" or (
+                    name.startswith("classes") and name.endswith(".dex")
+                    and name[7:-4].isdigit()
+                )
+            ]
+            dex_names.sort(
+                key=lambda name: 1 if name == "classes.dex" else int(name[7:-4])
+            )
+            if not dex_names or dex_names[0] != "classes.dex":
+                raise RuntimeError("Staging APK has no primary classes.dex.")
+            for dex_name in dex_names:
+                dex = archive.read(dex_name)
+                if not dex.startswith(b"dex\n") or len(dex) < 112:
+                    raise RuntimeError(f"Staging APK contains an invalid DEX file: {dex_name}")
+                (out_dir / dex_name).write_bytes(dex)
 
             copied: set[str] = set()
             for info in archive.infolist():
@@ -63,7 +76,8 @@ def export(apk: Path, out_dir: Path) -> None:
     if missing:
         raise RuntimeError("Bootstrap APK is missing required native libraries: " + ", ".join(missing))
     print("Red Dead bootstrap export verified.")
-    print("DEX bytes:", (out_dir / "classes.dex").stat().st_size)
+    for dex_path in sorted(out_dir.glob("classes*.dex")):
+        print(dex_path.name, dex_path.stat().st_size)
     for name in sorted(copied):
         print(name, (native_dir / name).stat().st_size)
 
