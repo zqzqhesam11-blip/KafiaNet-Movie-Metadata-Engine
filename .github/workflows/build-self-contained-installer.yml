@@ -30,7 +30,7 @@ on:
 
 concurrency:
   group: cn-playhub-windows-latest-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -59,7 +59,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           python -m pip install --upgrade pip
-          python -m pip install 'PySide6==6.11.2' 'psutil>=7,<8' 'qrcode>=8,<9' 'pywinpty==3.1.2' pyinstaller
+          python -m pip install 'PySide6==6.11.2' 'psutil>=7,<8' 'qrcode>=8,<9' 'pywinpty==3.1.2' 'cryptography>=45,<48' pyinstaller
           if ($LASTEXITCODE -ne 0) { throw 'Build dependency installation failed.' }
           python -m pip check
           if ($LASTEXITCODE -ne 0) { throw 'Build environment has broken dependencies.' }
@@ -73,7 +73,7 @@ jobs:
       - name: Set up Android SDK 35
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platforms;android-35 build-tools;35.0.0'
+          packages: 'platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.31.6'
 
       - name: Set up Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v6
@@ -81,12 +81,12 @@ jobs:
           gradle-version: '8.10.2'
           cache-provider: basic
 
-      - name: Build unified Android assistant and bundle official Shizuku
+      - name: Build Android assistant and Red Dead native bootstrap
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          gradle -p android-helper :app:assembleRelease --no-daemon --console=plain
-          if ($LASTEXITCODE -ne 0) { throw 'Android Shizuku bridge build failed.' }
+          gradle -p android-helper :app:assembleRelease :reddead-bootstrap:assembleRelease --no-daemon --console=plain
+          if ($LASTEXITCODE -ne 0) { throw 'Android Shizuku bridge or Red Dead native bootstrap build failed.' }
 
           $helperApk = 'android-helper\app\build\outputs\apk\release\app-release.apk'
           if (-not (Test-Path -LiteralPath $helperApk -PathType Leaf)) {
@@ -99,10 +99,82 @@ jobs:
 
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\aapt.exe'
           $badging = (& $aapt dump badging $helperApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='19' versionName='1.7.3'") {
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='20' versionName='1.7.4'") {
             throw "Unified Android assistant identity/version validation failed: $badging"
           }
           Get-FileHash -Algorithm SHA256 -LiteralPath $helperApk | Format-List
+
+          # Build the independent Red Dead AppComponentFactory + native bridge.
+          $bootstrapApk = 'android-helper\reddead-bootstrap\build\outputs\apk\release\reddead-bootstrap-release.apk'
+          if (-not (Test-Path -LiteralPath $bootstrapApk -PathType Leaf)) {
+            throw 'Red Dead native bootstrap APK was not produced.'
+          }
+          $redDeadSupport = Join-Path $supportDir 'red_dead_turnip'
+          $redDeadTools = Join-Path $redDeadSupport 'tools'
+          New-Item -ItemType Directory -Force -Path $redDeadTools | Out-Null
+
+          $bootstrapOut = Join-Path $redDeadSupport 'bootstrap'
+          python validation\export_red_dead_bootstrap_artifacts.py --apk $bootstrapApk --out $bootstrapOut
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead Bootstrap DEX/native extraction failed.' }
+          Copy-Item -LiteralPath 'android-helper\reddead-bootstrap\THIRD_PARTY_NOTICES.txt' -Destination (Join-Path $redDeadSupport 'THIRD_PARTY_NOTICES.txt') -Force
+
+          # Copy exactly the Android SDK Build Tools used in this build.
+          $sdkBuildTools = Join-Path $env:ANDROID_HOME 'build-tools\35.0.0'
+          $patchBuildTools = Join-Path $redDeadTools 'android-build-tools'
+          Copy-Item -LiteralPath $sdkBuildTools -Destination $patchBuildTools -Recurse -Force
+
+          # Pin Apktool by release and SHA-256 before putting it in the portable app.
+          $apktoolJar = Join-Path $redDeadTools 'apktool_3.0.3.jar'
+          $apktoolUrl = 'https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar'
+          Invoke-WebRequest -Uri $apktoolUrl -OutFile $apktoolJar -TimeoutSec 180 -Headers @{ 'User-Agent' = 'CNPlayHub RedDead Builder' }
+          $apktoolHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $apktoolJar).Hash.ToLowerInvariant()
+          if ($apktoolHash -ne 'dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423') {
+            throw "Apktool 3.0.3 SHA-256 mismatch: $apktoolHash"
+          }
+
+          # Pinned community Mesa/Turnip release; not represented as an official Mesa binary.
+          $turnipZip = Join-Path $redDeadSupport 'Turnip-v27.0.0-20261204-r2.zip'
+          $turnipUrl = 'https://github.com/The412Banner/Banners-Turnip/releases/download/v27.0.0-20261204-r2/Turnip-v27.0.0-20261204-r2.zip'
+          Invoke-WebRequest -Uri $turnipUrl -OutFile $turnipZip -TimeoutSec 180 -Headers @{ 'User-Agent' = 'CNPlayHub RedDead Builder' }
+          $turnipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $turnipZip).Hash.ToLowerInvariant()
+          if ($turnipHash -ne '1999d39d21f9ff09ebe398eb4ada8479a0ae38f73e9df2d68e54b8645d751359') {
+            throw "Pinned Turnip ZIP SHA-256 mismatch: $turnipHash"
+          }
+
+          # A JDK17 jlink runtime travels with the app; no system Java install is required.
+          $jreDir = Join-Path $redDeadTools 'jre'
+          if (Test-Path -LiteralPath $jreDir) {
+            Remove-Item -LiteralPath $jreDir -Recurse -Force
+          }
+          $jlink = Join-Path $env:JAVA_HOME 'bin\jlink.exe'
+          if (-not (Test-Path -LiteralPath $jlink -PathType Leaf)) {
+            throw "JDK17 jlink executable is missing: $jlink"
+          }
+          & $jlink --add-modules ALL-MODULE-PATH --strip-debug --no-man-pages --no-header-files --compress=2 --output $jreDir
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $jreDir 'bin\java.exe') -PathType Leaf)) {
+            throw 'Self-contained JRE17 creation for Red Dead APK patching failed.'
+          }
+
+          $bundledJava = Join-Path $jreDir 'bin\java.exe'
+          $apktoolVersion = (& $bundledJava -jar $apktoolJar --version 2>&1 | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $apktoolVersion -ne '3.0.3') {
+            throw "Bundled Apktool verification failed: $apktoolVersion"
+          }
+          foreach ($tool in @(
+            (Join-Path $patchBuildTools 'zipalign.exe'),
+            (Join-Path $patchBuildTools 'aapt.exe'),
+            (Join-Path $patchBuildTools 'lib\apksigner.jar')
+          )) {
+            if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) {
+              throw "Required Android APK patch tool is missing: $tool"
+            }
+          }
+          python -c "from pathlib import Path; from engine.red_dead_turnip_profile import validate_turnip_standard_archive; print(validate_turnip_standard_archive(Path(r'$turnipZip')))"
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Turnip archive metadata/ELF validation failed.' }
+          Get-FileHash -Algorithm SHA256 -LiteralPath $bootstrapApk | Format-List
+          Get-FileHash -Algorithm SHA256 -LiteralPath $apktoolJar | Format-List
+          Get-FileHash -Algorithm SHA256 -LiteralPath $turnipZip | Format-List
+          Write-Host 'RED DEAD PC PATCH SUPPORT BUNDLE: PASS' -ForegroundColor Green
 
           $shizukuUrl = 'https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk'
           $shizukuApk = Join-Path $supportDir 'Shizuku.apk'
@@ -196,6 +268,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead Turnip profile / archive validation simulation failed.' }
           python validation\red_dead_pc_workspace_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC workspace acquisition simulation failed.' }
+          python validation\red_dead_turnip_patcher_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC Turnip APK patcher simulation failed.' }
           python validation\dashboard_artwork_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
           python validation\transfer_summary_today_simulation.py
@@ -222,6 +296,14 @@ jobs:
             'qml\main.qml',
             'qml\pages\BreakWindow.qml',
             'engine\adb_engine.py',
+            'engine\red_dead_turnip_profile.py',
+            'engine\red_dead_pc_workspace.py',
+            'engine\red_dead_turnip_patcher.py',
+            'engine\red_dead_shizuku_install.py',
+            'android-helper\reddead-bootstrap\build.gradle',
+            'android-helper\reddead-bootstrap\src\main\AndroidManifest.xml',
+            'android-helper\reddead-bootstrap\src\main\java\com\kafianet\reddead\bootstrap\RedDeadTurnipAppComponentFactory.java',
+            'android-helper\reddead-bootstrap\src\main\cpp\red_dead_bridge.cpp',
             'engine\transfer_engine.py',
             'engine\path_manager.py',
             'engine\game_config.py',
@@ -253,6 +335,8 @@ jobs:
           sys.path.insert(0, str(Path.cwd()))
           import PySide6, psutil, qrcode
           from engine.adb_engine import ADBEngine
+          from engine.red_dead_turnip_patcher import prepare_red_dead_turnip_install_set
+          from engine.red_dead_pc_workspace import pull_installed_red_dead_apks
           from engine.wireless_pairing import build_adb_pairing_qr_payload, parse_adb_mdns_services
           from engine.windows_elevated_drop import WindowsElevatedDropFilter, is_process_elevated
           from engine.transfer_engine import TransferEngine
