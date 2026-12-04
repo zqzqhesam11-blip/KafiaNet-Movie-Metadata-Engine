@@ -16,6 +16,8 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from engine.red_dead_desktop_patcher import prepare_red_dead_desktop_artifacts
+
 
 def _safe_member(raw: str) -> PurePosixPath | None:
     normalized = str(raw or "").replace("\\", "/")
@@ -118,7 +120,7 @@ def prepare_red_dead_shizuku_bridge(
                 match = re.search(r"\bversionCode=(\d+)", version_text)
                 installed_code = int(match.group(1)) if match else 0
 
-            if installed_code < 19:
+            if installed_code < 20:
                 bundled_helper = Path(str(helper_apk or "")).resolve()
                 if not bundled_helper.is_file():
                     raise FileNotFoundError(
@@ -182,9 +184,9 @@ def prepare_red_dead_shizuku_bridge(
                 verified_text = str(verify.stdout or "") + "\n" + str(verify.stderr or "")
                 verified_match = re.search(r"\bversionCode=(\d+)", verified_text)
                 verified_code = int(verified_match.group(1)) if verified_match else 0
-                if verified_code < 19:
+                if verified_code < 20:
                     raise RuntimeError(
-                        "لم يتم تأكيد تحديث مساعد Shizuku إلى إصدار Red Dead RPC 1.7.3."
+                        "لم يتم تأكيد تحديث مساعد Shizuku إلى إصدار Red Dead RPC 1.7.4."
                     )
 
             if engine._cancel_event.is_set():
@@ -234,9 +236,17 @@ def run_red_dead_shizuku_install(
         if not re.fullmatch(r"[a-fA-F0-9]{24}", str(install_id or "")):
             raise ValueError("Invalid Red Dead install session id.")
 
-        apk_paths, obb_files = _extract_packages(apk_path, Path(temporary.name))
+        source_apks, obb_files = _extract_packages(apk_path, Path(temporary.name))
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت Red Dead.")
+        desktop_artifacts = prepare_red_dead_desktop_artifacts(
+            engine=engine,
+            device=str(device),
+            source_apks=source_apks,
+            package_name=str(package_name),
+            work_dir=Path(temporary.name),
+        )
+        apk_paths = desktop_artifacts.apk_paths
 
         mkdir = engine._run(
             ["-s", str(device), "shell", "mkdir", "-p", stage_root],
@@ -273,6 +283,48 @@ def run_red_dead_shizuku_install(
                 )
             remote_apks.append(remote)
 
+        remote_driver = f"{stage_root}/driver.zip"
+        engine.statusChanged.emit(
+            "جاري إرسال تعريف Turnip الموثق إلى الهاتف..."
+        )
+        pushed_driver = engine._run_install_command(
+            ["-s", str(device), "push", str(desktop_artifacts.driver_zip), remote_driver],
+            timeout=900,
+        )
+        if pushed_driver.returncode != 0:
+            detail = (str(pushed_driver.stderr or "") + "\n" + str(pushed_driver.stdout or "")).strip()
+            raise RuntimeError("تعذر إرسال حزمة Turnip إلى الهاتف: " + (detail or "adb push failed"))
+
+        stage_payload = {
+            "installId": str(install_id),
+            "packageName": str(package_name),
+            "driverZipPath": remote_driver,
+            "configJson": desktop_artifacts.config_json,
+        }
+        stage_request = urllib.request.Request(
+            f"http://127.0.0.1:{int(port)}/red-dead/stage-driver",
+            data=json.dumps(stage_payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "X-Kafia-Token": str(token),
+                "Content-Type": "application/json; charset=utf-8",
+            },
+            method="POST",
+        )
+        engine.statusChanged.emit(
+            f"جاري تجهيز {desktop_artifacts.driver_release} داخل مساحة Red Dead..."
+        )
+        try:
+            with urllib.request.urlopen(stage_request, timeout=300) as response:
+                stage_raw = response.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Red Dead Turnip staging HTTP {exc.code}: {detail}") from exc
+        stage_result = json.loads(stage_raw) if stage_raw else {}
+        if stage_result.get("success") is not True:
+            raise RuntimeError(
+                str(stage_result.get("error") or "تعذر تجهيز ملفات Turnip قبل التثبيت.")
+            )
+
         payload = {
             "installId": str(install_id),
             "apkPaths": remote_apks,
@@ -300,6 +352,13 @@ def run_red_dead_shizuku_install(
         result = json.loads(raw) if raw else {}
         output = str(result.get("output") or result.get("error") or "").strip()
         if result.get("success") is not True:
+            lowered = output.casefold()
+            if "install_failed_update_incompatible" in lowered or "signatures do not match" in lowered:
+                raise RuntimeError(
+                    "رفض Android تثبيت النسخة المعدّلة فوق النسخة الحالية بسبب اختلاف توقيع Netflix. "
+                    "لم يحذف KafiaNet اللعبة ولم يزل بياناتها. لا تتابع بإزالة النسخة القديمة قبل حفظ ما تستطيع من بياناتك.\n"
+                    + output
+                )
             raise RuntimeError(output or "فشل تثبيت Red Dead عبر Shizuku.")
 
         if obb_files:
