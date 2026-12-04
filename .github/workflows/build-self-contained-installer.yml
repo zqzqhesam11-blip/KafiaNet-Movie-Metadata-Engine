@@ -739,7 +739,7 @@ jobs:
             Set-Content -LiteralPath 'installer\SHA256SUMS.txt' -Encoding ascii
 
       - name: Publish Windows downloads to GitHub Release
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref != 'refs/heads/feature/red-dead-turnip-pc-pipeline-20261204'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
