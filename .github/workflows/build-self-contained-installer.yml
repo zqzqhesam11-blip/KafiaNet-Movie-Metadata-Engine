@@ -822,6 +822,16 @@ jobs:
           "SHA256  CN_PLAYHUB_Setup.exe  $hash" |
             Set-Content -LiteralPath 'installer\SHA256SUMS.txt' -Encoding ascii
 
+      - name: Upload Red Dead feature branch Windows installer artifact
+        if: github.ref == 'refs/heads/feature/red-dead-turnip-pc-pipeline-20261204'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CN-PlayHub-Windows-RedDead-${{ github.sha }}
+          path: |
+            installer/CN_PLAYHUB_Setup.exe
+            installer/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
       - name: Publish Windows downloads to GitHub Release
         if: github.event_name != 'pull_request' && github.ref != 'refs/heads/feature/red-dead-turnip-pc-pipeline-20261204'
         shell: pwsh
