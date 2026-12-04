@@ -194,6 +194,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead-only Shizuku install simulation failed.' }
           python validation\red_dead_turnip_profile_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead Turnip profile / archive validation simulation failed.' }
+          python validation\red_dead_pc_workspace_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC workspace acquisition simulation failed.' }
           python validation\dashboard_artwork_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
           python validation\transfer_summary_today_simulation.py
