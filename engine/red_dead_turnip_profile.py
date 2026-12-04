@@ -181,8 +181,8 @@ def classify_red_dead_device(
 
     if android_api is None:
         return profile(False, False, None, "unknown", "تعذر قراءة إصدار Android؛ لن يتم اختيار تعريف تلقائيًا.")
-    if android_api < 29:
-        return profile(False, False, None, "unsupported_android", "هذا المسار يتطلب Android 10 أو أحدث.")
+    if android_api < 28:
+        return profile(False, False, None, "unsupported_android", "هذا المسار يتطلب Android 9 أو أحدث (API 28).")
     if "arm64-v8a" not in abi_values:
         return profile(False, False, None, "unsupported_abi", "الجهاز لا يعلن دعم ABI arm64-v8a.")
     if gpu_model is None:
