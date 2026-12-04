@@ -523,5 +523,36 @@ def prepare_red_dead_turnip_install_set(
     # Replace only the staged workspace copy of base.apk; the selected original stays untouched.
     patched_base = workspace / "base.apk"
     shutil.copy2(rebuilt, patched_base)
-    base.local_path = patched_base  # dataclass is frozen; this assignment is intentionally avoided below
-    raise AssertionError("internal: frozen base record must be replaced before signing")
+    if _package_name(patched_base, paths) != RED_DEAD_PACKAGE:
+        raise RuntimeError("The rebuilt base APK package id changed unexpectedly.")
+
+    apk_paths: list[str] = []
+    expected_certificate: str | None = None
+    for item in apk_inputs:
+        local = patched_base if item.is_base else item.local_path
+        certificate_digest = _sign_and_verify(local, paths, api)
+        if expected_certificate is None:
+            expected_certificate = certificate_digest
+        elif certificate_digest != expected_certificate:
+            raise RuntimeError(
+                "Red Dead base/split APKs were not signed with the same certificate."
+            )
+        if _package_name(local, paths) != RED_DEAD_PACKAGE:
+            raise RuntimeError(f"Package id verification failed after signing: {local.name}")
+        _validate_apk(local)
+        apk_paths.append(str(local))
+
+    if not apk_paths or Path(apk_paths[0]).name != "base.apk":
+        raise RuntimeError("Final Red Dead install set is missing its first base.apk.")
+    return RedDeadInstallSet(
+        package_name=RED_DEAD_PACKAGE,
+        apk_paths=tuple(apk_paths),
+        obb_files=tuple(obbs),
+        patched=True,
+        reason=(
+            "Patched on the PC: manifest factory, Bootstrap DEX, native Vulkan bridge, "
+            "private Turnip driver asset, and same-certificate base/split signing verified."
+        ),
+        source_sha256=source_hash,
+        certificate_sha256=expected_certificate,
+    )
