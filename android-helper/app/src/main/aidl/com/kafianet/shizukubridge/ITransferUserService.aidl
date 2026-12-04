@@ -15,4 +15,5 @@ interface ITransferUserService {
     String checkDirectStreamFiles(String jobId, String destination, String filesJson) = 17;
     String getLastStartError() = 18;
     String installPackages(String installId, in String[] apkPaths, boolean replace) = 19;
+    String installRedDeadPackages(String installId, in String[] apkPaths, boolean replace, String packageName) = 20;
 }
