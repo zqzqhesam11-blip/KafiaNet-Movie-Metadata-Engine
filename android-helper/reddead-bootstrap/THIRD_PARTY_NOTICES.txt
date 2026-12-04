@@ -17,13 +17,13 @@ code from the AGPL-3.0 Ka0SGFX project.
 
 3. ByteHook
    Upstream: https://github.com/bytedance/bhook
-   Maven artifact: com.bytedance:bytehook:1.1.2
+   Maven artifact: com.bytedance:bytehook:1.0.10
    License: MIT
    Copyright (c) 2020-2026 ByteDance, Inc. and contributors
 
 4. ShadowHook
    Upstream: https://github.com/bytedance/android-inline-hook
-   Maven artifact: com.bytedance.android:shadowhook:2.0.1
+   Maven artifact: com.bytedance.android:shadowhook:1.0.10
    License: MIT
    Copyright (c) 2021-2026 ByteDance, Inc. and contributors
 
