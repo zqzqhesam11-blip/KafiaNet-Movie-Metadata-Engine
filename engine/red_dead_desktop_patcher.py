@@ -301,6 +301,8 @@ def _bundled_turnip_archive(engine) -> tuple[Path, dict]:
 
     expected_size = manifest.get("size")
     expected_sha256 = str(manifest.get("sha256") or "").lower()
+    if archive.stat().st_size > 64 * 1024 * 1024:
+        raise RuntimeError("حزمة Mesa Turnip تتجاوز حد مساعد Shizuku؛ أوقفنا النقل.")
     if not isinstance(expected_size, int) or expected_size <= 0:
         raise RuntimeError("حجم حزمة Mesa Turnip غير صالح.")
     if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
@@ -309,7 +311,8 @@ def _bundled_turnip_archive(engine) -> tuple[Path, dict]:
     _emit(engine, "التحقق من حزمة Mesa Turnip المضمنة وبصمة SHA-256...")
     if archive.stat().st_size != expected_size:
         raise RuntimeError("حجم حزمة Mesa Turnip لا يطابق بيان البناء.")
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    with archive.open("rb") as archive_stream:
+        digest = hashlib.file_digest(archive_stream, "sha256").hexdigest()
     if digest != expected_sha256:
         raise RuntimeError("فشل تحقق SHA-256 لحزمة Mesa Turnip؛ أوقفنا التثبيت.")
 

@@ -80,6 +80,7 @@ jobs:
           set -euxo pipefail
           NDK="$ANDROID_HOME/ndk/27.2.12479018"
           TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="$TOOLCHAIN:$PATH"
           test -x "$TOOLCHAIN/aarch64-linux-android-ar"
           test -x "$TOOLCHAIN/aarch64-linux-android31-clang"
           test -x "$TOOLCHAIN/aarch64-linux-android31-clang++"
@@ -232,7 +233,7 @@ jobs:
           }
           $zip = Get-Item -LiteralPath (Join-Path $driverDir 'turnip-adreno640-mesa.zip')
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip.FullName).Hash.ToLowerInvariant()
-          if ($zip.Length -ne [int64]$manifest.size -or $hash -ne [string]$manifest.sha256) {
+          if ($zip.Length -gt 64MB -or $zip.Length -ne [int64]$manifest.size -or $hash -ne [string]$manifest.sha256) {
             throw 'Mesa Turnip archive size or SHA-256 does not match its build manifest.'
           }
           Write-Host "MESA COMMIT: $($manifest.mesaCommit)"
