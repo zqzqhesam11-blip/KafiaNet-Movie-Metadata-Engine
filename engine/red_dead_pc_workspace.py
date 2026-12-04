@@ -89,6 +89,40 @@ def _validate_apk(path: Path) -> None:
         raise ValueError(f"Invalid APK archive {path.name}: {exc}") from exc
 
 
+def list_verified_installed_red_dead_apks(workspace_dir: str | Path) -> tuple[str, ...]:
+    """Return the verified base/split files captured by pull_installed_red_dead_apks."""
+    work = Path(workspace_dir).expanduser().resolve(strict=True)
+    manifest_path = work / "source_manifest.json"
+    if not manifest_path.is_file():
+        raise ValueError("Red Dead workspace has no source manifest.")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("package_name") != RED_DEAD_PACKAGE:
+        raise ValueError("Red Dead workspace package id does not match.")
+    entries = manifest.get("files")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Red Dead source manifest has no APK entries.")
+    base = [item for item in entries if bool(item.get("is_base"))]
+    if len(base) != 1:
+        raise ValueError("Red Dead workspace must contain exactly one base APK.")
+    ordered = base + [item for item in entries if item not in base]
+    result: list[str] = []
+    for index, item in enumerate(ordered):
+        name = str(item.get("local_file") or "")
+        if not name or Path(name).name != name or "/" in name or "\\" in name:
+            raise ValueError(f"Unsafe APK filename in Red Dead manifest: {name!r}")
+        local = (work / name).resolve(strict=True)
+        if local.parent != work or not local.is_file():
+            raise ValueError(f"Red Dead APK is missing or outside the workspace: {name}")
+        _validate_apk(local)
+        expected = str(item.get("sha256") or "").lower()
+        if len(expected) != 64 or _sha256(local) != expected:
+            raise ValueError(f"Red Dead APK SHA-256 verification failed: {name}")
+        result.append(str(local))
+    if Path(result[0]).name != "base.apk":
+        raise ValueError("Red Dead source manifest base APK is not base.apk.")
+    return tuple(result)
+
+
 def pull_installed_red_dead_apks(
     engine: Any,
     serial: str,
