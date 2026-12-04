@@ -44,7 +44,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: Checkout selected branch
@@ -222,7 +222,7 @@ jobs:
           PYTHONUTF8: '1'
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m compileall -q app_qml.py engine validation
+          python -m compileall -q app_qml.py engine tools validation
           if ($LASTEXITCODE -ne 0) { throw 'Python source syntax validation failed.' }
           python validation\fullscreen_protection_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Windows fullscreen protection simulation failed.' }
@@ -477,6 +477,18 @@ jobs:
             $adb = Join-Path $bundleDir 'platform-tools\adb.exe'
           }
           if (-not (Test-Path -LiteralPath $adb -PathType Leaf)) { throw 'Bundled ADB tools are missing.' }
+
+          $redDeadTools = Join-Path $bundleDir '_internal\red_dead_tools'
+          foreach ($required in @(
+            'kafianet-reddead-patcher.jar',
+            'runtime\bin\java.exe',
+            'runtime\bin\keytool.exe'
+          )) {
+            if (-not (Test-Path -LiteralPath (Join-Path $redDeadTools $required) -PathType Leaf)) {
+              throw "Frozen Red Dead desktop patcher runtime is missing: $required"
+            }
+          }
+          Write-Host 'FROZEN RED DEAD DESKTOP PATCHER + JAVA RUNTIME: PASS' -ForegroundColor Green
 
           # Qt's own QML controls remain required runtime files; reject app QML copied loose outside PySide6.
           $looseAppQml = @(Get-ChildItem -LiteralPath $bundleDir -Recurse -File -Filter '*.qml' |
