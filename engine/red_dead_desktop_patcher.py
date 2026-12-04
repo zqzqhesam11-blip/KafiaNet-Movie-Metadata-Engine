@@ -28,6 +28,7 @@ MIN_ANDROID_API = 31
 SOC_TO_ADRENO = {
     "SM8150": 640,
     "SM8150P": 640,
+    "MSMNILE": 640,
 }
 
 
@@ -106,15 +107,28 @@ def detect_red_dead_device(engine, device: str) -> tuple[int, str, str]:
         )
     except Exception:
         gpu_text = ""
-    try:
-        soc_text = _adb_text(engine, device, ["shell", "getprop", "ro.soc.model"])
-    except Exception:
-        soc_text = ""
-    if not soc_text:
+    soc_values = []
+    for prop in (
+        "ro.soc.model",
+        "ro.vendor.qti.soc_model",
+        "ro.board.platform",
+        "ro.hardware.chipname",
+        "ro.hardware",
+    ):
         try:
-            soc_text = _adb_text(engine, device, ["shell", "getprop", "ro.hardware"])
+            value = _adb_text(engine, device, ["shell", "getprop", prop])
         except Exception:
-            soc_text = ""
+            value = ""
+        if value:
+            soc_values.append(value)
+    for sysfs_path in ("/sys/devices/soc0/machine", "/sys/devices/soc0/family"):
+        try:
+            value = _adb_text(engine, device, ["shell", "cat", sysfs_path])
+        except Exception:
+            value = ""
+        if value:
+            soc_values.append(value)
+    soc_text = " ".join(soc_values)
 
     model = parse_adreno_model(gpu_text, soc_text)
     if model is None:
@@ -298,6 +312,13 @@ def _bundled_turnip_archive(engine) -> tuple[Path, dict]:
         raise RuntimeError("بصمة commit الخاصة بمصدر Mesa غير صالحة.")
     if manifest.get("asset") != TURNIP_DRIVER_ARCHIVE:
         raise RuntimeError("اسم ملف Turnip داخل بيان البناء غير متوقع.")
+    if (
+        manifest.get("androidApi") != MIN_ANDROID_API
+        or manifest.get("abi") != "arm64-v8a"
+        or manifest.get("gpuFamily") != "Qualcomm Adreno 6xx"
+        or manifest.get("kernelModeDriver") != "kgsl"
+    ):
+        raise RuntimeError("بيان Mesa Turnip لا يطابق ملف تعريف هاتف Adreno 640 المستهدف.")
 
     expected_size = manifest.get("size")
     expected_sha256 = str(manifest.get("sha256") or "").lower()

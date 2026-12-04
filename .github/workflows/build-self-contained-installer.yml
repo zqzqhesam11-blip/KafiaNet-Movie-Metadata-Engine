@@ -122,6 +122,7 @@ jobs:
           DRIVER="$(find build-android-aarch64 -type f -name libvulkan_freedreno.so -print -quit)"
           test -n "$DRIVER"
           test -s "$DRIVER"
+          "$TOOLCHAIN/llvm-strip" --strip-unneeded "$DRIVER"
           "$TOOLCHAIN/llvm-readelf" -h "$DRIVER" | tee turnip-elf-header.txt
           grep -q 'Class:.*ELF64' turnip-elf-header.txt
           grep -q 'Machine:.*AArch64' turnip-elf-header.txt
@@ -139,6 +140,14 @@ jobs:
           version = pathlib.Path("mesa/VERSION").read_text().strip()
           library = root / "libvulkan_freedreno.so"
           meta = {
+              "schemaVersion": 1,
+              "name": "Mesa Turnip " + version,
+              "description": "Official Mesa Freedreno Vulkan driver built from commit " + commit,
+              "author": "Mesa Project",
+              "packageVersion": commit[:12],
+              "vendor": "Mesa",
+              "driverVersion": version + "-" + commit[:12],
+              "minApi": 31,
               "libraryName": "libvulkan_freedreno.so",
               "mesaCommit": commit,
               "mesaVersion": version,

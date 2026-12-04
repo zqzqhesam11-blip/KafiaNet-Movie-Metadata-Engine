@@ -32,6 +32,7 @@ def main() -> int:
             "Official Mesa driver archive name changed")
     require(parse_adreno_model("Adreno (TM) 640", "") == 640, "Adreno 640 probe failed")
     require(parse_adreno_model("", "Qualcomm SM8150") == 640, "SM8150 fallback failed")
+    require(parse_adreno_model("", "msmnile") == 640, "Snapdragon 855 platform fallback failed")
     require(parse_adreno_model("Adreno 740", "SM8550") == 740, "Adreno 740 detection failed")
     require(parse_adreno_model("unknown", "unknown") is None, "Unknown GPU must not be guessed")
 

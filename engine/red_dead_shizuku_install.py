@@ -69,9 +69,17 @@ def _extract_packages(source_path: str, work_dir: Path):
                     shutil.copyfileobj(reader, writer)
                 obb_paths.append((obb_name, local))
 
+    base_entries = [
+        item for item in apk_entries
+        if item[0].endswith("/base.apk")
+        or item[0] == "base.apk"
+        or item[0].endswith("/base-master.apk")
+        or item[0] == "base-master.apk"
+    ]
+    if not base_entries:
+        raise ValueError("Red Dead archive has no base.apk/base-master.apk; refusing to patch a split as the base.")
     apk_entries.sort(key=lambda item: (
-        not (item[0].endswith("/base.apk") or item[0] == "base.apk"
-             or item[0].endswith("/base-master.apk") or item[0] == "base-master.apk"),
+        item not in base_entries,
         item[0],
     ))
     apk_paths = [item[1] for item in apk_entries]
@@ -124,7 +132,7 @@ def prepare_red_dead_shizuku_bridge(
                 bundled_helper = Path(str(helper_apk or "")).resolve()
                 if not bundled_helper.is_file():
                     raise FileNotFoundError(
-                        "ملف مساعد Red Dead Shizuku 1.7.3 غير موجود: " + str(bundled_helper)
+                        "ملف مساعد Red Dead Shizuku 1.7.4 غير موجود: " + str(bundled_helper)
                     )
 
                 def install_helper():
@@ -193,7 +201,7 @@ def prepare_red_dead_shizuku_bridge(
                 raise RuntimeError("تم إلغاء تجهيز Shizuku لتثبيت Red Dead.")
 
             # Existing ADBEngine Shizuku setup is reused unchanged.
-            # Its generic package-presence gate sees v1.7.3 already installed.
+            # Its generic package-presence gate sees v1.7.4 already installed.
             engine.prepare_shizuku_bridge(
                 device,
                 str(shizuku_apk),
