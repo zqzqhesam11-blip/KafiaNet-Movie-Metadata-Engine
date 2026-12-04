@@ -8,7 +8,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 import re
+import tempfile
+import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -346,3 +349,67 @@ def validate_turnip_standard_archive(
         minimum_android_api=minimum_api,
         release_tag=TURNIP_STANDARD_RELEASE["tag"],
     )
+
+def download_turnip_standard_archive(
+    destination: str | Path,
+    *,
+    timeout: int = 90,
+) -> TurnipArchiveValidation:
+    """Download only the pinned GitHub Android Standard asset and verify it before publish."""
+    target = Path(destination).expanduser().resolve()
+    if target.name != TURNIP_STANDARD_RELEASE["asset"]:
+        raise ValueError(
+            "Turnip destination must use the pinned Android Standard asset name: "
+            + TURNIP_STANDARD_RELEASE["asset"]
+        )
+    if target.exists():
+        # Never silently overwrite a cached driver or replace a failed download.
+        return validate_turnip_standard_archive(target)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    url = (
+        "https://github.com/"
+        + TURNIP_STANDARD_RELEASE["repository"]
+        + "/releases/download/"
+        + TURNIP_STANDARD_RELEASE["tag"]
+        + "/"
+        + TURNIP_STANDARD_RELEASE["asset"]
+    )
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "KafiaNet-Control-Pro-RedDead-Turnip"},
+        method="GET",
+    )
+
+    with tempfile.TemporaryDirectory(prefix="kafianet_turnip_", dir=str(target.parent)) as temp_dir:
+        temporary_archive = Path(temp_dir) / TURNIP_STANDARD_RELEASE["asset"]
+        total = 0
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                status = int(getattr(response, "status", 200) or 200)
+                if status < 200 or status >= 300:
+                    raise RuntimeError(f"Turnip download returned HTTP {status}.")
+                with temporary_archive.open("wb") as output:
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > 100 * 1024 * 1024:
+                            raise RuntimeError("Turnip archive exceeded the 100 MiB safety limit.")
+                        output.write(chunk)
+        except Exception:
+            temporary_archive.unlink(missing_ok=True)
+            raise
+
+        verified = validate_turnip_standard_archive(temporary_archive)
+        os.replace(temporary_archive, target)
+        return TurnipArchiveValidation(
+            path=str(target),
+            sha256=verified.sha256,
+            library_name=verified.library_name,
+            driver_version=verified.driver_version,
+            minimum_android_api=verified.minimum_android_api,
+            release_tag=verified.release_tag,
+        )
+
