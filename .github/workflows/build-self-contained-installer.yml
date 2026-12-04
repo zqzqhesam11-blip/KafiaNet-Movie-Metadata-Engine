@@ -12,6 +12,7 @@ on:
       - fix/adb-native-live-progress-pty-20261130
       - feature/app-folder-access-hardening-20261201
       - feature/legacy-adb-wifi-usb-one-time-20261202
+      - feature/red-dead-desktop-turnip-patcher-20261204
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -25,6 +26,9 @@ on:
       - 'games.json'
       - 'platform-tools/**'
       - 'validation/**'
+      - 'tools/**'
+      - 'third_party/**'
+      - '.gitmodules'
   workflow_dispatch:
 
 concurrency:
@@ -45,6 +49,8 @@ jobs:
     steps:
       - name: Checkout selected branch
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Set up Python 3.14 x64
         uses: actions/setup-python@v5
@@ -72,7 +78,7 @@ jobs:
       - name: Set up Android SDK 35
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platforms;android-35 build-tools;35.0.0'
+          packages: 'platforms;android-35 build-tools;35.0.0 platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.31.6'
 
       - name: Set up Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v6
@@ -98,7 +104,7 @@ jobs:
 
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\aapt.exe'
           $badging = (& $aapt dump badging $helperApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='19' versionName='1.7.3'") {
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='20' versionName='1.7.4'") {
             throw "Unified Android assistant identity/version validation failed: $badging"
           }
           Get-FileHash -Algorithm SHA256 -LiteralPath $helperApk | Format-List
@@ -111,6 +117,60 @@ jobs:
           }
           Get-FileHash -Algorithm SHA256 -LiteralPath $shizukuApk | Format-List
           Write-Host 'Android bridge and official Shizuku APKs are ready for PyInstaller.' -ForegroundColor Green
+      - name: Set up JDK 21 for the PC-side Android patcher
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle 9.2.1 for the pinned Ka0SGFX build
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.2.1'
+          cache-provider: basic
+
+      - name: Build Red Dead desktop patcher and self-contained Java runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $upstream = 'third_party/Ka0SGFX'
+          if (-not (Test-Path -LiteralPath (Join-Path $upstream 'LICENSE') -PathType Leaf)) {
+            throw 'Pinned AGPL-3.0 Ka0SGFX submodule or license is missing.'
+          }
+          python tools/prepare_kaosgfx_build.py --repo $upstream
+          if ($LASTEXITCODE -ne 0) { throw 'Ka0SGFX Windows SDK path preparation failed.' }
+
+          gradle -p $upstream :patcher:assembleRelease --no-daemon --console=plain
+          if ($LASTEXITCODE -ne 0) { throw 'Ka0SGFX Android bootstrap/native bridge build failed.' }
+
+          gradle -p tools/red_dead_patcher jar --no-daemon --console=plain
+          if ($LASTEXITCODE -ne 0) { throw 'KafiaNet Red Dead desktop APK patcher build failed.' }
+
+          $jarSource = 'tools/red_dead_patcher/build/libs/kafianet-reddead-patcher.jar'
+          if (-not (Test-Path -LiteralPath $jarSource -PathType Leaf)) {
+            throw 'Red Dead desktop patcher JAR was not produced.'
+          }
+          $toolsDir = 'build/red_dead_tools'
+          New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+          Copy-Item -LiteralPath $jarSource -Destination (Join-Path $toolsDir 'kafianet-reddead-patcher.jar') -Force
+
+          $jlink = Join-Path $env:JAVA_HOME 'bin/jlink.exe'
+          if (-not (Test-Path -LiteralPath $jlink -PathType Leaf)) { throw 'JDK 21 jlink.exe is missing.' }
+          $runtime = Join-Path $toolsDir 'runtime'
+          if (Test-Path -LiteralPath $runtime) { Remove-Item -LiteralPath $runtime -Recurse -Force }
+          & $jlink --add-modules ALL-MODULE-PATH --bind-services --strip-debug --no-header-files --no-man-pages --output $runtime
+          if ($LASTEXITCODE -ne 0) { throw 'Could not produce the self-contained Red Dead Java runtime.' }
+          foreach ($required in @('bin/java.exe', 'bin/keytool.exe')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $runtime $required) -PathType Leaf)) {
+              throw "Bundled Java runtime is missing $required."
+            }
+          }
+          $javaVersion = (& (Join-Path $runtime 'bin/java.exe') -version 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $javaVersion -notmatch '21\.') { throw "Unexpected bundled Java runtime: $javaVersion" }
+
+          Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $toolsDir 'kafianet-reddead-patcher.jar') | Format-List
+          Write-Host 'RED DEAD DESKTOP PATCHER + PINNED KAOSGFX NATIVE BOOTSTRAP: READY' -ForegroundColor Green
+
       - name: Download official Google Android SDK Platform-Tools
         shell: pwsh
         run: |
@@ -191,6 +251,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Shizuku transfer policy simulation failed.' }
           python validation\shizuku_install_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead-only Shizuku install simulation failed.' }
+          python validation\red_dead_desktop_patcher_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC patcher / Turnip safety simulation failed.' }
           python validation\dashboard_artwork_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
           python validation\transfer_summary_today_simulation.py
