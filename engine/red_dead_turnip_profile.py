@@ -319,17 +319,30 @@ def validate_turnip_standard_archive(
                 member = PurePosixPath(raw_name)
                 if member.is_absolute() or any(part in ("", ".", "..") for part in member.parts):
                     raise ValueError(f"Unsafe path in Turnip ZIP: {raw_name!r}")
-            if "meta.json" not in names:
-                raise ValueError("Turnip archive does not contain root meta.json.")
+            expected_entries = sorted(["meta.json", TURNIP_STANDARD_RELEASE["library"]])
+            if sorted(names) != expected_entries:
+                raise ValueError(
+                    "Turnip Android Standard ZIP must contain exactly "
+                    + ", ".join(expected_entries)
+                    + "; Wayland/Linux packages are not accepted."
+                )
             library_name = TURNIP_STANDARD_RELEASE["library"]
-            if library_name not in names:
-                raise ValueError(f"Turnip archive does not contain {library_name}.")
-            if len(archive.read(library_name)) == 0:
-                raise ValueError("Turnip Vulkan library is empty.")
+            with archive.open(library_name, "r") as library:
+                elf_header = library.read(20)
+            if (
+                len(elf_header) < 20
+                or elf_header[:4] != b"\\x7fELF"
+                or elf_header[4] != 2
+                or elf_header[5] != 1
+                or int.from_bytes(elf_header[18:20], "little") != 0xB7
+            ):
+                raise ValueError("Turnip library is not a 64-bit little-endian AArch64 Android ELF.")
             metadata = json.loads(archive.read("meta.json").decode("utf-8"))
     except (zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"Invalid Turnip driver archive: {exc}") from exc
 
+    if int(metadata.get("schemaVersion", 0)) != 1:
+        raise ValueError("Turnip metadata schemaVersion is not 1.")
     if _clean(metadata.get("libraryName")) != TURNIP_STANDARD_RELEASE["library"]:
         raise ValueError("Turnip metadata libraryName does not match the expected Freedreno Vulkan driver.")
     if _clean(metadata.get("vendor")).casefold() != "mesa":
