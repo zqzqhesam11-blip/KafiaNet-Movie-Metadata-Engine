@@ -181,8 +181,8 @@ def classify_red_dead_device(
 
     if android_api is None:
         return profile(False, False, None, "unknown", "تعذر قراءة إصدار Android؛ لن يتم اختيار تعريف تلقائيًا.")
-    if android_api < 28:
-        return profile(False, False, None, "unsupported_android", "هذا المسار يتطلب Android 9 أو أحدث (API 28).")
+    if android_api < 29:
+        return profile(False, False, None, "unsupported_android", "Bootstrap الفعلي يستخدم instantiateClassLoader المتاح من Android 10/API 29؛ لن يتم تعديل APK على API أقدم.")
     if "arm64-v8a" not in abi_values:
         return profile(False, False, None, "unsupported_abi", "الجهاز لا يعلن دعم ABI arm64-v8a.")
     if gpu_model is None:
@@ -226,6 +226,19 @@ def classify_red_dead_device(
         "unsupported_gpu_generation",
         f"Adreno {gpu_model} خارج عائلات Turnip المعتمدة في كتالوج هذا المسار.",
     )
+
+
+# Rockstar's published Android support list (support article last updated 2025-12-04).
+# This is only used to avoid unnecessary APK modification on listed chipsets;
+# it is not a compatibility guarantee for every device using the chipset.
+ROCKSTAR_SUPPORTED_QUALCOMM_SOCS = frozenset({
+    "SM8350", "SM8450", "SM8475", "SM8550", "SM8650", "SM8750", "SM8850",
+})
+
+
+def is_rockstar_officially_supported_qualcomm_soc(soc_model: str) -> bool:
+    match = _SOC_PATTERN.search(_clean(soc_model))
+    return bool(match and match.group(1).upper() in ROCKSTAR_SUPPORTED_QUALCOMM_SOCS)
 
 
 def probe_red_dead_device(engine: Any, serial: str) -> RedDeadDeviceProfile:
