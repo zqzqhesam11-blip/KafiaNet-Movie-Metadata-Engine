@@ -57,6 +57,6 @@ android {
 dependencies {
     // ByteHook provides scoped PLT/GOT interception; ShadowHook is its native
     // inline-hook dependency. Neither library is copied from the AGPL Ka0SGFX project.
-    implementation 'com.bytedance:bytehook:1.1.2'
-    implementation 'com.bytedance.android:shadowhook:2.0.1'
+    implementation 'com.bytedance:bytehook:1.0.10'
+    implementation 'com.bytedance.android:shadowhook:1.0.10'
 }
