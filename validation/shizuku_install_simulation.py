@@ -45,12 +45,17 @@ require("red-dead/install" in installer,
 require("def prepare_red_dead_shizuku_bridge(" in installer,
         "The Red Dead-only helper upgrade path is missing.")
 require("installPackages(String installId, in String[] apkPaths, boolean replace) = 19;" in aidl,
+        "The existing generic helper install RPC must keep its transaction id.")
+require("installRedDeadPackages(String installId, in String[] apkPaths, boolean replace, String packageName) = 20;" in aidl,
+        "The Red Dead-only install RPC must use its dedicated transaction id.")
+require("public String installRedDeadPackages(" in service,
+        "The Red Dead-only helper install implementation is missing.");
         "The helper AIDL install RPC is missing.")
 require("public String installPackages(String installId, String[] apkPaths, boolean replace)" in service,
         "The helper install RPC implementation is missing.")
 require('"/red-dead/install".equals(path)' in activity,
         "The Android helper route is not scoped to Red Dead.")
-require("versionCode 19" in gradle and "versionName '1.7.3'" in gradle,
+require("versionCode 20" in gradle and "versionName '1.7.4'" in gradle,
         "The Android helper version does not match its install RPC.")
 require(".version(14)" in activity,
         "The Shizuku UserService interface version was not advanced.")
