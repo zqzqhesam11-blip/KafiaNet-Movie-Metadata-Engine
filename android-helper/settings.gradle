@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "KafiaNetShizukuBridge"
-include(":app")
+include(":app", ":reddead-bootstrap")
