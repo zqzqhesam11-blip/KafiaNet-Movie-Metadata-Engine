@@ -21,6 +21,7 @@ from engine.red_dead_turnip_patcher import (
     ORIGINAL_FACTORY_META,
 )
 from engine.red_dead_turnip_profile import (
+    has_verified_qualcomm_soc,
     is_rockstar_officially_supported_qualcomm_soc,
 )
 
@@ -111,7 +112,11 @@ def main() -> None:
         expect(len(obbs) == 1 and Path(obbs[0][1]).is_file(),
                "XAPK OBB file was not extracted.")
 
-    expect(is_rockstar_officially_supported_qualcomm_soc("Qualcomm SM8350"), 
+    expect(has_verified_qualcomm_soc("Qualcomm SM8150"),
+           "Explicit Qualcomm SM8150 chipset id was not recognized.")
+    expect(not has_verified_qualcomm_soc("kona"),
+           "An unverified board codename was incorrectly treated as a Qualcomm SoC id.")
+    expect(is_rockstar_officially_supported_qualcomm_soc("Qualcomm SM8350"),
            "Rockstar-supported Snapdragon 888 family was not detected.")
     expect(not is_rockstar_officially_supported_qualcomm_soc("SM8150"),
            "Snapdragon 855 was incorrectly included in Rockstar's supported list.")
