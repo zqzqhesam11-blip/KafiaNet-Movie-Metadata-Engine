@@ -22,6 +22,10 @@ from engine.red_dead_turnip_profile import (
     probe_red_dead_device,
 )
 from engine.red_dead_turnip_patcher import prepare_red_dead_turnip_install_set
+from engine.red_dead_pc_workspace import (
+    list_verified_installed_red_dead_apks,
+    pull_installed_red_dead_apks,
+)
 
 
 def _safe_member(raw: str) -> PurePosixPath | None:
@@ -242,6 +246,24 @@ def run_red_dead_shizuku_install(
             raise ValueError("Invalid Red Dead install session id.")
 
         work_root = Path(temporary.name)
+        source_path = str(apk_path or "").strip()
+        if not source_path or source_path.casefold() in ("installed", "@installed"):
+            engine.statusChanged.emit(
+                "جاري سحب base.apk وتقسيمات Red Dead المثبتة إلى الكمبيوتر فقط؛ "
+                "لن تُسحب ملفات اللعبة أو بياناتها..."
+            )
+            pulled = pull_installed_red_dead_apks(
+                engine,
+                str(device),
+                work_root / "red_dead_installed_source",
+                package_name=RED_DEAD_PACKAGE,
+            )
+            source_path = pulled.workspace_dir
+            engine.statusChanged.emit(
+                f"اكتمل سحب {len(pulled.files)} ملف APK إلى الكمبيوتر "
+                f"({pulled.total_bytes} bytes) دون لمس بيانات اللعبة."
+            )
+
         profile = probe_red_dead_device(engine, str(device))
         officially_supported = is_rockstar_officially_supported_qualcomm_soc(
             profile.soc_model
@@ -258,7 +280,7 @@ def run_red_dead_shizuku_install(
                 "جاري فحص Vulkan وبناء نسخة Red Dead على الكمبيوتر..."
             )
             patch_set = prepare_red_dead_turnip_install_set(
-                apk_path,
+                source_path,
                 work_root / "red_dead_pc_patch",
                 profile,
             )
@@ -284,7 +306,15 @@ def run_red_dead_shizuku_install(
                 engine.statusChanged.emit(
                     "الجهاز لا يطابق ملف Turnip القياسي المؤهل؛ سيُثبت APK الأصلي دون تعديل."
                 )
-            apk_paths, obb_files = _extract_packages(apk_path, work_root)
+            source_candidate = Path(source_path).expanduser()
+            if source_candidate.is_dir():
+                apk_paths = [
+                    Path(item)
+                    for item in list_verified_installed_red_dead_apks(source_candidate)
+                ]
+                obb_files = []
+            else:
+                apk_paths, obb_files = _extract_packages(source_path, work_root)
 
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت Red Dead.")
