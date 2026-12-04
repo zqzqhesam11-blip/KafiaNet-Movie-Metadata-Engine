@@ -989,8 +989,8 @@ jobs:
           $publishedRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/$releaseId"
           if ($LASTEXITCODE -ne 0) { throw 'Could not verify the published Windows release.' }
           $published = $publishedRaw | ConvertFrom-Json
-          if ([bool]$published.draft -or [bool]$published.prerelease) {
-            throw 'Windows release assets were uploaded but release publication was not confirmed.'
+          if ([bool]$published.draft) {
+            throw 'Windows release assets were uploaded but draft status was not cleared.'
           }
 
           if ($isRedDeadFeatureBranch) {
@@ -999,6 +999,9 @@ jobs:
             }
             Write-Host 'RED DEAD FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
           } else {
+            if ([bool]$published.prerelease) {
+              throw 'Stable Windows release was unexpectedly published as a pre-release.'
+            }
             $latestRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest"
             if ($LASTEXITCODE -ne 0) { throw 'Could not verify the repository latest release pointer.' }
             $latestRelease = $latestRaw | ConvertFrom-Json
