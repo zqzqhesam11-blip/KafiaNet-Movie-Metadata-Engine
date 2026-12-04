@@ -833,7 +833,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Publish Windows downloads to GitHub Release
-        if: github.event_name != 'pull_request' && github.ref != 'refs/heads/feature/red-dead-turnip-pc-pipeline-20261204'
+        if: github.event_name != 'pull_request'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -844,8 +844,15 @@ jobs:
           # This avoids replacing same-name assets on an old release, which has
           # repeatedly triggered HTTP 500 from GitHub's release-asset API.
           $shortSha = $env:GITHUB_SHA.Substring(0, 12)
+          $isRedDeadFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/red-dead-turnip-pc-pipeline-20261204'
+          $prereleaseValue = $isRedDeadFeatureBranch.ToString().ToLowerInvariant()
+          $makeLatestValue = if ($isRedDeadFeatureBranch) { 'false' } else { 'true' }
           $tag = "cn-playhub-windows-$shortSha-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $releaseTitle = "CN PlayHub - Windows $shortSha"
+          if ($isRedDeadFeatureBranch) {
+            $releaseTitle = "CN PlayHub - Red Dead Turnip Experimental $shortSha"
+          } else {
+            $releaseTitle = "CN PlayHub - Windows $shortSha"
+          }
 
           $assets = @(
             'installer/CN_PLAYHUB_Setup.exe',
@@ -864,8 +871,12 @@ jobs:
           # of this request. Avoid git push here: the build token does not carry
           # the special workflow-file push permission required for a tag push
           # when this commit also changes the workflow definition.
-          $releaseNotes = 'CN PlayHub self-contained Windows installer and portable package. Android Shizuku helper APK is bundled in the Windows package. Built and smoke-tested by GitHub Actions.'
-          $releaseApiRaw = gh api --method POST "repos/$env:GITHUB_REPOSITORY/releases" -f "tag_name=$tag" -f "target_commitish=$env:GITHUB_SHA" -f "name=$releaseTitle" -f "body=$releaseNotes" -F draft=true -F prerelease=false
+          if ($isRedDeadFeatureBranch) {
+            $releaseNotes = 'Experimental Red Dead Turnip PC patch pipeline build for CN PlayHub. This is a feature-branch pre-release, not a stable release. Built and smoke-tested by GitHub Actions; actual Red Dead runtime compatibility still requires device testing.'
+          } else {
+            $releaseNotes = 'CN PlayHub self-contained Windows installer and portable package. Android Shizuku helper APK is bundled in the Windows package. Built and smoke-tested by GitHub Actions.'
+          }
+          $releaseApiRaw = gh api --method POST "repos/$env:GITHUB_REPOSITORY/releases" -f "tag_name=$tag" -f "target_commitish=$env:GITHUB_SHA" -f "name=$releaseTitle" -f "body=$releaseNotes" -F draft=true -F "prerelease=$prereleaseValue"
           $createReleaseExitCode = $LASTEXITCODE
           if ($createReleaseExitCode -ne 0 -or [string]::IsNullOrWhiteSpace(($releaseApiRaw | Out-String))) {
             throw 'Could not create a fresh draft Windows release through the GitHub REST API.'
@@ -969,7 +980,7 @@ jobs:
           # Publish only after all four assets pass integrity verification.
           # make_latest=true directs GitHub's stable /releases/latest/download URL
           # to this exact fully verified release.
-          gh api --silent --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/$releaseId" -F draft=false -F prerelease=false -F make_latest=true
+          gh api --silent --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/$releaseId" -F draft=false -F "prerelease=$prereleaseValue" -F "make_latest=$makeLatestValue"
           $publishExitCode = $LASTEXITCODE
           if ($publishExitCode -ne 0) {
             Write-Warning "Publish request returned exit code $publishExitCode; checking the actual release state."
@@ -982,11 +993,18 @@ jobs:
             throw 'Windows release assets were uploaded but release publication was not confirmed.'
           }
 
-          $latestRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest"
-          if ($LASTEXITCODE -ne 0) { throw 'Could not verify the repository latest release pointer.' }
-          $latestRelease = $latestRaw | ConvertFrom-Json
-          if ([string]$latestRelease.id -ne $releaseId) {
-            throw 'GitHub latest release pointer does not reference the newly verified Windows build.'
+          if ($isRedDeadFeatureBranch) {
+            if (-not [bool]$published.prerelease) {
+              throw 'Red Dead feature build was not published as a pre-release.'
+            }
+            Write-Host 'RED DEAD FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
+          } else {
+            $latestRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not verify the repository latest release pointer.' }
+            $latestRelease = $latestRaw | ConvertFrom-Json
+            if ([string]$latestRelease.id -ne $releaseId) {
+              throw 'GitHub latest release pointer does not reference the newly verified Windows build.'
+            }
           }
 
           Write-Host "WINDOWS RELEASE PUBLISHED: $($published.html_url)" -ForegroundColor Green
