@@ -1,0 +1,224 @@
+"""Red Dead-only Shizuku APK installer.
+
+This backend is intentionally independent from ADBEngine.install(),
+install_batch(), and install_apks(). Generic game installation continues
+to use the original ADB commands.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import tempfile
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path, PurePosixPath
+
+
+def _safe_member(raw: str) -> PurePosixPath | None:
+    normalized = str(raw or "").replace("\\", "/")
+    member = PurePosixPath(normalized)
+    if member.is_absolute() or not member.parts:
+        return None
+    if any(part in ("", ".", "..") for part in member.parts):
+        return None
+    return member
+
+
+def _extract_packages(source_path: str, work_dir: Path):
+    source = Path(str(source_path or "")).resolve(strict=True)
+    if not source.is_file():
+        raise FileNotFoundError(f"Red Dead install file not found: {source}")
+
+    suffix = source.suffix.casefold()
+    if suffix == ".apk":
+        return [source], []
+
+    if suffix not in (".apks", ".xapk"):
+        raise ValueError("Red Dead installer accepts APK, APKS, or XAPK files.")
+
+    apk_entries = []
+    obb_paths = []
+    seen_obb_names = set()
+    with zipfile.ZipFile(source, "r") as archive:
+        apk_index = 0
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            member = _safe_member(info.filename)
+            if member is None:
+                continue
+            member_suffix = member.suffix.casefold()
+            if member_suffix == ".apk":
+                apk_index += 1
+                local = work_dir / f"apk_{apk_index:03d}_{member.name}"
+                with archive.open(info, "r") as reader, local.open("wb") as writer:
+                    shutil.copyfileobj(reader, writer)
+                apk_entries.append((member.as_posix().casefold(), local))
+            elif member_suffix == ".obb" and suffix == ".xapk":
+                obb_name = member.name
+                if obb_name.casefold() in seen_obb_names:
+                    raise ValueError(f"Duplicate Red Dead OBB filename: {obb_name}")
+                seen_obb_names.add(obb_name.casefold())
+                local = work_dir / f"obb_{len(obb_paths) + 1:03d}_{obb_name}"
+                with archive.open(info, "r") as reader, local.open("wb") as writer:
+                    shutil.copyfileobj(reader, writer)
+                obb_paths.append((obb_name, local))
+
+    apk_entries.sort(key=lambda item: (
+        not (item[0].endswith("/base.apk") or item[0] == "base.apk"
+             or item[0].endswith("/base-master.apk") or item[0] == "base-master.apk"),
+        item[0],
+    ))
+    apk_paths = [item[1] for item in apk_entries]
+    if not apk_paths or len(apk_paths) > 32:
+        raise ValueError("Red Dead package must contain between 1 and 32 APK split files.")
+    for apk in apk_paths:
+        if not apk.is_file() or apk.stat().st_size <= 0:
+            raise ValueError(f"Invalid or empty Red Dead APK split: {apk}")
+    return apk_paths, obb_paths
+
+
+def run_red_dead_shizuku_install(
+    *,
+    engine,
+    device: str,
+    apk_path: str,
+    install_type: str,
+    package_name: str,
+    install_id: str,
+    port: int,
+    token: str,
+) -> None:
+    """Install Red Dead through the existing helper's Shizuku package-manager RPC."""
+    stage_root = "/data/local/tmp/cnplayhub_install/" + str(install_id)
+    stage_created = False
+    success = False
+    message = ""
+    temporary = tempfile.TemporaryDirectory(prefix="kafianet_red_dead_")
+    try:
+        if not port or not token:
+            raise ValueError("Red Dead Shizuku session is not ready.")
+        if not re.fullmatch(r"[a-fA-F0-9]{24}", str(install_id or "")):
+            raise ValueError("Invalid Red Dead install session id.")
+
+        apk_paths, obb_files = _extract_packages(apk_path, Path(temporary.name))
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء تثبيت Red Dead.")
+
+        mkdir = engine._run(
+            ["-s", str(device), "shell", "mkdir", "-p", stage_root],
+            timeout=30,
+        )
+        if mkdir.returncode != 0:
+            detail = str(mkdir.stderr or mkdir.stdout or "").strip()
+            raise RuntimeError("تعذر تجهيز ملفات Red Dead المؤقتة: " + detail)
+        stage_created = True
+
+        remote_apks = []
+        for index, local in enumerate(apk_paths, start=1):
+            if engine._cancel_event.is_set():
+                raise RuntimeError("تم إلغاء تثبيت Red Dead.")
+            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", local.name).strip("._")
+            if not safe_name.lower().endswith(".apk"):
+                safe_name = f"split_{index:03d}.apk"
+            remote = f"{stage_root}/{index:03d}_{safe_name}"
+            engine.statusChanged.emit(
+                f"جاري إرسال ملفات Red Dead إلى الهاتف ({index}/{len(apk_paths)})..."
+            )
+            pushed = engine._run_install_command(
+                ["-s", str(device), "push", str(local), remote],
+                timeout=3600,
+            )
+            if pushed.returncode != 0:
+                detail = (
+                    str(pushed.stderr or "").strip()
+                    + "\n"
+                    + str(pushed.stdout or "").strip()
+                ).strip()
+                raise RuntimeError(
+                    "تعذر إرسال ملف تثبيت Red Dead: " + (detail or local.name)
+                )
+            remote_apks.append(remote)
+
+        payload = {
+            "installId": str(install_id),
+            "apkPaths": remote_apks,
+            "replace": True,
+        }
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{int(port)}/red-dead/install",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "X-Kafia-Token": str(token),
+                "Content-Type": "application/json; charset=utf-8",
+            },
+            method="POST",
+        )
+        engine.statusChanged.emit(
+            "جاري تثبيت Red Dead بواسطة Android Package Manager عبر Shizuku..."
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=3600) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Red Dead Shizuku install HTTP {exc.code}: {detail}") from exc
+
+        result = json.loads(raw) if raw else {}
+        output = str(result.get("output") or result.get("error") or "").strip()
+        if result.get("success") is not True:
+            raise RuntimeError(output or "فشل تثبيت Red Dead عبر Shizuku.")
+
+        if obb_files:
+            if not package_name:
+                raise RuntimeError("تعذر تحديد Package ID الخاص بملفات OBB في Red Dead.")
+            obb_root = f"/sdcard/Android/obb/{package_name}"
+            mkdir_obb = engine._run(
+                ["-s", str(device), "shell", "mkdir", "-p", obb_root],
+                timeout=30,
+            )
+            if mkdir_obb.returncode != 0:
+                detail = str(mkdir_obb.stderr or mkdir_obb.stdout or "").strip()
+                raise RuntimeError("تم تثبيت Red Dead لكن تعذر تجهيز مجلد OBB: " + detail)
+            for original_name, local in obb_files:
+                if engine._cancel_event.is_set():
+                    raise RuntimeError("تم إلغاء نسخ ملفات OBB الخاصة بـ Red Dead.")
+                remote_obb = f"{obb_root}/{original_name}"
+                pushed = engine._run_install_command(
+                    ["-s", str(device), "push", str(local), remote_obb],
+                    timeout=3600,
+                )
+                if pushed.returncode != 0:
+                    detail = (
+                        str(pushed.stderr or "").strip()
+                        + "\n"
+                        + str(pushed.stdout or "").strip()
+                    ).strip()
+                    raise RuntimeError(
+                        "تم تثبيت Red Dead لكن تعذر نسخ ملف OBB: "
+                        + (detail or original_name)
+                    )
+
+        success = True
+        message = output or "تم تثبيت Red Dead بنجاح عبر Shizuku."
+        engine.statusChanged.emit("اكتمل تثبيت Red Dead عبر Shizuku.")
+    except Exception as exc:
+        message = str(exc)
+        print("RED DEAD SHIZUKU INSTALL FAILED:", device, message)
+    finally:
+        temporary.cleanup()
+        if stage_created:
+            try:
+                engine._run(
+                    ["-s", str(device), "shell", "rm", "-rf", stage_root],
+                    timeout=30,
+                )
+            except Exception as cleanup_error:
+                print("RED DEAD INSTALL STAGING CLEANUP WARNING:", device, cleanup_error)
+        try:
+            engine.cleanup_shizuku_bridge(device)
+        except Exception as cleanup_error:
+            print("RED DEAD SHIZUKU BRIDGE CLEANUP WARNING:", device, cleanup_error)
+        engine.finished.emit(success, message)

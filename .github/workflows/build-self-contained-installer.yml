@@ -190,7 +190,7 @@ jobs:
           python validation\shizuku_transfer_policy_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Shizuku transfer policy simulation failed.' }
           python validation\shizuku_install_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Shizuku game installation simulation failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead-only Shizuku install simulation failed.' }
           python validation\dashboard_artwork_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
           python validation\transfer_summary_today_simulation.py
@@ -225,7 +225,6 @@ jobs:
             'validation\elevated_drop_simulation.py',
             'android-helper\app\src\main\AndroidManifest.xml',
             'android-helper\app\build.gradle',
-            'android-helper\app\src\main\aidl\com\kafianet\shizukubridge\ITransferUserService.aidl',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\MainActivity.java',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\HomeActivity.java',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\BridgeKeepAliveService.java',

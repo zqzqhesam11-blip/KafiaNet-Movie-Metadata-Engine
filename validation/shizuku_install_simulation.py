@@ -1,16 +1,8 @@
-#!/usr/bin/env python3
-"""Regression checks for silent Shizuku Package Manager installation.
-
-The existing game cards and ADBEngine remain the UI/engine surface. Shizuku is
-used only as the package-install transport after the same APK/APKS/XAPK parsing.
-"""
+"""Regression checks proving Shizuku package installation is Red Dead-only."""
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def read(relative):
-    return (ROOT / relative).read_text(encoding="utf-8")
 
 
 def require(condition, message):
@@ -18,65 +10,45 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def main():
-    app = read("app_qml.py")
-    engine = read("engine/adb_engine.py")
-    aidl = read("android-helper/app/src/main/aidl/com/kafianet/shizukubridge/ITransferUserService.aidl")
-    service = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/TransferUserService.java")
-    activity = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/MainActivity.java")
-    gradle = read("android-helper/app/build.gradle")
-    workflow = read(".github/workflows/build-self-contained-installer.yml")
-    card = read("qml/components/GameCard.qml")
-    games = read("games.json")
+app = (ROOT / "app_qml.py").read_text(encoding="utf-8")
+engine = (ROOT / "engine" / "adb_engine.py").read_text(encoding="utf-8")
+installer = (ROOT / "engine" / "red_dead_shizuku_install.py").read_text(encoding="utf-8")
+aidl = (ROOT / "android-helper/app/src/main/aidl/com/kafianet/shizukubridge/ITransferUserService.aidl").read_text(encoding="utf-8")
+service = (ROOT / "android-helper/app/src/main/java/com/kafianet/shizukubridge/TransferUserService.java").read_text(encoding="utf-8")
+activity = (ROOT / "android-helper/app/src/main/java/com/kafianet/shizukubridge/MainActivity.java").read_text(encoding="utf-8")
+gradle = (ROOT / "android-helper/app/build.gradle").read_text(encoding="utf-8")
 
-    require("def _dispatch_install_operation(" in app, "Existing AppController install dispatcher missing.")
-    require('"phase": "shizuku_prepare"' in app, "Game install does not prepare Shizuku.")
-    require('if phase == "shizuku_install":' in app, "Shizuku install completion phase missing.")
-    require('engine.prepare_shizuku_bridge(' in app, "Existing Shizuku bridge is not used for install.")
-    require('"phase" = ' not in app, "Unexpected malformed phase assignment.")
+# The old generic ADBEngine installation entry points must retain their exact signatures.
+for signature in (
+    "def install_batch(self, device, entries):",
+    "def install_apks(self, device, apks_file):",
+    "def install(self, device, apk):",
+):
+    require(signature in engine, f"Generic ADB install API changed: {signature}")
+require(not re.search(r"def (?:install_batch|install_apks|install)\([^)]*shizuku_bridge", engine),
+        "Generic ADBEngine install methods must not receive Shizuku bridge parameters.")
 
-    require("def _install_files_via_shizuku_bridge(" in engine, "Shizuku APK staging/install method missing.")
-    require('"/install"' in engine, "ADBEngine does not call the Shizuku install endpoint.")
-    require('install-multiple' in engine and '"install"' in engine, "ADB fallback install commands missing.")
-    require('def install_batch(self, device, entries, shizuku_bridge=None):' in engine,
-            "Batch installs do not accept the Shizuku transport.")
-    require('def install_apks(self, device, apks_file, shizuku_bridge=None):' in engine,
-            "APKS installs do not accept the Shizuku transport.")
-    require('def install(self, device, apk, shizuku_bridge=None):' in engine,
-            "Single APK installs do not accept the Shizuku transport.")
+# Only Red Dead game operations are routed to the dedicated installer.
+require("def _is_red_dead_install(operation):" in app,
+        "Red Dead routing predicate is missing.")
+require("if is_install and self._is_red_dead_install(operation):" in app,
+        "Red Dead operations are not isolated from ordinary installs.")
+require("elif is_install:" in app and "engine.install_batch(serial, operation.get(\"batch_entries\") or [])" in app,
+        "Other games must keep the original batch ADB install route.")
+require("engine.install_apks(serial, operation[\"apk\"])" in app and
+        "engine.install(serial, operation[\"apk\"])" in app,
+        "Other games must keep the original APKS and APK ADB install routes.")
+require('"/red-dead/install"' in installer,
+        "The dedicated Red Dead Shizuku endpoint is missing.")
+require("installPackages(String installId, in String[] apkPaths, boolean replace) = 19;" in aidl,
+        "The helper AIDL install RPC is missing.")
+require("public String installPackages(String installId, String[] apkPaths, boolean replace)" in service,
+        "The helper install RPC implementation is missing.")
+require('"/red-dead/install".equals(path)' in activity,
+        "The Android helper route is not scoped to Red Dead.")
+require("versionCode 19" in gradle and "versionName '1.7.3'" in gradle,
+        "The Android helper version does not match its install RPC.")
+require(".version(14)" in activity,
+        "The Shizuku UserService interface version was not advanced.")
 
-    require('String installPackages(String installId, in String[] apkPaths, boolean replace) = 19;' in aidl,
-            "Shizuku AIDL install method missing.")
-    require('public String installPackages(String installId, String[] apkPaths, boolean replace)' in service,
-            "Shell-identity package installer missing.")
-    require('"/system/bin/pm"' in service, "Install does not invoke the Android Package Manager from Shizuku.")
-    require('"install-multiple"' in service and '"install"' in service,
-            "Single/split package install routes are incomplete.")
-    require('"/install".equals(path)' in activity and 'userService.installPackages(' in activity,
-            "Authenticated Shizuku HTTP install route missing.")
-    require('.version(14)' in activity, "Shizuku user-service ABI version was not advanced.")
-    require('versionCode 19' in gradle and "versionName '1.7.3'" in gradle,
-            "Android helper version was not advanced.")
-    require("installed_code >= 19" in engine and "1.7.3" in engine,
-            "ADBEngine does not upgrade existing helper installations to 1.7.3.")
-    require("versionCode='19' versionName='1.7.3'" in workflow,
-            "Windows workflow does not validate the new helper APK identity.")
-    require('validation\\shizuku_install_simulation.py' in workflow,
-            "Windows workflow does not run the Shizuku install regression check.")
-
-    # No QML/game catalog changes: existing names, cards, and icons remain in place.
-    require('property string gameName: ""' in card and
-            'appController.installGame(root.gameName)' in card,
-            "Existing GameCard component/install wiring was unexpectedly removed.")
-    require('"Fortnite"' in games and '"PUBG Mobile"' in games,
-            "Existing game names/catalog entries were unexpectedly removed.")
-
-    print("SHIZUKU INSTALL TRANSPORT SIMULATION: PASS")
-    print("Existing game cards, names, game catalog, and ADBEngine are preserved.")
-    print("APK, APKS, split-APK, and XAPK install paths use the same install operations.")
-    print("Shizuku prepares the helper; Package Manager executes as shell UID.")
-    print("ADB install fallback remains available when Shizuku preparation fails.")
-
-
-if __name__ == "__main__":
-    main()
+print("RED_DEAD_ONLY_SHIZUKU_INSTALL_SIMULATION: PASS")

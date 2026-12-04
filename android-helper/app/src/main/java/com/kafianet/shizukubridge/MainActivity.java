@@ -746,7 +746,7 @@ public final class MainActivity extends Activity {
                     throw new IllegalStateException("Shizuku is not ready for destination inspection");
                 }
                 result = new JSONObject(userService.inspectDestination(destination));
-            } else if ("POST".equals(method) && "/install".equals(path)) {
+            } else if ("POST".equals(method) && "/red-dead/install".equals(path)) {
                 JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
                 String installId = payload.getString("installId");
                 JSONArray pathArray = payload.getJSONArray("apkPaths");

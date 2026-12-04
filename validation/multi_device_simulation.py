@@ -83,10 +83,6 @@ class FakeOperationEngine(QObject):
             token, package, destination
         ))
 
-    def cleanup_shizuku_bridge(self, serial):
-        self.serial = serial
-        self.calls.append(("cleanup_shizuku_bridge", serial))
-
     def copy_via_shizuku_bridge(self, serial, port, token, job_id, staging, destination, relative):
         self.serial = serial
         self.calls.append((
@@ -110,26 +106,17 @@ class FakeOperationEngine(QObject):
             "prepare_game_permissions_via_shizuku", serial, port, token, destination
         ))
 
-    def install(self, serial, apk, shizuku_bridge=None):
+    def install(self, serial, apk):
         self.serial = serial
-        call = ("install", serial, apk)
-        if shizuku_bridge is not None:
-            call += (dict(shizuku_bridge),)
-        self.calls.append(call)
+        self.calls.append(("install", serial, apk))
 
-    def install_batch(self, serial, entries, shizuku_bridge=None):
+    def install_batch(self, serial, entries):
         self.serial = serial
-        call = ("install_batch", serial, [dict(item) for item in entries])
-        if shizuku_bridge is not None:
-            call += (dict(shizuku_bridge),)
-        self.calls.append(call)
+        self.calls.append(("install_batch", serial, [dict(item) for item in entries]))
 
-    def install_apks(self, serial, apk, shizuku_bridge=None):
+    def install_apks(self, serial, apk):
         self.serial = serial
-        call = ("install_apks", serial, apk)
-        if shizuku_bridge is not None:
-            call += (dict(shizuku_bridge),)
-        self.calls.append(call)
+        self.calls.append(("install_apks", serial, apk))
 
     def uninstall(self, serial, package_id):
         self.serial = serial
@@ -541,15 +528,7 @@ def test_amount_based_install_randomly_selects_unique_game_folders():
         assert len(operation["selected_games"]) == 10
         assert len(set(operation["selected_games"])) == 10
         assert len({entry["gameKey"] for entry in operation["batch_entries"]}) == 10
-        fake_engine = FakeOperationEngine.instances[-1]
-        assert fake_engine.calls[0][0] == "prepare_shizuku_bridge"
-        fake_engine.finish(
-            True, json.dumps({"port": 18765, "token": "session-token"})
-        )
-        assert fake_engine.calls[1][0] == "install_batch"
-        assert fake_engine.calls[1][3] == {
-            "port": 18765, "token": "session-token"
-        }
+        assert FakeOperationEngine.instances[-1].calls[0][0] == "install_batch"
 
         # Invalid text must not queue a second operation.
         assert controller.installGamesByAmount("abc") is False
@@ -750,15 +729,7 @@ def test_amount_install_targets_only_primary_selected_phone():
         assert operation["install_target_scope"] == "selected_device"
         assert operation["game_count"] == 10
         assert FakeOperationEngine.instances[-1].serial == "SERIAL_B"
-        fake_engine = FakeOperationEngine.instances[-1]
-        assert fake_engine.calls[0][0] == "prepare_shizuku_bridge"
-        fake_engine.finish(
-            True, json.dumps({"port": 18765, "token": "selected-phone-token"})
-        )
-        assert fake_engine.calls[1][0] == "install_batch"
-        assert fake_engine.calls[1][3] == {
-            "port": 18765, "token": "selected-phone-token"
-        }
+        assert FakeOperationEngine.instances[-1].calls[0][0] == "install_batch"
 
 
 def test_amount_install_uses_all_games_when_source_is_smaller_than_tier():
@@ -1187,7 +1158,7 @@ def test_adb_result_text_and_phone_local_helper_launch():
         elif command[-3:-1] == ["pm", "path"]:
             stdout = "package:/data/app/com.kafianet.shizukubridge/base.apk\n"
         elif len(command) >= 3 and command[-3] == "dumpsys":
-            stdout = "Package [com.kafianet.shizukubridge]\n    versionCode=18\n"
+            stdout = "Package [com.kafianet.shizukubridge]\n    versionCode=19\n"
         elif len(command) >= 5 and command[3:5] == ["am", "start"]:
             stdout = (
                 "Starting: Intent { act=android.intent.action.MAIN }\n"
@@ -2066,17 +2037,6 @@ def test_install_operations(controller):
     )
     controller.cancelDevice("SERIAL_A")
     assert not engine_for("SERIAL_B").cancelled
-    # First complete Shizuku preparation, then report each Package Manager result.
-    engine_for("SERIAL_A").finish(False, "Shizuku unavailable")
-    engine_for("SERIAL_B").finish(False, "Shizuku unavailable")
-    engine_for("SERIAL_C").finish(
-        True, json.dumps({"port": 18765, "token": "install-session"})
-    )
-    assert engine_for("SERIAL_A").calls[-1][0] == "install"
-    assert engine_for("SERIAL_B").calls[-1][0] == "install"
-    assert engine_for("SERIAL_C").calls[-1][0] == "install"
-
-    # Complete the actual installs after the setup/fallback stage.
     engine_for("SERIAL_A").finish(False, "cancelled")
     engine_for("SERIAL_B").finish(False, "B install error")
     engine_for("SERIAL_C").finish(True, "C installed")
