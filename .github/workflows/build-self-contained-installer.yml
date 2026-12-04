@@ -56,7 +56,7 @@ jobs:
             libxcb-present-dev libxcb-sync-dev libxcb-xfixes0-dev \
             libxcb-randr0-dev libxcb-shm0-dev libxcb1-dev \
             libxshmfence-dev libxxf86vm-dev libvulkan-dev \
-            libunwind-dev libffi-dev
+            libunwind-dev libffi-dev glslang-tools spirv-tools
       - name: Set up Python for Meson
         uses: actions/setup-python@v5
         with:
