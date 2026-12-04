@@ -18,7 +18,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Enumeration;
+import java.util.Arrays;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -146,7 +146,7 @@ public final class RedDeadTurnipAppComponentFactory extends AppComponentFactory 
             Log.w(TAG, "Android 10/API 29 is required for early class-loader initialization.");
             return;
         }
-        if (!"arm64-v8a".equals(Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "")) {
+        if (!Arrays.asList(Build.SUPPORTED_ABIS).contains("arm64-v8a")) {
             Log.w(TAG, "The Red Dead Turnip bridge is arm64-v8a only.");
             return;
         }
