@@ -6116,6 +6116,49 @@ class AppController(QObject):
         """Install a random sample on the one primary selected Android phone."""
         return self._install_games_by_amount(amount_text, selected_only=True)
 
+    def _install_red_dead_from_device_packages(self, game_name, target_devices):
+        """Red Dead-only fallback: acquire the installed APK set on the PC."""
+        self.currentGame = game_name
+        started = 0
+        for serial in target_devices:
+            existing = self._active_operations.get(serial)
+            if existing and not existing.get("completed", False):
+                self.messageChanged.emit(
+                    f"الهاتف المحدد لديه عملية نقل قيد التنفيذ: {serial}"
+                )
+                continue
+            device_info = self._device_info.get(serial, {})
+            self._start_operation({
+                "serial": serial,
+                "model": device_info.get("display_name")
+                    or device_info.get("name")
+                    or device_info.get("model")
+                    or serial,
+                "game": game_name,
+                "game_version": "",
+                "kind": "install",
+                "apk": "@installed",
+                "install_type": "apk",
+                "status": "جاري قراءة ملفات Red Dead المثبتة",
+                "percent": -1,
+                "operation": "سحب base.apk والتقسيمات إلى الكمبيوتر",
+                "speed": "--",
+                "eta": "--",
+                "error": "",
+                "completed": False,
+                "cancelled": False,
+                "history_recorded": False,
+                "source_label": self._source_label(),
+                "source_root": str(self.source_root),
+            })
+            started += 1
+
+        if started:
+            self.messageChanged.emit(
+                f"جاري تجهيز ملفات Red Dead المثبتة على الكمبيوتر من {started} هاتف..."
+            )
+        return started > 0
+
     @Slot(str)
     def installGame(self, game_name):
 
@@ -6146,6 +6189,10 @@ class AppController(QObject):
                 selected_source_root
             )
 
+            if self._is_red_dead_install({"game": game_name}):
+                self._install_red_dead_from_device_packages(game_name, target_devices)
+                return
+
             self.messageChanged.emit(
                 f"المصدر غير موجود: {selected_source_root}"
             )
@@ -6163,6 +6210,10 @@ class AppController(QObject):
                 "GAME FOLDER NOT FOUND:",
                 game_name
             )
+
+            if self._is_red_dead_install({"game": game_name}):
+                self._install_red_dead_from_device_packages(game_name, target_devices)
+                return
 
             self.messageChanged.emit(
                 f"لم يتم العثور على مجلد اللعبة: {game_name}"
@@ -6200,6 +6251,10 @@ class AppController(QObject):
                 "GAME APK NOT FOUND:",
                 game_name
             )
+
+            if self._is_red_dead_install({"game": game_name}):
+                self._install_red_dead_from_device_packages(game_name, target_devices)
+                return
 
             self.messageChanged.emit(
                 f"لم يتم العثور على APK الخاص بـ {game_name}"
