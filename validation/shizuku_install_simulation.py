@@ -38,7 +38,7 @@ require("elif is_install:" in app and "engine.install_batch(serial, operation.ge
 require("engine.install_apks(serial, operation[\"apk\"])" in app and
         "engine.install(serial, operation[\"apk\"])" in app,
         "Other games must keep the original APKS and APK ADB install routes.")
-require('"/red-dead/install"' in installer,
+require("red-dead/install" in installer,
         "The dedicated Red Dead Shizuku endpoint is missing.")
 require("installPackages(String installId, in String[] apkPaths, boolean replace) = 19;" in aidl,
         "The helper AIDL install RPC is missing.")
