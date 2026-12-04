@@ -1,4 +1,4 @@
-"""PC-side Red Dead / Turnip preparation.
+"""PC-side Red Dead / Mesa Turnip preparation.
 
 Only this Red Dead-specific path calls the Ka0SGFX desktop patcher. Generic
 ADBEngine installation APIs and all other game cards remain untouched.
@@ -11,27 +11,20 @@ import json
 import os
 import re
 import secrets
-import shutil
 import subprocess
 import sys
-import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 
 RED_DEAD_PACKAGE = "com.netflix.NGP.Kamo"
-TURNIP_RELEASE = "v27.0.0-20261204-r2"
-TURNIP_ASSET = f"Turnip-{TURNIP_RELEASE}.zip"
-TURNIP_URL = (
-    "https://github.com/The412Banner/Banners-Turnip/releases/download/"
-    f"{TURNIP_RELEASE}/{TURNIP_ASSET}"
-)
-TURNIP_SIZE = 2_589_367
-TURNIP_SHA256 = "1999d39d21f9ff09ebe398eb4ada8479a0ae38f73e9df2d68e54b8645d751359"
-TURNIP_MESA_COMMIT = "3cab3758c7c12fccd7beaa23a1e1101f4f6efb82"
+MESA_SOURCE_URL = "https://gitlab.freedesktop.org/mesa/mesa.git"
+TURNIP_DRIVER_ARCHIVE = "turnip-adreno640-mesa.zip"
+TURNIP_BUILD_MANIFEST = "turnip-adreno640-mesa.json"
 TURNIP_LIBRARY = "libvulkan_freedreno.so"
 SUPPORTED_GPU_MODELS = {640}
+MIN_ANDROID_API = 31
 SOC_TO_ADRENO = {
     "SM8150": 640,
     "SM8150P": 640,
@@ -94,9 +87,10 @@ def detect_red_dead_device(engine, device: str) -> tuple[int, str, str]:
         sdk_level = int(sdk.strip())
     except (TypeError, ValueError):
         raise RuntimeError("تعذر تحديد إصدار Android؛ أوقفنا تعديل Red Dead دون تخمين.")
-    if sdk_level < 28:
+    if sdk_level < MIN_ANDROID_API:
         raise RuntimeError(
-            f"Android API {sdk_level} غير مدعوم لمسار Turnip المدمج (الحد الأدنى API 28)."
+            f"Android API {sdk_level} أقدم من الحد الأولي API {MIN_ANDROID_API} "
+            "لنسخة Mesa المبنية هنا؛ لم نرسل تعريفًا غير متوافق."
         )
 
     abi = _adb_text(engine, device, ["shell", "getprop", "ro.product.cpu.abi"])
@@ -164,6 +158,8 @@ def _dpapi_protect(data: bytes) -> bytes:
         ctypes.POINTER(_DATA_BLOB),
     ]
     crypt32.CryptProtectData.restype = ctypes.c_int
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
     if not crypt32.CryptProtectData(
         ctypes.byref(source), "KafiaNet Red Dead signing key",
         None, None, None, 0x1, ctypes.byref(output)
@@ -190,6 +186,8 @@ def _dpapi_unprotect(data: bytes) -> bytes:
         ctypes.POINTER(_DATA_BLOB),
     ]
     crypt32.CryptUnprotectData.restype = ctypes.c_int
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
     if not crypt32.CryptUnprotectData(
         ctypes.byref(source), ctypes.byref(description),
         None, None, None, 0x1, ctypes.byref(output)
@@ -278,60 +276,57 @@ def _get_signing_key(engine) -> tuple[Path, str, str]:
     return keystore, password, alias
 
 
-def _download_turnip(engine) -> Path:
-    cache = _user_data_root() / "KafiaNet" / "RedDeadPatcher" / "drivers"
-    cache.mkdir(parents=True, exist_ok=True)
-    archive = cache / TURNIP_ASSET
-    if archive.is_file():
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        if digest.lower() == TURNIP_SHA256:
-            return archive
-        archive.unlink()
+def _bundled_turnip_archive(engine) -> tuple[Path, dict]:
+    tools = _red_dead_tools_dir()
+    archive = tools / TURNIP_DRIVER_ARCHIVE
+    manifest_path = tools / TURNIP_BUILD_MANIFEST
+    if not archive.is_file() or not manifest_path.is_file():
+        raise FileNotFoundError(
+            "حزمة Mesa Turnip المبنية من المصدر الرسمي غير موجودة داخل التطبيق. "
+            "لن ننزّل تعريفًا بديلًا من مصدر غير معتمد."
+        )
 
-    _emit(engine, f"تنزيل تعريف Turnip {TURNIP_RELEASE} والتحقق من بصمته...")
-    request = urllib.request.Request(
-        TURNIP_URL,
-        headers={"User-Agent": "KafiaNet-RedDead-Patcher/1.0"},
-    )
-    temp = archive.with_suffix(".download")
     try:
-        with urllib.request.urlopen(request, timeout=180) as response, temp.open("wb") as output:
-            digest = hashlib.sha256()
-            total = 0
-            while True:
-                chunk = response.read(1024 * 1024)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > TURNIP_SIZE:
-                    raise RuntimeError("ملف Turnip أكبر من الحجم المثبت؛ أوقفنا التنزيل.")
-                output.write(chunk)
-                digest.update(chunk)
-        if total != TURNIP_SIZE or digest.hexdigest().lower() != TURNIP_SHA256:
-            raise RuntimeError(
-                "فشل تحقق SHA-256/الحجم لملف Turnip؛ لن نستخدم ملفًا غير مطابق."
-            )
-        os.replace(temp, archive)
-    finally:
-        temp.unlink(missing_ok=True)
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError("ملف بيان بناء Mesa Turnip غير صالح: " + str(exc)) from exc
+
+    if manifest.get("source") != MESA_SOURCE_URL:
+        raise RuntimeError("مصدر Turnip داخل بيان البناء ليس مستودع Mesa الرسمي.")
+    commit = str(manifest.get("mesaCommit") or "").lower()
+    if not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise RuntimeError("بصمة commit الخاصة بمصدر Mesa غير صالحة.")
+    if manifest.get("asset") != TURNIP_DRIVER_ARCHIVE:
+        raise RuntimeError("اسم ملف Turnip داخل بيان البناء غير متوقع.")
+
+    expected_size = manifest.get("size")
+    expected_sha256 = str(manifest.get("sha256") or "").lower()
+    if not isinstance(expected_size, int) or expected_size <= 0:
+        raise RuntimeError("حجم حزمة Mesa Turnip غير صالح.")
+    if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+        raise RuntimeError("بصمة SHA-256 لحزمة Mesa Turnip غير صالحة.")
+
+    _emit(engine, "التحقق من حزمة Mesa Turnip المضمنة وبصمة SHA-256...")
+    if archive.stat().st_size != expected_size:
+        raise RuntimeError("حجم حزمة Mesa Turnip لا يطابق بيان البناء.")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if digest != expected_sha256:
+        raise RuntimeError("فشل تحقق SHA-256 لحزمة Mesa Turnip؛ أوقفنا التثبيت.")
 
     try:
         with zipfile.ZipFile(archive, "r") as package:
-            names = [name.replace("\\", "/") for name in package.namelist()]
-            if not any(Path(name).name == TURNIP_LIBRARY for name in names):
-                raise RuntimeError("ملف Turnip الموثق لا يحتوي مكتبة Vulkan المتوقعة.")
-            meta_names = [name for name in names if Path(name).name.lower() == "meta.json"]
-            metadata = {}
-            if meta_names:
-                metadata = json.loads(package.read(meta_names[0]).decode("utf-8"))
-            library = str(metadata.get("libraryName") or TURNIP_LIBRARY)
-            if library != TURNIP_LIBRARY:
-                raise RuntimeError(
-                    f"اسم مكتبة Turnip داخل meta.json غير متوقع: {library}"
-                )
+            names = package.namelist()
+            if TURNIP_LIBRARY not in names or "meta.json" not in names:
+                raise RuntimeError("حزمة Mesa Turnip لا تحتوي المكتبة أو meta.json في الجذر.")
+            metadata = json.loads(package.read("meta.json").decode("utf-8"))
     except (zipfile.BadZipFile, json.JSONDecodeError, KeyError) as exc:
-        raise RuntimeError("تعذر التحقق من بنية ملف Turnip: " + str(exc)) from exc
-    return archive
+        raise RuntimeError("بنية حزمة Mesa Turnip غير صالحة: " + str(exc)) from exc
+
+    if metadata.get("libraryName") != TURNIP_LIBRARY:
+        raise RuntimeError("اسم مكتبة Vulkan في حزمة Mesa لا يطابق الملف المطلوب.")
+    if str(metadata.get("mesaCommit") or "").lower() != commit:
+        raise RuntimeError("Mesa commit داخل ZIP لا يطابق بيان البناء الخارجي.")
+    return archive, manifest
 
 
 def prepare_red_dead_desktop_artifacts(
@@ -342,7 +337,7 @@ def prepare_red_dead_desktop_artifacts(
     package_name: str,
     work_dir: Path,
 ) -> RedDeadDesktopArtifacts:
-    """Validate device, patch base.apk and re-sign all splits on the Windows PC."""
+    """Validate device, patch base APK and re-sign all splits on the Windows PC."""
     if package_name != RED_DEAD_PACKAGE:
         raise RuntimeError(
             f"حزمة Red Dead غير متوقعة: {package_name!r}؛ المتوقع {RED_DEAD_PACKAGE}."
@@ -354,16 +349,14 @@ def prepare_red_dead_desktop_artifacts(
 
     model, gpu_raw, soc_raw = detect_red_dead_device(engine, device)
     _emit(engine, f"تم اكتشاف Adreno {model}؛ جاري إعداد نسخة Red Dead على الكمبيوتر.")
-    driver_zip = _download_turnip(engine)
+    driver_zip, driver_manifest = _bundled_turnip_archive(engine)
 
     if engine._cancel_event.is_set():
         raise RuntimeError("تم إلغاء تعديل Red Dead بعد فحص الهاتف.")
     java, _ = _java_runtime()
     patcher_jar = _red_dead_tools_dir() / "kafianet-reddead-patcher.jar"
     if not patcher_jar.is_file():
-        raise FileNotFoundError(
-            f"ملف JVM patcher غير موجود: {patcher_jar}"
-        )
+        raise FileNotFoundError(f"ملف JVM patcher غير موجود: {patcher_jar}")
 
     keystore, password, alias = _get_signing_key(engine)
     output_dir = work_dir / "patched_apks"
@@ -417,21 +410,22 @@ def prepare_red_dead_desktop_artifacts(
     if len(patched_apks) != len(source_apks):
         raise RuntimeError("عدد ملفات APK المعدّلة لا يطابق عدد الملفات الأصلية.")
 
-    driver_id = f"turnip-{TURNIP_RELEASE}-adreno640".replace(".", "_")
+    mesa_commit = str(driver_manifest["mesaCommit"]).lower()
+    driver_id = f"mesa-turnip-{mesa_commit[:12]}-adreno640"
     config = {
         "driverDir": f"/data/user/0/{RED_DEAD_PACKAGE}/files/turnip/{driver_id}",
         "driverName": TURNIP_LIBRARY,
         "hookLibDir": "",
         "enableAngle": False,
         "driverId": driver_id,
-        "driverTitle": f"Turnip {TURNIP_RELEASE} Standard",
+        "driverTitle": f"Mesa Turnip {mesa_commit[:12]}",
         "mode": "patch",
         "carrierPackage": "",
     }
     _emit(
         engine,
         "اكتمل تعديل APK على الكمبيوتر والتحقق من التوقيع. "
-        "سيتم إرسال الملفات المعدّلة والتعريف فقط."
+        "سيتم إرسال ملفات APK المعدّلة وتعريف Mesa المبني من المصدر فقط."
     )
     return RedDeadDesktopArtifacts(
         apk_paths=patched_apks,
@@ -440,6 +434,6 @@ def prepare_red_dead_desktop_artifacts(
         gpu_model=f"Adreno {model}",
         gpu_raw=f"{gpu_raw}; SoC={soc_raw}",
         driver_id=driver_id,
-        driver_release=TURNIP_RELEASE,
+        driver_release=f"Mesa {mesa_commit[:12]}",
         signer_sha256=signer_sha,
     )
