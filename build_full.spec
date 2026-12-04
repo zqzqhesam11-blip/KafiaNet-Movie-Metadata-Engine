@@ -12,6 +12,7 @@ resource_build_dir = os.path.abspath("build")
 datas = [
     ("platform-tools", "platform-tools"),
     ("build/android_support", "android_support"),
+    ("build/red_dead_tools", "red_dead_tools"),
     *winpty_datas,
 ]
 
