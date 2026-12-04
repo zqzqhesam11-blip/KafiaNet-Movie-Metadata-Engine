@@ -340,6 +340,7 @@ if "--qt-import-smoke-test" in sys.argv:
 from engine.transfer_engine import TransferEngine
 from engine.adb_engine import ADBEngine
 from engine.red_dead_shizuku_install import prepare_red_dead_shizuku_bridge, run_red_dead_shizuku_install
+from engine.red_dead_turnip_profile import RED_DEAD_PACKAGE
 from engine.efootball_saf_engine import EFootballSAFEngine
 from engine.path_manager import PathManager
 from engine.game_config import (
@@ -3070,11 +3071,16 @@ class AppController(QObject):
 
     def _start_red_dead_shizuku_install(self, serial, operation, engine):
         apk_path = str(operation.get("apk") or "").strip()
-        try:
-            package_name = _extract_apk_package_name(apk_path)
-        except Exception as exc:
-            package_name = ""
-            print("RED DEAD PACKAGE METADATA READ FAILED:", exc)
+        if not apk_path or apk_path.casefold() in ("installed", "@installed"):
+            # Red Dead-only mode: the installer will acquire only installed
+            # base/split APKs from the phone and perform all patching on the PC.
+            package_name = RED_DEAD_PACKAGE
+        else:
+            try:
+                package_name = _extract_apk_package_name(apk_path)
+            except Exception as exc:
+                package_name = ""
+                print("RED DEAD PACKAGE METADATA READ FAILED:", exc)
         if not package_name:
             operation["phase"] = "final"
             self._finished_for_device(
