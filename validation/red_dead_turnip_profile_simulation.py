@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import zipfile
+
+from engine.red_dead_turnip_profile import (
+    TURNIP_STANDARD_RELEASE,
+    classify_red_dead_device,
+    validate_turnip_standard_archive,
+)
+
+
+def expect(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+def expect_value_error(callback, expected_fragment: str) -> None:
+    try:
+        callback()
+    except ValueError as exc:
+        expect(expected_fragment.casefold() in str(exc).casefold(), str(exc))
+    else:
+        raise AssertionError(f"Expected ValueError containing {expected_fragment!r}")
+
+
+def make_archive(path: Path) -> str:
+    metadata = {
+        "schemaVersion": 1,
+        "name": "Pinned Standard test archive",
+        "description": "Synthetic archive for validation tests only.",
+        "author": "test",
+        "packageVersion": "1",
+        "vendor": "Mesa",
+        "driverVersion": "Vulkan 1.4.368",
+        "minApi": 28,
+        "libraryName": "libvulkan_freedreno.so",
+    }
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("meta.json", json.dumps(metadata))
+        archive.writestr("libvulkan_freedreno.so", b"test-driver-bytes")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return digest
+
+
+def run() -> None:
+    # Note10+ / Snapdragon 855 profile: SoC fallback identifies Adreno 640.
+    note10 = classify_red_dead_device(
+        serial="R58N",
+        model="SM-N975F",
+        android_api=31,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a", "armeabi-v7a"),
+        soc_model="Qualcomm Technologies, Inc SM8150",
+        gpu_evidence="",
+        game_installed=True,
+    )
+    expect(note10.gpu_model == 640, f"wrong Note10+ GPU: {note10}")
+    expect(note10.eligible and note10.auto_select_driver, f"Adreno 640 should be Standard candidate: {note10}")
+    expect(note10.driver_variant == "standard", f"wrong driver variant: {note10}")
+
+    # Explicit GPU evidence wins over SoC fallback.
+    explicit = classify_red_dead_device(
+        serial="x",
+        android_api=33,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="SM8150",
+        gpu_evidence="OpenGL renderer: Adreno (TM) 750",
+    )
+    expect(explicit.gpu_model == 750, f"explicit GPU renderer was ignored: {explicit}")
+    expect(explicit.support_level == "community_adreno_7xx", f"wrong 7xx support class: {explicit}")
+
+    mali = classify_red_dead_device(
+        serial="mali",
+        android_api=33,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="SM8150",
+        gpu_evidence="Mali-G78",
+    )
+    expect(not mali.eligible and mali.gpu_model is None, f"non-Adreno GPU was incorrectly accepted: {mali}")
+
+    experimental = classify_red_dead_device(
+        serial="test710",
+        android_api=35,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        gpu_evidence="Adreno 710",
+    )
+    expect(experimental.eligible and not experimental.auto_select_driver, f"A710 must remain experimental: {experimental}")
+    expect(experimental.driver_variant == "710-720-Test", f"wrong A710 variant: {experimental}")
+
+    pre_android_10 = classify_red_dead_device(
+        serial="old",
+        android_api=28,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        gpu_evidence="Adreno 640",
+    )
+    expect(not pre_android_10.eligible, "Android 9 must be rejected by this initial integration profile.")
+
+    x86 = classify_red_dead_device(
+        serial="x86",
+        android_api=35,
+        primary_abi="x86_64",
+        supported_abis=("x86_64",),
+        gpu_evidence="Adreno 640",
+    )
+    expect(not x86.eligible, "x86_64 device must not be accepted for ARM64-only bootstrap.")
+
+    with tempfile.TemporaryDirectory(prefix="red_dead_turnip_validation_") as temp:
+        valid_path = Path(temp) / TURNIP_STANDARD_RELEASE["asset"]
+        valid_hash = make_archive(valid_path)
+        result = validate_turnip_standard_archive(valid_path, expected_sha256=valid_hash)
+        expect(result.library_name == "libvulkan_freedreno.so", f"wrong library name: {result}")
+        expect(result.release_tag == TURNIP_STANDARD_RELEASE["tag"], f"wrong release pin: {result}")
+
+        expect_value_error(
+            lambda: validate_turnip_standard_archive(valid_path, expected_sha256="0" * 64),
+            "SHA-256 mismatch",
+        )
+
+        wrong_name = Path(temp) / "Turnip-Wayland.zip"
+        wrong_name.write_bytes(valid_path.read_bytes())
+        expect_value_error(
+            lambda: validate_turnip_standard_archive(wrong_name, expected_sha256=valid_hash),
+            "Wrong Turnip archive",
+        )
+
+        bad_path = Path(temp) / TURNIP_STANDARD_RELEASE["asset"]
+        with zipfile.ZipFile(bad_path, "w") as archive:
+            archive.writestr("meta.json", json.dumps({"vendor": "Mesa", "libraryName": "other.so", "minApi": 28, "driverVersion": "x"}))
+            archive.writestr("libvulkan_freedreno.so", b"driver")
+        bad_hash = hashlib.sha256(bad_path.read_bytes()).hexdigest()
+        expect_value_error(
+            lambda: validate_turnip_standard_archive(bad_path, expected_sha256=bad_hash),
+            "libraryName",
+        )
+
+    print("Red Dead Turnip profile and archive validation simulation: PASS")
+
+
+if __name__ == "__main__":
+    run()
