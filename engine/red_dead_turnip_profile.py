@@ -236,6 +236,11 @@ ROCKSTAR_SUPPORTED_QUALCOMM_SOCS = frozenset({
 })
 
 
+def has_verified_qualcomm_soc(soc_model: str) -> bool:
+    """Return true only when Android exposed an explicit SMxxxx chipset id."""
+    return _SOC_PATTERN.search(_clean(soc_model)) is not None
+
+
 def is_rockstar_officially_supported_qualcomm_soc(soc_model: str) -> bool:
     match = _SOC_PATTERN.search(_clean(soc_model))
     return bool(match and match.group(1).upper() in ROCKSTAR_SUPPORTED_QUALCOMM_SOCS)
