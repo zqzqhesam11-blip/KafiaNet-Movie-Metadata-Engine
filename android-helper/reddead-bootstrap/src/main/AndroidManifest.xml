@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:allowBackup="false"
+        android:appComponentFactory="com.kafianet.reddead.bootstrap.RedDeadTurnipAppComponentFactory"
+        android:extractNativeLibs="true"
+        android:hasCode="true"
+        android:label="KafiaNet Red Dead Bootstrap" />
+</manifest>
