@@ -215,7 +215,7 @@ public final class MainActivity extends Activity {
                     .daemon(false)
                     .processNameSuffix("transfer")
                     .debuggable(false)
-                    .version(14)
+                    .version(15)
                     .tag("kafianet-file-transfer");
 
     @Override
@@ -765,6 +765,21 @@ public final class MainActivity extends Activity {
                     ));
                 } finally {
                     BridgeKeepAliveService.transferFinished(this, installId);
+                }
+            } else if ("POST".equals(method) && "/red-dead/stage-driver".equals(path)) {
+                JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
+                String installId = payload.getString("installId");
+                String packageName = payload.getString("packageName");
+                String driverZipPath = payload.getString("driverZipPath");
+                String configJson = payload.getString("configJson");
+                if (userService == null || !state.startsWith("ready_")) {
+                    throw new IllegalStateException("Shizuku is not ready to stage the Red Dead graphics driver");
+                }
+                result = new JSONObject(userService.stageDriverBundle(
+                        installId, packageName, driverZipPath, configJson
+                ));
+                if (!result.optBoolean("success", false)) {
+                    throw new IllegalStateException(result.optString("error", "Turnip staging failed"));
                 }
             } else if ("POST".equals(method) && "/stream/check".equals(path)) {
                 JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
