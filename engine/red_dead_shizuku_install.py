@@ -10,6 +10,7 @@ import json
 import re
 import shutil
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 import zipfile
@@ -78,6 +79,136 @@ def _extract_packages(source_path: str, work_dir: Path):
         if not apk.is_file() or apk.stat().st_size <= 0:
             raise ValueError(f"Invalid or empty Red Dead APK split: {apk}")
     return apk_paths, obb_paths
+
+
+def prepare_red_dead_shizuku_bridge(
+    *,
+    engine,
+    device: str,
+    shizuku_apk: str,
+    helper_apk: str,
+    session_token: str,
+    package_name: str,
+    destination: str,
+) -> None:
+    """Upgrade the companion RPC only for Red Dead, then reuse the existing Shizuku setup."""
+    def worker():
+        helper_package = "com.kafianet.shizukubridge"
+        try:
+            if engine._cancel_event.is_set():
+                raise RuntimeError("تم إلغاء تجهيز Shizuku لتثبيت Red Dead.")
+
+            presence = engine._run(
+                ["-s", str(device), "shell", "pm", "path", helper_package],
+                timeout=25,
+            )
+            installed = (
+                presence.returncode == 0
+                and "package:" in (
+                    str(presence.stdout or "") + "\n" + str(presence.stderr or "")
+                )
+            )
+            installed_code = 0
+            if installed:
+                version = engine._run(
+                    ["-s", str(device), "shell", "dumpsys", "package", helper_package],
+                    timeout=25,
+                )
+                version_text = str(version.stdout or "") + "\n" + str(version.stderr or "")
+                match = re.search(r"\bversionCode=(\d+)", version_text)
+                installed_code = int(match.group(1)) if match else 0
+
+            if installed_code < 19:
+                bundled_helper = Path(str(helper_apk or "")).resolve()
+                if not bundled_helper.is_file():
+                    raise FileNotFoundError(
+                        "ملف مساعد Red Dead Shizuku 1.7.3 غير موجود: " + str(bundled_helper)
+                    )
+
+                def install_helper():
+                    result = engine._run_install_command(
+                        ["-s", str(device), "install", "-r", str(bundled_helper)],
+                        timeout=3600,
+                    )
+                    output = (
+                        str(result.stdout or "").strip()
+                        + "\n"
+                        + str(result.stderr or "").strip()
+                    ).strip()
+                    return result, output, output.casefold()
+
+                engine.statusChanged.emit(
+                    "جاري تجهيز إضافة تثبيت Red Dead داخل مساعد Shizuku..."
+                )
+                result, output, lowered = install_helper()
+                signature_conflict = any(marker in lowered for marker in (
+                    "install_failed_update_incompatible",
+                    "signature mismatch",
+                    "signatures do not match",
+                ))
+                if (
+                    (result.returncode != 0 or "success" not in lowered)
+                    and signature_conflict
+                ):
+                    engine.statusChanged.emit(
+                        "جاري استبدال إصدار مساعد Shizuku القديم لإضافة Red Dead فقط..."
+                    )
+                    removed = engine._run(
+                        ["-s", str(device), "uninstall", helper_package],
+                        timeout=120,
+                    )
+                    removed_text = (
+                        str(removed.stdout or "").strip()
+                        + "\n"
+                        + str(removed.stderr or "").strip()
+                    ).strip()
+                    if removed.returncode != 0 and "success" not in removed_text.casefold():
+                        raise RuntimeError(
+                            "تعذر استبدال مساعد Shizuku لتثبيت Red Dead: "
+                            + (removed_text or "uninstall failed")
+                        )
+                    result, output, lowered = install_helper()
+
+                if result.returncode != 0 or "success" not in lowered:
+                    raise RuntimeError(
+                        "تعذر تحديث مساعد Shizuku لإضافة تثبيت Red Dead: "
+                        + (output or "install failed")
+                    )
+
+                verify = engine._run(
+                    ["-s", str(device), "shell", "dumpsys", "package", helper_package],
+                    timeout=25,
+                )
+                verified_text = str(verify.stdout or "") + "\n" + str(verify.stderr or "")
+                verified_match = re.search(r"\bversionCode=(\d+)", verified_text)
+                verified_code = int(verified_match.group(1)) if verified_match else 0
+                if verified_code < 19:
+                    raise RuntimeError(
+                        "لم يتم تأكيد تحديث مساعد Shizuku إلى إصدار Red Dead RPC 1.7.3."
+                    )
+
+            if engine._cancel_event.is_set():
+                raise RuntimeError("تم إلغاء تجهيز Shizuku لتثبيت Red Dead.")
+
+            # Existing ADBEngine Shizuku setup is reused unchanged.
+            # Its generic package-presence gate sees v1.7.3 already installed.
+            engine.prepare_shizuku_bridge(
+                device,
+                str(shizuku_apk),
+                str(helper_apk),
+                str(session_token),
+                str(package_name),
+                str(destination),
+            )
+        except Exception as exc:
+            print("RED DEAD SHIZUKU PREPARATION FAILED:", device, exc)
+            engine.finished.emit(False, str(exc))
+
+    threading.Thread(
+        target=worker,
+        name="KafiaNet-RedDead-Shizuku-Prepare-" + str(device),
+        daemon=True,
+    ).start()
 
 
 def run_red_dead_shizuku_install(

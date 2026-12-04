@@ -339,7 +339,7 @@ if "--qt-import-smoke-test" in sys.argv:
 
 from engine.transfer_engine import TransferEngine
 from engine.adb_engine import ADBEngine
-from engine.red_dead_shizuku_install import run_red_dead_shizuku_install
+from engine.red_dead_shizuku_install import prepare_red_dead_shizuku_bridge, run_red_dead_shizuku_install
 from engine.efootball_saf_engine import EFootballSAFEngine
 from engine.path_manager import PathManager
 from engine.game_config import (
@@ -3100,13 +3100,14 @@ class AppController(QObject):
             eta="--",
             error="",
         )
-        engine.prepare_shizuku_bridge(
-            serial,
-            str(build_shizuku_apk_path()),
-            str(build_shizuku_helper_apk_path()),
-            session_token,
-            package_name,
-            "/data/local/tmp/cnplayhub_install/" + install_id,
+        prepare_red_dead_shizuku_bridge(
+            engine=engine,
+            device=serial,
+            shizuku_apk=str(build_shizuku_apk_path()),
+            helper_apk=str(build_shizuku_helper_apk_path()),
+            session_token=session_token,
+            package_name=package_name,
+            destination="/data/local/tmp/cnplayhub_install/" + install_id,
         )
         operation["red_dead_session_token"] = session_token
 

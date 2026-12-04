@@ -27,6 +27,8 @@ for signature in (
     require(signature in engine, f"Generic ADB install API changed: {signature}")
 require(not re.search(r"def (?:install_batch|install_apks|install)\([^)]*shizuku_bridge", engine),
         "Generic ADBEngine install methods must not receive Shizuku bridge parameters.")
+require("if installed_code >= 18:" in engine and "installed_code >= 19" not in engine,
+        "Generic ADBEngine helper-version policy must remain at the original baseline.")
 
 # Only Red Dead game operations are routed to the dedicated installer.
 require("def _is_red_dead_install(operation):" in app,
@@ -40,6 +42,8 @@ require("engine.install_apks(serial, operation[\"apk\"])" in app and
         "Other games must keep the original APKS and APK ADB install routes.")
 require("red-dead/install" in installer,
         "The dedicated Red Dead Shizuku endpoint is missing.")
+require("def prepare_red_dead_shizuku_bridge(" in installer,
+        "The Red Dead-only helper upgrade path is missing.")
 require("installPackages(String installId, in String[] apkPaths, boolean replace) = 19;" in aidl,
         "The helper AIDL install RPC is missing.")
 require("public String installPackages(String installId, String[] apkPaths, boolean replace)" in service,

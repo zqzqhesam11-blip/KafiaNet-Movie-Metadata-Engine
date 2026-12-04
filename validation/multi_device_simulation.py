@@ -3565,7 +3565,7 @@ def test_paths_and_ui():
     assert "versionCode 19" in helper_gradle
     assert "versionName '1.7.3'" in helper_gradle
     assert "install_helper_if_outdated()" in engine_source
-    assert "installed_code >= 19" in engine_source
+    assert "installed_code >= 18" in engine_source
     assert ".version(14)" in helper_activity_java
     assert "Shizuku.addBinderDeadListener(binderDead);" in helper_activity_java
     assert "private volatile boolean bindingService" in helper_activity_java
