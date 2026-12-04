@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import io
 import sys
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +15,7 @@ import zipfile
 from engine.red_dead_turnip_profile import (
     TURNIP_STANDARD_RELEASE,
     classify_red_dead_device,
+    download_turnip_standard_archive,
     validate_turnip_standard_archive,
 )
 
@@ -108,6 +110,16 @@ def run() -> None:
     )
     expect(not pre_android_10.eligible, "Android 8.1 must be rejected; the bootstrap uses API 28 AppComponentFactory.")
 
+
+    android_9 = classify_red_dead_device(
+        serial="android9",
+        android_api=28,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        gpu_evidence="Adreno 640",
+    )
+    expect(android_9.eligible, f"Android 9 API 28 must pass the minimum API check: {android_9}")
+
     x86 = classify_red_dead_device(
         serial="x86",
         android_api=35,
@@ -145,6 +157,33 @@ def run() -> None:
             lambda: validate_turnip_standard_archive(bad_path, expected_sha256=bad_hash),
             "libraryName",
         )
+
+
+        # Exercise the pinned downloader without a network dependency.
+        from engine import red_dead_turnip_profile as profile_module
+
+        original_release = dict(profile_module.TURNIP_STANDARD_RELEASE)
+        try:
+            profile_module.TURNIP_STANDARD_RELEASE["sha256"] = valid_hash
+            class FakeResponse(io.BytesIO):
+                status = 200
+                def __enter__(self):
+                    return self
+                def __exit__(self, *_args):
+                    self.close()
+
+            original_urlopen = profile_module.urllib.request.urlopen
+            profile_module.urllib.request.urlopen = lambda _request, timeout=90: FakeResponse(valid_path.read_bytes())
+            try:
+                downloaded = Path(temp) / "downloaded" / profile_module.TURNIP_STANDARD_RELEASE["asset"]
+                download_result = download_turnip_standard_archive(downloaded)
+                expect(downloaded.is_file(), "pinned downloader did not publish the verified archive")
+                expect(download_result.sha256 == valid_hash, "downloader returned a wrong SHA-256")
+            finally:
+                profile_module.urllib.request.urlopen = original_urlopen
+        finally:
+            profile_module.TURNIP_STANDARD_RELEASE.clear()
+            profile_module.TURNIP_STANDARD_RELEASE.update(original_release)
 
     print("Red Dead Turnip profile and archive validation simulation: PASS")
 
