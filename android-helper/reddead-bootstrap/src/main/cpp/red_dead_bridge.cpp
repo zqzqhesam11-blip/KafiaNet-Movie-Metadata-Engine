@@ -115,6 +115,11 @@ int hook_dlclose(void* handle) {
     return BYTEHOOK_CALL_PREV(hook_dlclose, handle);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL hook_vkCreateInstance(
+        const VkInstanceCreateInfo* create_info,
+        const VkAllocationCallbacks* allocator,
+        VkInstance* instance);
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL hook_vkGetInstanceProcAddr(
         VkInstance instance,
         const char* name) {
@@ -154,7 +159,7 @@ bool install_bytehook(const char* symbol, void* replacement) {
             hook_status,
             nullptr);
     if (stub == nullptr) {
-        LOGW("ByteHook did not create a hook for %s (errno=%d)", symbol, bytehook_get_errno());
+        LOGW("ByteHook did not create a hook for %s (errno=%d)", symbol, "n/a");
         return false;
     }
     return true;
