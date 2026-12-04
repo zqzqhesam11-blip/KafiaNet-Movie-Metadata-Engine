@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from engine.red_dead_turnip_profile import (
     RED_DEAD_PACKAGE,
     is_rockstar_officially_supported_qualcomm_soc,
+    has_verified_qualcomm_soc,
     probe_red_dead_device,
 )
 from engine.red_dead_turnip_patcher import prepare_red_dead_turnip_install_set
@@ -268,9 +269,11 @@ def run_red_dead_shizuku_install(
         officially_supported = is_rockstar_officially_supported_qualcomm_soc(
             profile.soc_model
         )
+        verified_soc = has_verified_qualcomm_soc(profile.soc_model)
         should_patch = (
             profile.eligible
             and profile.auto_select_driver
+            and verified_soc
             and not officially_supported
         )
 
@@ -301,6 +304,11 @@ def run_red_dead_shizuku_install(
                 engine.statusChanged.emit(
                     "الجهاز ضمن قائمة شرائح Qualcomm المدعومة رسميًا من Rockstar؛ "
                     "سيُثبت APK الأصلي دون أي تعديل."
+                )
+            elif profile.eligible and not verified_soc:
+                engine.statusChanged.emit(
+                    "تعذر تأكيد رقم شريحة Qualcomm SM من الهاتف؛ "
+                    "سيبقى APK الأصلي دون تعديل ولن نخمن توافق Turnip."
                 )
             else:
                 engine.statusChanged.emit(
