@@ -755,13 +755,17 @@ public final class MainActivity extends Activity {
                     apkPaths.add(pathArray.getString(i));
                 }
                 boolean replace = payload.optBoolean("replace", true);
+                String packageName = payload.optString("packageName", "");
+                if (!"com.netflix.NGP.Kamo".equals(packageName)) {
+                    throw new SecurityException("Red Dead endpoint only accepts com.netflix.NGP.Kamo");
+                }
                 if (userService == null || !state.startsWith("ready_")) {
-                    throw new IllegalStateException("Shizuku is not ready for package installation");
+                    throw new IllegalStateException("Shizuku is not ready for Red Dead package installation");
                 }
                 BridgeKeepAliveService.transferStarted(this, installId);
                 try {
-                    result = new JSONObject(userService.installPackages(
-                            installId, apkPaths.toArray(new String[0]), replace
+                    result = new JSONObject(userService.installRedDeadPackages(
+                            installId, apkPaths.toArray(new String[0]), replace, packageName
                     ));
                 } finally {
                     BridgeKeepAliveService.transferFinished(this, installId);
