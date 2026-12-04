@@ -50,7 +50,57 @@ jobs:
       - name: Checkout selected branch
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
+
+      - name: Fetch pinned Ka0SGFX and its nested sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kaos = 'third_party/Ka0SGFX'
+          git submodule update --init --force --depth=1 $kaos
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the pinned Ka0SGFX source.' }
+
+          $kaosHead = (& git -C $kaos rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $kaosHead -ne 'ab87e9567254bd1f35d28bada8ba30b50e655bd4') {
+            throw "Ka0SGFX source pin mismatch: $kaosHead"
+          }
+
+          # The pinned Ka0SGFX commit records two gitlinks but omitted its own
+          # .gitmodules file. Supply only their independently verified upstream URLs
+          # in the CI checkout; no source files or gitlink commits are modified.
+          $nestedModules = @'
+          [submodule "third_party/bhook"]
+            path = third_party/bhook
+            url = https://github.com/bytedance/bhook.git
+
+          [submodule "third_party/libadrenotools"]
+            path = third_party/libadrenotools
+            url = https://github.com/bylaws/libadrenotools.git
+          '@
+          $modulesPath = Join-Path $kaos '.gitmodules'
+          [IO.File]::WriteAllText(
+            $modulesPath,
+            $nestedModules + "`n",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+          git -C $kaos submodule sync --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'Could not sync nested Ka0SGFX source URLs.' }
+          git -C $kaos submodule update --init --force --depth=1 --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch pinned Ka0SGFX nested source repositories.' }
+
+          $expected = @{
+            'third_party/bhook' = 'a8bd254f6e53022b65136f40d10ae3763b6ef8ad'
+            'third_party/libadrenotools' = '8fae8ce254dfc1344527e05301e43f37dea2df80'
+            'third_party/libadrenotools/lib/linkernsbypass' = 'aa3975893d83ef1bc84c321ec60c65fbf1287887'
+          }
+          foreach ($entry in $expected.GetEnumerator()) {
+            $actual = (& git -C (Join-Path $kaos $entry.Key) rev-parse HEAD).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -ne $entry.Value) {
+              throw "Nested source pin mismatch at $($entry.Key): $actual"
+            }
+          }
+          Write-Host 'KAOSGFX + BYTEDANCE BHOOK + LIBADRENOTOOLS SOURCE PINS: PASS' -ForegroundColor Green
 
       - name: Set up Python 3.14 x64
         uses: actions/setup-python@v5
