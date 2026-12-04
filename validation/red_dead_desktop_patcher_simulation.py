@@ -109,6 +109,10 @@ def main() -> int:
             "CI does not clone official Mesa source")
     require("turnip-adreno640-mesa.json" in workflow,
             "CI does not produce the Mesa build manifest")
+    require("MESA-LICENSE-INDEX.txt" in workflow,
+            "CI must retain an index of the official Mesa license tree")
+    require("find mesa/licenses -type f" in workflow,
+            "CI must include all license texts from upstream Mesa")
     require("red_dead_patcher jar" in workflow,
             "CI desktop APK patcher build step missing")
 
