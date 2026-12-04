@@ -148,7 +148,9 @@ def run() -> None:
             "Wrong Turnip archive",
         )
 
-        bad_path = Path(temp) / TURNIP_STANDARD_RELEASE["asset"]
+        bad_dir = Path(temp) / "bad-archive"
+        bad_dir.mkdir()
+        bad_path = bad_dir / TURNIP_STANDARD_RELEASE["asset"]
         with zipfile.ZipFile(bad_path, "w") as archive:
             archive.writestr("meta.json", json.dumps({"vendor": "Mesa", "libraryName": "other.so", "minApi": 28, "driverVersion": "x"}))
             archive.writestr("libvulkan_freedreno.so", b"driver")
@@ -173,7 +175,9 @@ def run() -> None:
                     self.close()
 
             original_urlopen = profile_module.urllib.request.urlopen
+            original_validate = profile_module.validate_turnip_standard_archive
             profile_module.urllib.request.urlopen = lambda _request, timeout=90: FakeResponse(valid_path.read_bytes())
+            profile_module.validate_turnip_standard_archive = lambda archive_path: original_validate(archive_path, expected_sha256=valid_hash)
             try:
                 downloaded = Path(temp) / "downloaded" / profile_module.TURNIP_STANDARD_RELEASE["asset"]
                 download_result = download_turnip_standard_archive(downloaded)
@@ -181,6 +185,7 @@ def run() -> None:
                 expect(download_result.sha256 == valid_hash, "downloader returned a wrong SHA-256")
             finally:
                 profile_module.urllib.request.urlopen = original_urlopen
+                profile_module.validate_turnip_standard_archive = original_validate
         finally:
             profile_module.TURNIP_STANDARD_RELEASE.clear()
             profile_module.TURNIP_STANDARD_RELEASE.update(original_release)
