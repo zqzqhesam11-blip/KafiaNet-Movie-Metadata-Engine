@@ -231,6 +231,154 @@ public final class TransferUserService extends ITransferUserService.Stub {
         return result.toString();
     }
 
+    @Override
+    public String stageDriverBundle(
+            String installId,
+            String packageName,
+            String driverZipPath,
+            String configJson
+    ) {
+        JSONObject result = new JSONObject();
+        try {
+            if (installId == null || !INSTALL_ID_PATTERN.matcher(installId).matches()) {
+                throw new SecurityException("Invalid Red Dead driver staging session id");
+            }
+            if (!"com.netflix.NGP.Kamo".equals(packageName)) {
+                throw new SecurityException("This driver staging RPC is restricted to the Red Dead package");
+            }
+            if (configJson == null || configJson.length() < 2 || configJson.length() > 16384) {
+                throw new IllegalArgumentException("Invalid Red Dead driver configuration size");
+            }
+
+            File installBase = new File("/data/local/tmp/cnplayhub_install").getCanonicalFile();
+            File stagingRoot = new File(installBase, installId).getCanonicalFile();
+            if (!installBase.equals(stagingRoot.getParentFile()) || !stagingRoot.isDirectory()) {
+                throw new SecurityException("Red Dead driver staging root is invalid");
+            }
+            File sourceZip = new File(driverZipPath).getCanonicalFile();
+            if (!stagingRoot.equals(sourceZip.getParentFile())
+                    || !"driver.zip".equals(sourceZip.getName())
+                    || !sourceZip.isFile()
+                    || sourceZip.length() <= 0
+                    || sourceZip.length() > 64L * 1024L * 1024L) {
+                throw new SecurityException("Driver archive is outside the Red Dead staging area");
+            }
+
+            JSONObject config = new JSONObject(configJson);
+            String driverId = config.getString("driverId");
+            String driverName = config.getString("driverName");
+            String expectedDir = "/data/user/0/" + packageName + "/files/turnip/" + driverId;
+            if (!driverId.matches("[A-Za-z0-9._-]{1,120}")
+                    || !"libvulkan_freedreno.so".equals(driverName)
+                    || !expectedDir.equals(config.getString("driverDir"))
+                    || !"patch".equals(config.optString("mode", ""))) {
+                throw new SecurityException("Red Dead Turnip configuration does not pass validation");
+            }
+
+            // Verify that this is a driver ZIP containing the exact Vulkan library
+            // expected by the injected ARM64 bootstrap before persisting it.
+            boolean hasLibrary = false;
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(sourceZip)) {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    String name = entries.nextElement().getName().replace('\\', '/');
+                    if (name.endsWith("/libvulkan_freedreno.so")
+                            || "libvulkan_freedreno.so".equals(name)) {
+                        hasLibrary = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasLibrary) {
+                throw new IllegalArgumentException("Turnip ZIP does not contain libvulkan_freedreno.so");
+            }
+
+            java.util.List<String> stagedLocations = new java.util.ArrayList<>();
+
+            // The injected bootstrap checks /data/local/tmp first. Keep this
+            // primary candidate and the app-scoped external-storage fallback.
+            try {
+                File primaryDir = new File("/data/local/tmp/kaosgfx/" + packageName);
+                if (!primaryDir.exists() && !primaryDir.mkdirs()) {
+                    throw new java.io.IOException("Cannot create primary Turnip staging directory");
+                }
+                copyDriverBundle(sourceZip, primaryDir, configJson);
+                android.system.Os.chmod(primaryDir.getAbsolutePath(), 0777);
+                stagedLocations.add(primaryDir.getAbsolutePath());
+            } catch (Throwable primaryFailure) {
+                android.util.Log.w("KafiaNetBridge", "Primary Turnip staging failed", primaryFailure);
+            }
+
+            try {
+                File externalDir = new File(
+                        "/sdcard/Android/data/" + packageName + "/files/kaosgfx"
+                );
+                if (!externalDir.exists() && !externalDir.mkdirs()) {
+                    throw new java.io.IOException("Cannot create app-scoped Turnip fallback directory");
+                }
+                copyDriverBundle(sourceZip, externalDir, configJson);
+                stagedLocations.add(externalDir.getAbsolutePath());
+            } catch (Throwable externalFailure) {
+                android.util.Log.w("KafiaNetBridge", "External Turnip staging failed", externalFailure);
+            }
+
+            if (stagedLocations.isEmpty()) {
+                throw new java.io.IOException("Could not stage Turnip in either Android-accessible location");
+            }
+
+            result.put("success", true);
+            result.put("packageName", packageName);
+            result.put("driverId", driverId);
+            result.put("driverName", driverName);
+            result.put("stagedLocations", new JSONArray(stagedLocations));
+            android.util.Log.i(
+                    "KafiaNetBridge",
+                    "Red Dead Turnip bundle staged for " + packageName + " at " + stagedLocations
+            );
+        } catch (Throwable failure) {
+            try {
+                result.put("success", false);
+                result.put("error", failure.toString());
+            } catch (Exception ignored) {
+            }
+            android.util.Log.e("KafiaNetBridge", "Red Dead Turnip staging failed", failure);
+        }
+        return result.toString();
+    }
+
+    private static void copyDriverBundle(
+            File sourceZip,
+            File destinationDir,
+            String configJson
+    ) throws Exception {
+        File destinationZip = new File(destinationDir, "driver.zip");
+        try (FileInputStream input = new FileInputStream(sourceZip);
+             FileOutputStream output = new FileOutputStream(destinationZip, false)) {
+            byte[] buffer = new byte[64 * 1024];
+            int count;
+            while ((count = input.read(buffer)) >= 0) {
+                if (count > 0) output.write(buffer, 0, count);
+            }
+            output.getFD().sync();
+        }
+        File configFile = new File(destinationDir, "kaosgfx_driver_config.json");
+        try (FileOutputStream output = new FileOutputStream(configFile, false)) {
+            output.write(configJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            output.getFD().sync();
+        }
+        destinationZip.setReadable(true, false);
+        configFile.setReadable(true, false);
+        destinationZip.setWritable(true, true);
+        configFile.setWritable(true, true);
+        try {
+            android.system.Os.chmod(destinationZip.getAbsolutePath(), 0644);
+            android.system.Os.chmod(configFile.getAbsolutePath(), 0644);
+            android.system.Os.chmod(destinationDir.getAbsolutePath(), 0755);
+        } catch (Throwable chmodFailure) {
+            android.util.Log.w("KafiaNetBridge", "Could not chmod staged driver files", chmodFailure);
+        }
+    }
+
     private File checkedDestination(String path) throws Exception {
         if (path == null || path.trim().isEmpty()) {
             throw new IllegalArgumentException("Destination path is empty");
