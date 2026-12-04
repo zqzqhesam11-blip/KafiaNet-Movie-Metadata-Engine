@@ -31,6 +31,7 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 FACTORY_CLASS = "com.kafianet.reddead.bootstrap.RedDeadTurnipAppComponentFactory"
 ORIGINAL_FACTORY_META = "com.kafianet.reddead.ORIGINAL_APP_COMPONENT_FACTORY"
 TURNIP_ASSET = "assets/kafianet_red_dead/" + TURNIP_STANDARD_RELEASE["asset"]
+NOTICE_ASSET = "assets/kafianet_red_dead/THIRD_PARTY_NOTICES.txt"
 MAX_APK_COUNT = 32
 MAX_TOTAL_APK_BYTES = 12 * 1024 * 1024 * 1024
 MAX_OWNED_ARCHIVE_ENTRY_BYTES = 16 * 1024 * 1024 * 1024
@@ -88,6 +89,7 @@ def _tools(root: Path) -> dict[str, Path]:
         "dex": root / "bootstrap" / "classes.dex",
         "native": root / "bootstrap" / "lib" / "arm64-v8a",
         "turnip": root / "Turnip-v27.0.0-20261204-r2.zip",
+        "notices": root / "THIRD_PARTY_NOTICES.txt",
     }
 
 
@@ -116,7 +118,7 @@ def _run(command: list[str], *, timeout: int = 1800, cwd: Path | None = None) ->
 
 def _require_tools(paths: dict[str, Path]) -> None:
     missing = [f"{name}: {path}" for name, path in paths.items()
-               if name in {"java", "apktool", "zipalign", "apksigner", "aapt", "dex", "turnip"}
+               if name in {"java", "apktool", "zipalign", "apksigner", "aapt", "dex", "turnip", "notices"}
                and not path.is_file()]
     if not paths["native"].is_dir():
         missing.append(f"native libraries: {paths['native']}")
@@ -347,11 +349,14 @@ def _inject_bootstrap(base_apk: Path, paths: dict[str, Path]) -> None:
         pending.append((library, arcname))
     if TURNIP_ASSET in existing:
         raise ValueError(f"Turnip asset already exists in base APK: {TURNIP_ASSET}")
+    if NOTICE_ASSET in existing:
+        raise ValueError(f"Third-party notice already exists in base APK: {NOTICE_ASSET}")
 
     with zipfile.ZipFile(base_apk, "a", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for local, arcname in pending:
             archive.write(local, arcname, compress_type=zipfile.ZIP_STORED)
         archive.write(paths["turnip"], TURNIP_ASSET, compress_type=zipfile.ZIP_STORED)
+        archive.write(paths["notices"], NOTICE_ASSET, compress_type=zipfile.ZIP_STORED)
 
 
 def _signing_material() -> tuple[Path, Path]:
