@@ -23,7 +23,7 @@ kotlin {
 sourceSets {
     main {
         kotlin.srcDir("../../third_party/Ka0SGFX/patcher/src/main/kotlin")
-        kotlin.exclude("**/ApkSignerUtil.kt")
+        kotlin.exclude("dev/kaos/kaosgfx/patcher/ApkSignerUtil.kt")
         resources.srcDir("../../third_party/Ka0SGFX/patcher/src/main/resources")
         resources.exclude("kaosgfx_signing.p12")
     }
