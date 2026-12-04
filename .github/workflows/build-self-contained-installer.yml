@@ -81,7 +81,9 @@ jobs:
           NDK="$ANDROID_HOME/ndk/27.2.12479018"
           TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export PATH="$TOOLCHAIN:$PATH"
-          test -x "$TOOLCHAIN/aarch64-linux-android-ar"
+          test -x "$TOOLCHAIN/llvm-ar"
+          test -x "$TOOLCHAIN/llvm-strip"
+          test -x "$TOOLCHAIN/ld.lld"
           test -x "$TOOLCHAIN/aarch64-linux-android31-clang"
           test -x "$TOOLCHAIN/aarch64-linux-android31-clang++"
           cat > android-aarch64.ini <<EOF
@@ -89,12 +91,12 @@ jobs:
           toolchain = '$TOOLCHAIN'
 
           [binaries]
-          ar = toolchain / 'aarch64-linux-android-ar'
+          ar = toolchain / 'llvm-ar'
           c = [toolchain / 'aarch64-linux-android31-clang']
           cpp = [toolchain / 'aarch64-linux-android31-clang++', '-fno-exceptions', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '--start-no-unused-arguments', '-static-libstdc++', '--end-no-unused-arguments']
-          c_ld = 'lld'
-          cpp_ld = 'lld'
-          strip = toolchain / 'aarch64-linux-android-strip'
+          c_ld = toolchain / 'ld.lld'
+          cpp_ld = toolchain / 'ld.lld'
+          strip = toolchain / 'llvm-strip'
 
           [host_machine]
           system = 'android'
