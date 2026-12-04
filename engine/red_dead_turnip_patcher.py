@@ -165,8 +165,43 @@ def _validate_apk(path: Path) -> None:
 
 def _extract_install_set(source: Path, workspace: Path) -> tuple[list[_ApkInput], list[tuple[str, str]]]:
     source = source.expanduser().resolve(strict=True)
+    if source.is_dir():
+        manifest_path = source / "source_manifest.json"
+        if not manifest_path.is_file():
+            raise ValueError("Red Dead source folder has no verified source_manifest.json.")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("package_name") != RED_DEAD_PACKAGE:
+            raise ValueError("The pulled source folder is not the Red Dead package.")
+        entries = manifest.get("files")
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("Red Dead source manifest has no APK file list.")
+        base_entries = [item for item in entries if bool(item.get("is_base"))]
+        if len(base_entries) != 1:
+            raise ValueError("Red Dead source manifest must identify exactly one base.apk.")
+        staged_dir = workspace / "source_apks"
+        staged_dir.mkdir(parents=True, exist_ok=True)
+        result: list[_ApkInput] = []
+        ordered = base_entries + [item for item in entries if item not in base_entries]
+        for index, item in enumerate(ordered):
+            raw_name = str(item.get("local_file") or "")
+            member = _safe_archive_name(raw_name)
+            if member is None or len(member.parts) != 1:
+                raise ValueError(f"Unsafe local APK filename in source manifest: {raw_name!r}")
+            original = (source / member.name).resolve(strict=True)
+            if original.parent != source or not original.is_file():
+                raise ValueError(f"Red Dead source APK is missing or outside workspace: {raw_name}")
+            expected_hash = str(item.get("sha256") or "").lower()
+            actual_hash = _hash_file(original)
+            if len(expected_hash) != 64 or actual_hash != expected_hash:
+                raise ValueError(f"Red Dead source APK SHA-256 mismatch: {raw_name}")
+            local = staged_dir / ("base.apk" if index == 0 else f"split_{index:02d}_{member.name}")
+            shutil.copy2(original, local)
+            _validate_apk(local)
+            result.append(_ApkInput(local.name, local, index == 0))
+        return result, []
+
     if not source.is_file():
-        raise ValueError("Red Dead source must be an APK, APKS, or XAPK file.")
+        raise ValueError("Red Dead source must be an APK, APKS, XAPK, or verified installed-package folder.")
     suffix = source.suffix.casefold()
     apk_inputs: list[_ApkInput] = []
     obbs: list[tuple[str, str]] = []
@@ -486,7 +521,16 @@ def prepare_red_dead_turnip_install_set(
         _validate_apk(item.local_path)
         if _package_name(item.local_path, paths) != RED_DEAD_PACKAGE:
             raise ValueError(f"APK package id mismatch: {item.local_path.name}; expected {RED_DEAD_PACKAGE}.")
-    source_hash = _hash_file(source)
+    if source.is_file():
+        source_hash = _hash_file(source)
+    else:
+        digest = hashlib.sha256()
+        manifest_bytes = (source / "source_manifest.json").read_bytes()
+        digest.update(manifest_bytes)
+        for item in apk_inputs:
+            digest.update(item.local_path.name.encode("utf-8"))
+            digest.update(_hash_file(item.local_path).encode("ascii"))
+        source_hash = digest.hexdigest()
 
     has_vulkan, evidence = _has_vulkan_linkage(apk_inputs)
     if not has_vulkan:
