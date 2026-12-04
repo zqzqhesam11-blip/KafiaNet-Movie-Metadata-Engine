@@ -39,8 +39,155 @@ permissions:
   contents: read
 
 jobs:
+  build-turnip-driver:
+    name: Build official Mesa Turnip for Adreno 640
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Install Mesa host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git build-essential bison flex pkg-config \
+            python3-dev libexpat1-dev zlib1g-dev libzstd-dev \
+            libdrm-dev libelf-dev libxml2-dev libwayland-dev \
+            libx11-dev libxext-dev libxfixes-dev libx11-xcb-dev \
+            libxcb-glx0-dev libxcb-dri2-0-dev libxcb-dri3-dev \
+            libxcb-present-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-randr0-dev libxcb-shm0-dev libxcb1-dev \
+            libxshmfence-dev libxxf86vm-dev libvulkan-dev \
+            libunwind-dev libffi-dev
+      - name: Set up Python for Meson
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Meson build frontend
+        run: python -m pip install --upgrade meson ninja mako packaging pyyaml
+      - name: Install official Android NDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'ndk;27.2.12479018'
+      - name: Fetch official Mesa source
+        run: |
+          git clone --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git mesa
+          git -C mesa rev-parse HEAD | tee mesa-commit.txt
+          git -C mesa log -1 --format='%H%n%s'
+          test -s mesa/LICENSE
+          test -d mesa/licenses
+      - name: Build Android ARM64 KGSL Turnip from Mesa
+        shell: bash
+        run: |
+          set -euxo pipefail
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$TOOLCHAIN/aarch64-linux-android-ar"
+          test -x "$TOOLCHAIN/aarch64-linux-android31-clang"
+          test -x "$TOOLCHAIN/aarch64-linux-android31-clang++"
+          cat > android-aarch64.ini <<EOF
+          [constants]
+          toolchain = '$TOOLCHAIN'
+
+          [binaries]
+          ar = toolchain / 'aarch64-linux-android-ar'
+          c = [toolchain / 'aarch64-linux-android31-clang']
+          cpp = [toolchain / 'aarch64-linux-android31-clang++', '-fno-exceptions', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '--start-no-unused-arguments', '-static-libstdc++', '--end-no-unused-arguments']
+          c_ld = 'lld'
+          cpp_ld = 'lld'
+          strip = toolchain / 'aarch64-linux-android-strip'
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+          EOF
+
+          meson setup build-android-aarch64 mesa \
+            --cross-file android-aarch64.ini \
+            --prefix "$GITHUB_WORKSPACE/out" \
+            --buildtype=release \
+            -Dplatforms=android \
+            -Dplatform-sdk-version=31 \
+            -Dandroid-stub=true \
+            -Dandroid-libbacktrace=disabled \
+            -Degl=disabled \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=freedreno \
+            -Dfreedreno-kmds=kgsl
+          meson compile -C build-android-aarch64 -j 4
+
+          DRIVER="$(find build-android-aarch64 -type f -name libvulkan_freedreno.so -print -quit)"
+          test -n "$DRIVER"
+          test -s "$DRIVER"
+          "$TOOLCHAIN/llvm-readelf" -h "$DRIVER" | tee turnip-elf-header.txt
+          grep -q 'Class:.*ELF64' turnip-elf-header.txt
+          grep -q 'Machine:.*AArch64' turnip-elf-header.txt
+
+          MESA_COMMIT="$(cat mesa-commit.txt)"
+          MESA_VERSION="$(tr -d '\r\n' < mesa/VERSION)"
+          mkdir -p build/red_dead_tools
+          cp "$DRIVER" build/red_dead_tools/libvulkan_freedreno.so
+          cp mesa/LICENSE build/red_dead_tools/MESA-LICENSE
+          cp -a mesa/licenses build/red_dead_tools/mesa-licenses
+          python - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          root = pathlib.Path("build/red_dead_tools")
+          commit = pathlib.Path("mesa-commit.txt").read_text().strip()
+          version = pathlib.Path("mesa/VERSION").read_text().strip()
+          library = root / "libvulkan_freedreno.so"
+          meta = {
+              "libraryName": "libvulkan_freedreno.so",
+              "mesaCommit": commit,
+              "mesaVersion": version,
+          }
+          (root / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          archive = root / "turnip-adreno640-mesa.zip"
+          with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+              zf.write(library, "libvulkan_freedreno.so")
+              zf.write(root / "meta.json", "meta.json")
+          manifest = {
+              "source": "https://gitlab.freedesktop.org/mesa/mesa.git",
+              "mesaCommit": commit,
+              "mesaVersion": version,
+              "asset": archive.name,
+              "size": archive.stat().st_size,
+              "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+              "androidApi": 31,
+              "abi": "arm64-v8a",
+              "gpuFamily": "Qualcomm Adreno 6xx",
+              "kernelModeDriver": "kgsl",
+              "license": "See MESA-LICENSE and mesa-licenses/",
+          }
+          (root / "turnip-adreno640-mesa.json").write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(manifest, indent=2))
+          PY
+          test -s build/red_dead_tools/turnip-adreno640-mesa.zip
+          test -s build/red_dead_tools/turnip-adreno640-mesa.json
+          test -s build/red_dead_tools/MESA-LICENSE
+          test -d build/red_dead_tools/mesa-licenses
+          sha256sum build/red_dead_tools/turnip-adreno640-mesa.zip
+          echo "### Official Mesa Turnip build" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Source commit: \`$MESA_COMMIT\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Mesa version: \`$MESA_VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Target: Android API 31 / arm64-v8a / KGSL" >> "$GITHUB_STEP_SUMMARY"
+          echo "- GPU allowlist in KafiaNet: Adreno 640 only" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload verified Mesa Turnip and license bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: red-dead-turnip-adreno640-mesa
+          path: |
+            build/red_dead_tools/turnip-adreno640-mesa.zip
+            build/red_dead_tools/turnip-adreno640-mesa.json
+            build/red_dead_tools/MESA-LICENSE
+            build/red_dead_tools/mesa-licenses/
+          if-no-files-found: error
+          retention-days: 30
+
   build:
     name: Build, smoke-test and compress CN PlayHub
+    needs: build-turnip-driver
     runs-on: windows-latest
     permissions:
       contents: write
@@ -51,6 +198,47 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: false
+
+      - name: Download Mesa Turnip artifact built from official source
+        uses: actions/download-artifact@v4
+        with:
+          name: red-dead-turnip-adreno640-mesa
+          path: build/red_dead_tools
+
+      - name: Verify official Mesa Turnip artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $driverDir = 'build/red_dead_tools'
+          foreach ($required in @(
+            'turnip-adreno640-mesa.zip',
+            'turnip-adreno640-mesa.json',
+            'MESA-LICENSE'
+          )) {
+            if (-not (Test-Path -LiteralPath (Join-Path $driverDir $required) -PathType Leaf)) {
+              throw "Official Mesa Turnip artifact is missing: $required"
+            }
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $driverDir 'mesa-licenses') -PathType Container)) {
+            throw 'Mesa per-component license directory is missing.'
+          }
+          $manifest = Get-Content -Raw -LiteralPath (Join-Path $driverDir 'turnip-adreno640-mesa.json') | ConvertFrom-Json
+          if ($manifest.source -ne 'https://gitlab.freedesktop.org/mesa/mesa.git' -or
+              $manifest.androidApi -ne 31 -or
+              $manifest.abi -ne 'arm64-v8a' -or
+              $manifest.kernelModeDriver -ne 'kgsl' -or
+              $manifest.gpuFamily -ne 'Qualcomm Adreno 6xx') {
+            throw 'Mesa Turnip build manifest does not match the intended Android target.'
+          }
+          $zip = Get-Item -LiteralPath (Join-Path $driverDir 'turnip-adreno640-mesa.zip')
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip.FullName).Hash.ToLowerInvariant()
+          if ($zip.Length -ne [int64]$manifest.size -or $hash -ne [string]$manifest.sha256) {
+            throw 'Mesa Turnip archive size or SHA-256 does not match its build manifest.'
+          }
+          Write-Host "MESA COMMIT: $($manifest.mesaCommit)"
+          Write-Host "MESA VERSION: $($manifest.mesaVersion)"
+          Write-Host "MESA TURNIP SHA256: $hash"
+          Write-Host 'OFFICIAL MESA TURNIP ARTIFACT + LICENSES: PASS' -ForegroundColor Green
 
       - name: Fetch pinned Ka0SGFX and its nested sources
         shell: pwsh
