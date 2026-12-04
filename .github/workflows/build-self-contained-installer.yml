@@ -77,7 +77,7 @@ jobs:
           echo "=== Mesa root tracked files ==="
           git -C mesa ls-tree --name-only HEAD
           echo "=== Mesa license files ==="
-          find mesa -maxdepth 3 -type f \\( -iname '*license*' -o -iname 'copying*' \\) -print | head -100
+          find mesa/licenses -maxdepth 3 -type f -print | sed -n '1,100p'
           test -d mesa/licenses
           test -n "$(find mesa/licenses -type f -print -quit)"
       - name: Build Android ARM64 KGSL Turnip from Mesa
