@@ -68,12 +68,18 @@ jobs:
         with:
           packages: 'ndk;27.2.12479018'
       - name: Fetch official Mesa source
+        shell: bash
         run: |
+          set -euo pipefail
           git clone --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git mesa
           git -C mesa rev-parse HEAD | tee mesa-commit.txt
           git -C mesa log -1 --format='%H%n%s'
-          test -s mesa/LICENSE
+          echo "=== Mesa root tracked files ==="
+          git -C mesa ls-tree --name-only HEAD
+          echo "=== Mesa license files ==="
+          find mesa -maxdepth 3 -type f \\( -iname '*license*' -o -iname 'copying*' \\) -print | head -100
           test -d mesa/licenses
+          test -n "$(find mesa/licenses -type f -print -quit)"
       - name: Build Android ARM64 KGSL Turnip from Mesa
         shell: bash
         run: |
@@ -131,8 +137,17 @@ jobs:
           MESA_VERSION="$(tr -d '\r\n' < mesa/VERSION)"
           mkdir -p build/red_dead_tools
           cp "$DRIVER" build/red_dead_tools/libvulkan_freedreno.so
-          cp mesa/LICENSE build/red_dead_tools/MESA-LICENSE
           cp -a mesa/licenses build/red_dead_tools/mesa-licenses
+          {
+            echo "Mesa project license index"
+            echo "Source: https://gitlab.freedesktop.org/mesa/mesa"
+            echo "Commit: $MESA_COMMIT"
+            echo "Mesa version: $MESA_VERSION"
+            echo "All license texts from the upstream licenses/ directory are included in mesa-licenses/."
+            echo "This is an index, not a replacement for the individual license texts."
+            echo
+            find mesa/licenses -type f -printf '%P\\n' | sort
+          } > build/red_dead_tools/MESA-LICENSE-INDEX.txt
           python - <<'PY'
           import hashlib, json, os, pathlib, zipfile
           root = pathlib.Path("build/red_dead_tools")
@@ -177,8 +192,9 @@ jobs:
           PY
           test -s build/red_dead_tools/turnip-adreno640-mesa.zip
           test -s build/red_dead_tools/turnip-adreno640-mesa.json
-          test -s build/red_dead_tools/MESA-LICENSE
+          test -s build/red_dead_tools/MESA-LICENSE-INDEX.txt
           test -d build/red_dead_tools/mesa-licenses
+          test -n "$(find build/red_dead_tools/mesa-licenses -type f -print -quit)"
           sha256sum build/red_dead_tools/turnip-adreno640-mesa.zip
           echo "### Official Mesa Turnip build" >> "$GITHUB_STEP_SUMMARY"
           echo "- Source commit: \`$MESA_COMMIT\`" >> "$GITHUB_STEP_SUMMARY"
@@ -192,7 +208,7 @@ jobs:
           path: |
             build/red_dead_tools/turnip-adreno640-mesa.zip
             build/red_dead_tools/turnip-adreno640-mesa.json
-            build/red_dead_tools/MESA-LICENSE
+            build/red_dead_tools/MESA-LICENSE-INDEX.txt
             build/red_dead_tools/mesa-licenses/
           if-no-files-found: error
           retention-days: 30
@@ -225,14 +241,16 @@ jobs:
           foreach ($required in @(
             'turnip-adreno640-mesa.zip',
             'turnip-adreno640-mesa.json',
-            'MESA-LICENSE'
+            'MESA-LICENSE-INDEX.txt'
           )) {
             if (-not (Test-Path -LiteralPath (Join-Path $driverDir $required) -PathType Leaf)) {
               throw "Official Mesa Turnip artifact is missing: $required"
             }
           }
-          if (-not (Test-Path -LiteralPath (Join-Path $driverDir 'mesa-licenses') -PathType Container)) {
-            throw 'Mesa per-component license directory is missing.'
+          $licenseDir = Join-Path $driverDir 'mesa-licenses'
+          if (-not (Test-Path -LiteralPath $licenseDir -PathType Container) -or
+              -not (Get-ChildItem -LiteralPath $licenseDir -File -Recurse | Select-Object -First 1)) {
+            throw 'Mesa per-component license directory is missing or empty.'
           }
           $manifest = Get-Content -Raw -LiteralPath (Join-Path $driverDir 'turnip-adreno640-mesa.json') | ConvertFrom-Json
           if ($manifest.source -ne 'https://gitlab.freedesktop.org/mesa/mesa.git' -or
