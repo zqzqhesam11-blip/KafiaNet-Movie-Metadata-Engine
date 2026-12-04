@@ -16,6 +16,13 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from engine.red_dead_turnip_profile import (
+    RED_DEAD_PACKAGE,
+    is_rockstar_officially_supported_qualcomm_soc,
+    probe_red_dead_device,
+)
+from engine.red_dead_turnip_patcher import prepare_red_dead_turnip_install_set
+
 
 def _safe_member(raw: str) -> PurePosixPath | None:
     normalized = str(raw or "").replace("\\", "/")
@@ -234,7 +241,51 @@ def run_red_dead_shizuku_install(
         if not re.fullmatch(r"[a-fA-F0-9]{24}", str(install_id or "")):
             raise ValueError("Invalid Red Dead install session id.")
 
-        apk_paths, obb_files = _extract_packages(apk_path, Path(temporary.name))
+        work_root = Path(temporary.name)
+        profile = probe_red_dead_device(engine, str(device))
+        officially_supported = is_rockstar_officially_supported_qualcomm_soc(
+            profile.soc_model
+        )
+        should_patch = (
+            profile.eligible
+            and profile.auto_select_driver
+            and not officially_supported
+        )
+
+        if should_patch:
+            engine.statusChanged.emit(
+                "تم تأكيد مرشح Adreno غير الموجود في قائمة Rockstar الرسمية؛ "
+                "جاري فحص Vulkan وبناء نسخة Red Dead على الكمبيوتر..."
+            )
+            patch_set = prepare_red_dead_turnip_install_set(
+                apk_path,
+                work_root / "red_dead_pc_patch",
+                profile,
+            )
+            apk_paths = [Path(item) for item in patch_set.apk_paths]
+            obb_files = [(name, Path(path)) for name, path in patch_set.obb_files]
+            if patch_set.patched:
+                engine.statusChanged.emit(
+                    "اكتمل بناء Red Dead المعدّلة وتوقيع base/splits على الكمبيوتر؛ "
+                    "جاري تجهيزها للإرسال إلى الهاتف..."
+                )
+            else:
+                engine.statusChanged.emit(
+                    "لم يثبت فحص APK استخدام Vulkan؛ سيُثبت ملف Red Dead الأصلي دون تعديل Turnip. "
+                    + patch_set.reason
+                )
+        else:
+            if officially_supported:
+                engine.statusChanged.emit(
+                    "الجهاز ضمن قائمة شرائح Qualcomm المدعومة رسميًا من Rockstar؛ "
+                    "سيُثبت APK الأصلي دون أي تعديل."
+                )
+            else:
+                engine.statusChanged.emit(
+                    "الجهاز لا يطابق ملف Turnip القياسي المؤهل؛ سيُثبت APK الأصلي دون تعديل."
+                )
+            apk_paths, obb_files = _extract_packages(apk_path, work_root)
+
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت Red Dead.")
 
@@ -277,6 +328,7 @@ def run_red_dead_shizuku_install(
             "installId": str(install_id),
             "apkPaths": remote_apks,
             "replace": True,
+            "packageName": RED_DEAD_PACKAGE,
         }
         request = urllib.request.Request(
             f"http://127.0.0.1:{int(port)}/red-dead/install",
