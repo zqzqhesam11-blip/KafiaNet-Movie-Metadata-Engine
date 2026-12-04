@@ -35,24 +35,6 @@ bool begins_with(const char* value, const std::string& prefix) {
             && std::strncmp(value, prefix.c_str(), prefix.size()) == 0;
 }
 
-bool allow_game_caller(const char* caller_path, void*) {
-    if (caller_path == nullptr) return false;
-    if (std::strstr(caller_path, "libkafianet_red_dead_bridge.so") != nullptr
-            || std::strstr(caller_path, "libbytehook.so") != nullptr
-            || std::strstr(caller_path, "libshadowhook.so") != nullptr
-            || std::strstr(caller_path, "libhook_impl.so") != nullptr
-            || std::strstr(caller_path, "libmain_hook.so") != nullptr
-            || std::strstr(caller_path, "libvulkan_freedreno.so") != nullptr) {
-        return false;
-    }
-    if (begins_with(caller_path, g_app_data_dir)
-            || begins_with(caller_path, g_native_library_dir)
-            || begins_with(caller_path, g_app_code_dir)) {
-        return true;
-    }
-    // APK-mapped JNI objects are reported with an embedded !/lib/<ABI>/ path.
-    return std::strstr(caller_path, ".apk!/lib/arm64-v8a/") != nullptr;
-}
 
 void hook_status(
         bytehook_stub_t,
@@ -150,16 +132,17 @@ VKAPI_ATTR VkResult VKAPI_CALL hook_vkCreateInstance(
 }
 
 bool install_bytehook(const char* symbol, void* replacement) {
-    bytehook_stub_t stub = bytehook_hook_partial(
-            allow_game_caller,
-            nullptr,
+    // ByteHook runs only inside the Red Dead process. Hooking all callers in
+    // this process is intentional: Android's loader / HWUI can request Vulkan
+    // on behalf of the app before its game libraries call dlopen themselves.
+    bytehook_stub_t stub = bytehook_hook_all(
             nullptr,
             symbol,
             replacement,
             hook_status,
             nullptr);
     if (stub == nullptr) {
-        LOGW("ByteHook did not create a hook for %s (errno=%d)", symbol, "n/a");
+        LOGW("ByteHook did not create a process-local hook for %s", symbol);
         return false;
     }
     return true;
