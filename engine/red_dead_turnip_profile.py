@@ -331,7 +331,7 @@ def validate_turnip_standard_archive(
                 elf_header = library.read(20)
             if (
                 len(elf_header) < 20
-                or elf_header[:4] != b"\\x7fELF"
+                or elf_header[:4] != b"\x7fELF"
                 or elf_header[4] != 2
                 or elf_header[5] != 1
                 or int.from_bytes(elf_header[18:20], "little") != 0xB7
