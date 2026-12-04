@@ -1,0 +1,128 @@
+"""Regression tests for the isolated Red Dead Turnip APK patcher."""
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.red_dead_turnip_patcher import (
+    _ApkInput,
+    _extract_install_set,
+    _has_vulkan_linkage,
+    _next_dex_name,
+    _patch_manifest,
+    _safe_archive_name,
+    FACTORY_CLASS,
+    ORIGINAL_FACTORY_META,
+)
+from engine.red_dead_turnip_profile import (
+    is_rockstar_officially_supported_qualcomm_soc,
+)
+
+
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
+
+
+def expect(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+def make_apk(path: Path, *, native: bytes = b"") -> None:
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("AndroidManifest.xml", b"synthetic-manifest")
+        if native:
+            archive.writestr("lib/arm64-v8a/libgame.so", native)
+
+
+def main() -> None:
+    expect(_safe_archive_name("base.apk") is not None, "Normal APK path was rejected.")
+    expect(_safe_archive_name("splits/arm64.apk") is not None, "Nested safe path was rejected.")
+    for unsafe in ("../escape.apk", "/absolute.apk", "C:/escape.apk", "a/../../escape.apk"):
+        expect(_safe_archive_name(unsafe) is None, f"Unsafe archive path was accepted: {unsafe}")
+
+    with tempfile.TemporaryDirectory(prefix="red-dead-patcher-test-") as raw:
+        root = Path(raw)
+        manifest = root / "AndroidManifest.xml"
+        manifest.write_text(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+            'package="com.netflix.NGP.Kamo">'
+            '<application android:appComponentFactory="com.netflix.game.GameFactory" '
+            'android:extractNativeLibs="false"/>'
+            '</manifest>',
+            encoding="utf-8",
+        )
+        original_factory = _patch_manifest(manifest)
+        expect(
+            original_factory == "com.netflix.game.GameFactory",
+            "The original app factory was not preserved.",
+        )
+        text = manifest.read_text(encoding="utf-8")
+        expect(FACTORY_CLASS in text, "Bootstrap AppComponentFactory was not injected.")
+        expect(ORIGINAL_FACTORY_META in text, "Original factory metadata was not preserved.")
+        expect('android:extractNativeLibs="true"' in text,
+               "Native library extraction was not enabled.")
+
+        dex_apk = root / "dex.apk"
+        with zipfile.ZipFile(dex_apk, "w") as archive:
+            for name in ("classes.dex", "classes2.dex", "classes10.dex"):
+                archive.writestr(name, b"dex\n")
+        expect(_next_dex_name(dex_apk) == "classes11.dex",
+               "Bootstrap DEX index did not follow the highest source dex.")
+
+        base = root / "base.apk"
+        split = root / "split_config.arm64_v8a.apk"
+        make_apk(base, native=b"\x7fELF" + b"\x00" * 32 + b"libvulkan.so\x00vkGetInstanceProcAddr")
+        make_apk(split, native=b"\x7fELF" + b"\x00" * 32)
+        has_vulkan, evidence = _has_vulkan_linkage([
+            _ApkInput("base.apk", base, True),
+            _ApkInput("split_config.arm64_v8a.apk", split, False),
+        ])
+        expect(has_vulkan, "Vulkan markers in a native library were not detected.")
+        expect(any("vkGetInstanceProcAddr" in item for item in evidence),
+               "Vulkan linkage evidence was not retained.")
+
+        stock_apk = root / "stock.apk"
+        make_apk(stock_apk, native=b"\x7fELF" + b"\x00" * 64 + b"glBindTexture")
+        has_vulkan, evidence = _has_vulkan_linkage([
+            _ApkInput("stock.apk", stock_apk, True)
+        ])
+        expect(not has_vulkan and not evidence,
+               "A GLES-only synthetic APK was incorrectly classified as Vulkan.")
+
+        base_nested = root / "base_nested.apk"
+        split_nested = root / "split_nested.apk"
+        make_apk(base_nested, native=b"base")
+        make_apk(split_nested, native=b"split")
+        xapk = root / "game.xapk"
+        with zipfile.ZipFile(xapk, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.write(base_nested, "base.apk")
+            archive.write(split_nested, "config.arm64_v8a.apk")
+            archive.writestr("Android/obb/com.netflix.NGP.Kamo/main.1.com.netflix.NGP.Kamo.obb", b"obb")
+        extracted, obbs = _extract_install_set(xapk, root / "xapk_workspace")
+        expect(len(extracted) == 2, "XAPK base/split APK extraction count was wrong.")
+        expect(extracted[0].is_base, "XAPK base.apk was not placed first.")
+        expect(len(obbs) == 1 and Path(obbs[0][1]).is_file(),
+               "XAPK OBB file was not extracted.")
+
+    expect(is_rockstar_officially_supported_qualcomm_soc("Qualcomm SM8350"), 
+           "Rockstar-supported Snapdragon 888 family was not detected.")
+    expect(not is_rockstar_officially_supported_qualcomm_soc("SM8150"),
+           "Snapdragon 855 was incorrectly included in Rockstar's supported list.")
+
+    print("RED DEAD TURNIP PATCHER SIMULATION: PASS")
+    print("Manifest factory preservation: PASS")
+    print("Archive path traversal rejection: PASS")
+    print("Vulkan/GLES static linkage classification: PASS")
+    print("APK/APKS/XAPK base/split/OBB handling: PASS")
+    print("Rockstar SoC support gate: PASS")
+
+
+if __name__ == "__main__":
+    main()
