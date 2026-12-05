@@ -324,7 +324,7 @@ check(
     and "install_if_missing" in prepare_source
     and "def install_helper_if_outdated():" in prepare_source
     and '"dumpsys", "package", helper_package' in prepare_source
-    and "installed_code >= 18" in prepare_source
+    and "installed_code >= 22" in prepare_source
     and "install_helper_if_outdated()" in prepare_source
     and "install_if_missing(shizuku_apk, shizuku_package, \"Shizuku\")" in prepare_source,
 )
