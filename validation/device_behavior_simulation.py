@@ -89,7 +89,7 @@ assert "def _cleanup_small_pubg_saved_destination(self, device, remote_path)" in
 assert "100 * 1024 * 1024" in ADB and "du" in ADB
 assert "-mindepth 1 -maxdepth 1 -exec rm -rf -- {} +" in ADB
 assert "saved_cleanup_checked=False" in ADB
-push_thread_source = ADB.split("    def _push_thread(", 1)[1].split("\\n    def ", 1)[0]
+push_thread_source = ADB.split("    def _push_thread(", 1)[1].split("\n    def ", 1)[0]
 push_thread_compact = " ".join(push_thread_source.split())
 cleanup_call = "self._cleanup_small_pubg_saved_destination( device, check_path )"
 manifest_call = "self._build_direct_stream_manifest(source_path)"
