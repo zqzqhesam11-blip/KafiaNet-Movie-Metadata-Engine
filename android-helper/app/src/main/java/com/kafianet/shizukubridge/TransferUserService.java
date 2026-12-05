@@ -17,6 +17,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -270,14 +271,108 @@ public final class TransferUserService extends ITransferUserService.Stub {
         return query.output.contains("package:");
     }
 
-    private static List<String> redDeadInstallCommand(
-            List<String> stagedApks, boolean replace) {
-        List<String> command = new ArrayList<>();
-        command.add("/system/bin/pm");
-        command.add(stagedApks.size() == 1 ? "install" : "install-multiple");
-        if (replace) command.add("-r");
-        command.addAll(stagedApks);
-        return command;
+    private static boolean pmCommandSucceeded(PmCommandResult command) {
+        String normalized = command.output.toLowerCase(Locale.ROOT);
+        return command.exitCode == 0
+                && !normalized.contains("failure [")
+                && !normalized.contains("install_failed_")
+                && !normalized.contains("error:");
+    }
+
+    /**
+     * Red Dead-only split installation through PackageInstaller sessions.
+     * Android 12's package-manager shell exposes install-create/write/commit,
+     * not the legacy install-multiple command.
+     *
+     * The APK staging filenames are deliberately the package split filenames
+     * (base.apk, split_config....apk), matching pm install-write's split name.
+     */
+    private static PmCommandResult redDeadInstallCommand(
+            List<String> stagedApks,
+            boolean replace,
+            File stagingRoot,
+            String logPrefix) throws Exception {
+        List<String> createCommand = new ArrayList<>();
+        createCommand.add("/system/bin/pm");
+        createCommand.add("install-create");
+        if (replace) createCommand.add("-r");
+
+        PmCommandResult created = runRedDeadPmCommand(
+                createCommand, stagingRoot, logPrefix + "_create.log");
+        StringBuilder output = new StringBuilder(created.output);
+        if (!pmCommandSucceeded(created)) {
+            return new PmCommandResult(created.exitCode, output.toString());
+        }
+
+        java.util.regex.Matcher sessionMatch = Pattern.compile(
+                "(?i)created install session\\s*\\[(\\d+)\\]")
+                .matcher(created.output);
+        if (!sessionMatch.find()) {
+            return new PmCommandResult(
+                    1, output + "\\nCould not parse PackageInstaller session id.");
+        }
+        String sessionId = sessionMatch.group(1);
+        boolean committed = false;
+        try {
+            Set<String> splitNames = new HashSet<>();
+            for (int index = 0; index < stagedApks.size(); index++) {
+                File apk = new File(stagedApks.get(index)).getCanonicalFile();
+                String splitName = apk.getName();
+                if (!splitName.matches("(?i)[A-Za-z0-9._-]+\\.apk")) {
+                    throw new SecurityException("Invalid Red Dead APK split filename: " + splitName);
+                }
+                if (!splitNames.add(splitName.toLowerCase(Locale.ROOT))) {
+                    throw new IllegalArgumentException("Duplicate Red Dead APK split filename: " + splitName);
+                }
+                if (!apk.isFile() || apk.length() <= 0) {
+                    throw new IllegalArgumentException("Red Dead APK split is missing or empty: " + splitName);
+                }
+
+                List<String> writeCommand = new ArrayList<>();
+                writeCommand.add("/system/bin/pm");
+                writeCommand.add("install-write");
+                writeCommand.add("-S");
+                writeCommand.add(Long.toString(apk.length()));
+                writeCommand.add(sessionId);
+                writeCommand.add(splitName);
+                writeCommand.add(apk.getAbsolutePath());
+
+                PmCommandResult written = runRedDeadPmCommand(
+                        writeCommand,
+                        stagingRoot,
+                        logPrefix + "_write_" + String.format(Locale.ROOT, "%02d", index + 1) + ".log");
+                output.append("\\n[install-write ").append(splitName).append("]\\n")
+                        .append(written.output);
+                if (!pmCommandSucceeded(written)) {
+                    return new PmCommandResult(written.exitCode, output.toString());
+                }
+            }
+
+            PmCommandResult commit = runRedDeadPmCommand(
+                    java.util.Arrays.asList(
+                            "/system/bin/pm", "install-commit", sessionId),
+                    stagingRoot,
+                    logPrefix + "_commit.log");
+            output.append("\\n[install-commit ").append(sessionId).append("]\\n")
+                    .append(commit.output);
+            committed = pmCommandSucceeded(commit);
+            return new PmCommandResult(commit.exitCode, output.toString());
+        } finally {
+            if (!committed) {
+                try {
+                    runRedDeadPmCommand(
+                            java.util.Arrays.asList(
+                                    "/system/bin/pm", "install-abandon", sessionId),
+                            stagingRoot,
+                            logPrefix + "_abandon.log");
+                } catch (Exception abandonError) {
+                    android.util.Log.w(
+                            "KafiaNetBridge",
+                            "Could not abandon failed Red Dead install session " + sessionId,
+                            abandonError);
+                }
+            }
+        }
     }
 
     /**
@@ -324,9 +419,7 @@ public final class TransferUserService extends ITransferUserService.Stub {
             }
 
             PmCommandResult install = runRedDeadPmCommand(
-                    redDeadInstallCommand(stagedApks, replace),
-                    stagingRoot,
-                    "red_dead_pm_install_first.log");
+                    redDeadInstallCommand(stagedApks, replace, stagingRoot, "red_dead_pm_install_first"));
             String normalized = install.output.toLowerCase(Locale.ROOT);
             boolean success = install.exitCode == 0
                     && !normalized.contains("failure [")
@@ -353,9 +446,7 @@ public final class TransferUserService extends ITransferUserService.Stub {
 
                     cleanInstallPerformed = true;
                     install = runRedDeadPmCommand(
-                            redDeadInstallCommand(stagedApks, false),
-                            stagingRoot,
-                            "red_dead_pm_install_clean.log");
+                            redDeadInstallCommand(stagedApks, false, stagingRoot, "red_dead_pm_install_clean"));
                     normalized = install.output.toLowerCase(Locale.ROOT);
                     success = install.exitCode == 0
                             && !normalized.contains("failure [")
