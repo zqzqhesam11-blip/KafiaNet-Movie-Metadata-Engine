@@ -543,6 +543,18 @@ def test_copy_history_retry_and_explicit_continue_counters():
     assert summary["insufficientSpace"] == 0
     assert summary["completed"] == 2
 
+    controller._transfer_history.extend([
+        {
+            "kind": "نسخ", "status": "تكملة", "serial": "USB-SERIAL",
+            "physical_id": "DEVICE-HARDWARE-1", "game": "PUBG Mobile",
+        },
+        {
+            "kind": "نسخ", "status": "تكملة", "serial": "192.168.1.10:5555",
+            "physical_id": "DEVICE-HARDWARE-1", "game": "Fortnite",
+        },
+    ])
+    assert controller.getTransferSummary()["continue"] == 1
+
 
 def test_amount_based_install_randomly_selects_unique_game_folders():
     controller = make_controller()

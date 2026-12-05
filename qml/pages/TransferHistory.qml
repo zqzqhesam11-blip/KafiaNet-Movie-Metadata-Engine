@@ -72,8 +72,8 @@ Item {
                     || entry.target_type === "usb_storage"
                     || entry.status !== "تكملة")
                 continue
-            var serial = String(entry.serial || "").trim()
-            var key = serial || ("legacy-" + String(entry.id || i))
+            var identity = String(entry.physical_id || entry.serial || "").trim()
+            var key = identity || ("legacy-" + String(entry.id || i))
             if (!seenSerials[key]) {
                 seenSerials[key] = true
                 count += 1
@@ -247,12 +247,13 @@ Item {
                 continue
 
             var serial = String(entry.serial || "").trim()
-            if (!serial)
+            var identity = String(entry.physical_id || serial).trim()
+            if (!serial || !identity)
                 continue
 
             var recordIndex = -1
             for (var j = 0; j < records.length; ++j) {
-                if (records[j].serial === serial) {
+                if (records[j].identity === identity) {
                     recordIndex = j
                     break
                 }
@@ -264,6 +265,7 @@ Item {
             if (recordIndex < 0) {
                 records.push({
                     serial: serial,
+                    identity: identity,
                     name: deviceName,
                     successful_copies: units,
                     last_success_at: entryDate

@@ -2539,9 +2539,11 @@ class AppController(QObject):
                         # but are not assigned to today's count without reliable dates.
                         pass
             elif status == "تكملة":
-                serial = str(item.get("serial") or "").strip()
-                if serial:
-                    continue_serials.add(serial)
+                identity = str(
+                    item.get("physical_id") or item.get("serial") or ""
+                ).strip()
+                if identity:
+                    continue_serials.add(identity)
                 else:
                     # Legacy rows without a stable serial cannot be safely deduplicated.
                     continue_legacy_count += 1
@@ -2673,6 +2675,11 @@ class AppController(QObject):
             "id": entry_id,
             "date": datetime.now().astimezone().isoformat(timespec="seconds"),
             "serial": serial,
+            "physical_id": str(
+                self._device_info.get(serial, {}).get("physical_id")
+                or operation.get("physical_id")
+                or ""
+            ).strip(),
             "device": device_name,
             "device_name": device_name,
             "card_name": card_name,

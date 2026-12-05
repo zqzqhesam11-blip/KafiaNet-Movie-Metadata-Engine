@@ -80,6 +80,8 @@ assert 'text: String(window.adbDevices.length)' not in main_qml
 assert 'objectName: "continueDeviceButton"' in main_qml
 assert "appController.setDeviceContinueEnabled(modelData.serial, checked)" in main_qml
 assert 'continueEnabled: serial in self._continue_devices' in app_source
+assert '"physical_id": str(' in record_method
+assert 'entry.physical_id || entry.serial' in history_qml
 assert 'status = "تكملة" if operation.get("continue_requested", False) else "اكتمل"' in record_method
 assert "previously_completed" not in record_method
 
