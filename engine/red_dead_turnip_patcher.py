@@ -444,6 +444,11 @@ def _signing_material() -> tuple[Path, Path]:
 
 
 def _sign_and_verify(apk_path: Path, paths: dict[str, Path], android_api: int) -> str:
+    # Keep signing and verification on the same Android compatibility range.
+    # Without this, apksigner verify falls back to the APK manifest's older
+    # minSdkVersion and rejects the SHA-256 v1 signer for API 9-17, even though
+    # this Turnip install path only accepts Android API 29 or newer.
+    min_sdk_version = str(max(29, int(android_api)))
     aligned = apk_path.with_name(apk_path.stem + ".aligned.apk")
     _run([str(paths["zipalign"]), "-f", "-p", "4", str(apk_path), str(aligned)], timeout=600)
     _run([str(paths["zipalign"]), "-c", "-v", "4", str(aligned)], timeout=300)
@@ -453,7 +458,7 @@ def _sign_and_verify(apk_path: Path, paths: dict[str, Path], android_api: int) -
     _run([
         str(paths["java"]), "-jar", str(paths["apksigner"]), "sign",
         "--key", str(key_path), "--cert", str(cert_path),
-        "--min-sdk-version", str(max(29, int(android_api))),
+        "--min-sdk-version", min_sdk_version,
         "--v1-signing-enabled", "true",
         "--v2-signing-enabled", "true",
         "--v3-signing-enabled", "true",
@@ -461,7 +466,8 @@ def _sign_and_verify(apk_path: Path, paths: dict[str, Path], android_api: int) -
     ], timeout=900)
     verify = _run([
         str(paths["java"]), "-jar", str(paths["apksigner"]),
-        "verify", "--verbose", "--print-certs", str(signed),
+        "verify", "--min-sdk-version", min_sdk_version,
+        "--verbose", "--print-certs", str(signed),
     ], timeout=300)
     digest_match = re.search(
         r"(?im)Signer #1 certificate SHA-256 digest:\s*([0-9a-f:]{64,95})",
