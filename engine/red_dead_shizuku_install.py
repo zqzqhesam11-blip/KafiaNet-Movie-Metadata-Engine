@@ -49,10 +49,10 @@ def _red_dead_install_apk_filename(local_path: str | Path, index: int, total: in
     name = Path(local_path).name
     # Strip only the staging prefixes introduced by our PC-side extraction and
     # read-only phone-pull workspaces. Keep the APK's actual split filename.
-    name = re.sub(r"^(?:source|apk|split)_\\d+_", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"^(?:source|apk|split)_\d+_", "", name, flags=re.IGNORECASE)
     if name.casefold() in ("base.apk", "base-master.apk"):
         raise ValueError(f"Unexpected second base APK in Red Dead split set: {name}")
-    if not re.fullmatch(r"[A-Za-z0-9._-]+\\.apk", name, flags=re.IGNORECASE):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.apk", name, flags=re.IGNORECASE):
         raise ValueError(f"Invalid Red Dead APK split filename: {name!r}")
     return name
 
