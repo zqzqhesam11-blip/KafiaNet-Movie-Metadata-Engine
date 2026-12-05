@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from engine import red_dead_turnip_patcher as patcher
 from engine.red_dead_turnip_patcher import (
     _ApkInput,
     _extract_install_set,
@@ -32,6 +33,58 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 def expect(condition: bool, message: str) -> None:
     if not condition:
         raise AssertionError(message)
+
+
+def _test_signing_verification_min_sdk(root: Path) -> None:
+    """Both apksigner operations must use the connected device's API floor."""
+    apk = root / "signing_verification_test.apk"
+    apk.write_bytes(b"unsigned-apk")
+    paths = {
+        "java": root / "java.exe",
+        "apksigner": root / "apksigner.jar",
+        "zipalign": root / "zipalign.exe",
+    }
+    commands: list[list[str]] = []
+    original_run = patcher._run
+    original_signing_material = patcher._signing_material
+
+    def fake_run(command, *, timeout=1800, cwd=None):
+        args = [str(item) for item in command]
+        commands.append(args)
+        tool_name = Path(args[0]).name.casefold()
+        if tool_name.startswith("zipalign"):
+            if "-f" in args:
+                Path(args[-1]).write_bytes(Path(args[-2]).read_bytes())
+            return ""
+        if "sign" in args:
+            signed_output = Path(args[args.index("--out") + 1])
+            signed_output.write_bytes(b"signed-apk")
+            return ""
+        if "verify" in args:
+            return "Signer #1 certificate SHA-256 digest: " + ("ab" * 32)
+        raise AssertionError("Unexpected signing test command: " + " ".join(args))
+
+    try:
+        patcher._run = fake_run
+        patcher._signing_material = lambda: (root / "test.pk8", root / "test.pem")
+        digest = patcher._sign_and_verify(apk, paths, android_api=31)
+        sign_command = next(command for command in commands if "sign" in command)
+        verify_command = next(command for command in commands if "verify" in command)
+
+        for label, command in (("sign", sign_command), ("verify", verify_command)):
+            expect("--min-sdk-version" in command,
+                   f"apksigner {label} omitted the explicit Android API floor.")
+            option_index = command.index("--min-sdk-version")
+            expect(command[option_index + 1] == "31",
+                   f"apksigner {label} did not use the connected device API 31.")
+
+        expect(digest == "ab" * 32,
+               "Signing test did not return the verified certificate digest.")
+        expect(apk.read_bytes() == b"signed-apk",
+               "Verified signed APK was not moved into the final staged APK path.")
+    finally:
+        patcher._run = original_run
+        patcher._signing_material = original_signing_material
 
 
 def make_apk(path: Path, *, native: bytes = b"") -> None:
@@ -112,6 +165,8 @@ def main() -> None:
         expect(len(obbs) == 1 and Path(obbs[0][1]).is_file(),
                "XAPK OBB file was not extracted.")
 
+        _test_signing_verification_min_sdk(root)
+
     expect(has_verified_qualcomm_soc("Qualcomm SM8150"),
            "Explicit Qualcomm SM8150 chipset id was not recognized.")
     expect(not has_verified_qualcomm_soc("kona"),
@@ -126,6 +181,7 @@ def main() -> None:
     print("Archive path traversal rejection: PASS")
     print("Vulkan/GLES static linkage classification: PASS")
     print("APK/APKS/XAPK base/split/OBB handling: PASS")
+    print("Signing/verification Android API alignment: PASS")
     print("Rockstar SoC support gate: PASS")
 
 
