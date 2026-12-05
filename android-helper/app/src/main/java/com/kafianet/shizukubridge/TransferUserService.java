@@ -418,12 +418,10 @@ public final class TransferUserService extends ITransferUserService.Stub {
                 stagedApks.add(apk.getAbsolutePath());
             }
 
-            PmCommandResult install = runRedDeadPmCommand(
-                    redDeadInstallCommand(stagedApks, replace, stagingRoot, "red_dead_pm_install_first"));
+            PmCommandResult install = redDeadInstallCommand(
+                    stagedApks, replace, stagingRoot, "red_dead_pm_install_first");
             String normalized = install.output.toLowerCase(Locale.ROOT);
-            boolean success = install.exitCode == 0
-                    && !normalized.contains("failure [")
-                    && !normalized.contains("install_failed_");
+            boolean success = pmCommandSucceeded(install);
 
             if (!success && redDeadSignatureConflict(install.output)) {
                 // Never uninstall on a generic install failure. First confirm that this exact
@@ -445,12 +443,10 @@ public final class TransferUserService extends ITransferUserService.Stub {
                     }
 
                     cleanInstallPerformed = true;
-                    install = runRedDeadPmCommand(
-                            redDeadInstallCommand(stagedApks, false, stagingRoot, "red_dead_pm_install_clean"));
+                    install = redDeadInstallCommand(
+                            stagedApks, false, stagingRoot, "red_dead_pm_install_clean");
                     normalized = install.output.toLowerCase(Locale.ROOT);
-                    success = install.exitCode == 0
-                            && !normalized.contains("failure [")
-                            && !normalized.contains("install_failed_");
+                    success = pmCommandSucceeded(install);
                 }
             }
 
