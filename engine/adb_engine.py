@@ -4097,9 +4097,6 @@ exit 3
             base_url = "http://127.0.0.1:" + str(local_port)
             forwarded_port = int(local_port)
             try:
-                files, total_bytes = self._build_direct_stream_manifest(source_root)
-                total_files = len(files)
-
                 def request_json(path, method="GET", payload=None, timeout=30):
                     data = None
                     headers = {"X-Kafia-Token": session_token}
@@ -4164,6 +4161,11 @@ exit 3
                         "SHIZUKU PUBG SAVED PRE-COPY CLEANUP:",
                         cleanup.get("cleaned"), cleanup.get("sizeBytes"), cleanup.get("reason", "")
                     )
+
+                # Preflight the destination and perform the bounded Saved cleanup
+                # before scanning the potentially large PC source directory.
+                files, total_bytes = self._build_direct_stream_manifest(source_root)
+                total_files = len(files)
 
                 accepted = request_json(
                     "/stream/start",

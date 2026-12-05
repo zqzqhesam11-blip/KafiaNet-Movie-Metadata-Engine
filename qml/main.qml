@@ -1774,10 +1774,10 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         anchors.rightMargin: 16
         anchors.bottomMargin: 16
-        width: Math.min(460, Math.max(250, parent.width - 32))
+        width: Math.min(460, Math.max(250, parent.width * 0.34))
         height: window.transferPanelCollapsed
                ? 56
-               : Math.max(120, Math.min(parent.height - 32, 850))
+               : Math.max(180, Math.min(parent.height * 0.74, 680))
         radius: 16
         color: "#111722"
         border.width: 1
