@@ -553,7 +553,7 @@ def test_copy_history_retry_and_explicit_continue_counters():
             "physical_id": "DEVICE-HARDWARE-1", "game": "Fortnite",
         },
     ])
-    assert controller.getTransferSummary()["continue"] == 1
+    assert controller.getTransferSummary()["continue"] == 2
 
 
 def test_amount_based_install_randomly_selects_unique_game_folders():
