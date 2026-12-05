@@ -34,7 +34,7 @@ bool begins_with_app_path(const char* value, const std::string& prefix) {
             || std::strncmp(value, prefix.c_str(), prefix.size()) != 0) {
         return false;
     }
-    return value[prefix.size()] == '\\0' || value[prefix.size()] == '/';
+    return value[prefix.size()] == '\0' || value[prefix.size()] == '/';
 }
 
 bool allow_game_caller(const char* caller_path, void*) {
