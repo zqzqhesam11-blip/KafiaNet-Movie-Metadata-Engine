@@ -148,11 +148,11 @@ def prepare_red_dead_shizuku_bridge(
                 match = re.search(r"\bversionCode=(\d+)", version_text)
                 installed_code = int(match.group(1)) if match else 0
 
-            if installed_code < 20:
+            if installed_code < 21:
                 bundled_helper = Path(str(helper_apk or "")).resolve()
                 if not bundled_helper.is_file():
                     raise FileNotFoundError(
-                        "ملف مساعد Red Dead Shizuku 1.7.4 غير موجود: " + str(bundled_helper)
+                        "ملف مساعد Red Dead Shizuku 1.7.5 غير موجود: " + str(bundled_helper)
                     )
 
                 def install_helper():
@@ -212,16 +212,16 @@ def prepare_red_dead_shizuku_bridge(
                 verified_text = str(verify.stdout or "") + "\n" + str(verify.stderr or "")
                 verified_match = re.search(r"\bversionCode=(\d+)", verified_text)
                 verified_code = int(verified_match.group(1)) if verified_match else 0
-                if verified_code < 20:
+                if verified_code < 21:
                     raise RuntimeError(
-                        "لم يتم تأكيد تحديث مساعد Shizuku إلى إصدار Red Dead RPC 1.7.4."
+                        "لم يتم تأكيد تحديث مساعد Shizuku إلى إصدار Red Dead RPC 1.7.5."
                     )
 
             if engine._cancel_event.is_set():
                 raise RuntimeError("تم إلغاء تجهيز Shizuku لتثبيت Red Dead.")
 
             # Existing ADBEngine Shizuku setup is reused unchanged.
-            # Its generic package-presence gate sees v1.7.4 already installed.
+            # Its generic package-presence gate sees v1.7.5 already installed.
             engine.prepare_shizuku_bridge(
                 device,
                 str(shizuku_apk),
