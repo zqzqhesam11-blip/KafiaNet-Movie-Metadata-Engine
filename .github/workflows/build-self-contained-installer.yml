@@ -99,7 +99,7 @@ jobs:
 
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\aapt.exe'
           $badging = (& $aapt dump badging $helperApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='21' versionName='1.7.5'") {
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='22' versionName='1.8.0'") {
             throw "Unified Android assistant identity/version validation failed: $badging"
           }
           Get-FileHash -Algorithm SHA256 -LiteralPath $helperApk | Format-List
@@ -274,6 +274,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC Turnip APK patcher simulation failed.' }
           python validation\dashboard_artwork_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
+          python validation\device_behavior_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Phone UI / PUBG Saved cleanup simulation failed.' }
           python validation\transfer_summary_today_simulation.py
           if ($LASTEXITCODE -ne 0) { throw "Today successful-copy summary simulation failed." }
           python validation\break_window_copy_simulation.py

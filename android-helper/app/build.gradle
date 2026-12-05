@@ -10,8 +10,8 @@ android {
         applicationId 'com.kafianet.shizukubridge'
         minSdk 24
         targetSdk 29
-        versionCode 21
-        versionName '1.7.5'
+        versionCode 22
+        versionName '1.8.0'
     }
 
     buildFeatures {

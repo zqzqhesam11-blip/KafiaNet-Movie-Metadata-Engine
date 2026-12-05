@@ -129,6 +129,8 @@ ApplicationWindow {
     property var selectedAdbSerials: []
     property bool operationBusy: false
     property bool operationPaused: false
+    property string renameDeviceSerial: ""
+    property string renameDeviceDisplayName: ""
     property var transferDevices: []
     property bool transferPanelDismissed: false
     property bool transferPanelCollapsed: false
@@ -565,12 +567,12 @@ ApplicationWindow {
                 Repeater {
 
                     model: [
-                        { icon: "🎮", title: "الألعاب", page: "الألعاب" },
-                        { icon: "📂", title: "نقل الملفات", page: "نقل الملفات" },
-                        { icon: "☕", title: "الاستراحة", page: "الاستراحة" },
-                        { icon: "📦", title: "التثبيت", page: "التثبيت" },
-                        { icon: "📜", title: "سجل النقل", page: "سجل النقل" },
-                        { icon: "💾", title: "التخزين", page: "التخزين" },
+                        { icon: "▦", title: "الألعاب", page: "الألعاب" },
+                        { icon: "⇄", title: "نقل الملفات", page: "نقل الملفات" },
+                        { icon: "◷", title: "الاستراحة", page: "الاستراحة" },
+                        { icon: "↓", title: "التثبيت", page: "التثبيت" },
+                        { icon: "↻", title: "سجل النقل", page: "سجل النقل" },
+                        { icon: "▣", title: "التخزين", page: "التخزين" },
                         { icon: "⚙", title: "الإعدادات", page: "الإعدادات" }
                     ]
 
@@ -581,11 +583,13 @@ ApplicationWindow {
 
                         height: 48
 
-                        radius: 10
+                        radius: 13
 
                         color: window.activePage === modelData.page
-                               ? "#102C38"
-                               : "transparent"
+                               ? "#122B3A"
+                               : navMouseArea.containsMouse ? "#111C2A" : "transparent"
+                        border.width: window.activePage === modelData.page ? 1 : 0
+                        border.color: "#25485B"
 
 
                         Rectangle {
@@ -619,12 +623,13 @@ ApplicationWindow {
 
                             text: window.sidebarCollapsed
                                   ? modelData.icon
-                                  : modelData.icon + "  " + modelData.title
-                            font.pixelSize: window.sidebarCollapsed ? 21 : 15
+                                  : modelData.icon + "   " + modelData.title
+                            font.family: "Segoe UI Symbol"
+                            font.pixelSize: window.sidebarCollapsed ? 22 : 15
 
                             color: window.activePage === modelData.page
-                                   ? "#FFFFFF"
-                                   : "#9AA2B3"
+                                   ? "#F1FAFF"
+                                   : navMouseArea.containsMouse ? "#D5E6F3" : "#9AAEC0"
 
                             font.bold: window.activePage === modelData.page
 
@@ -1769,17 +1774,15 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         anchors.rightMargin: 16
         anchors.bottomMargin: 16
-        width: Math.min(460, parent.width - 32)
+        width: Math.min(460, Math.max(250, parent.width - 32))
         height: window.transferPanelCollapsed
                ? 56
-               : Math.min(parent.height - 32, 850)
+               : Math.max(120, Math.min(parent.height - 32, 850))
         radius: 16
         color: "#111722"
         border.width: 1
         border.color: window.operationBusy ? "#00AFCF" : "#2A3445"
         z: 20
-        scale: window.compactUiScale
-        transformOrigin: Item.BottomRight
 
         Column {
             anchors.fill: parent
@@ -1806,13 +1809,13 @@ ApplicationWindow {
 
                 Row {
                     Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                    spacing: 8
+                    spacing: transferPanel.width < 390 ? 3 : 8
 
                     Button {
-                        width: 82
+                        width: transferPanel.width < 390 ? 32 : 82
                         height: 34
                         visible: window.operationBusy && !window.operationPaused
-                        text: "إيقاف مؤقت"
+                        text: transferPanel.width < 390 ? "Ⅱ" : "إيقاف مؤقت"
                         onClicked: appController.pauseTransfer()
 
                         background: Rectangle {
@@ -1835,10 +1838,10 @@ ApplicationWindow {
                     }
 
                     Button {
-                        width: 82
+                        width: transferPanel.width < 390 ? 32 : 82
                         height: 34
                         visible: window.operationBusy && window.operationPaused
-                        text: "استئناف"
+                        text: transferPanel.width < 390 ? "▶" : "استئناف"
                         onClicked: appController.resumeTransfer()
 
                         background: Rectangle {
@@ -1861,10 +1864,10 @@ ApplicationWindow {
                     }
 
                     Button {
-                        width: 104
+                        width: transferPanel.width < 390 ? 34 : 104
                         height: 34
                         visible: window.operationBusy
-                        text: "إلغاء الكل"
+                        text: transferPanel.width < 390 ? "×" : "إلغاء الكل"
                         onClicked: appController.cancelTransfer()
 
                         background: Rectangle {
@@ -1887,9 +1890,11 @@ ApplicationWindow {
                     }
 
                     Button {
-                        width: 68
+                        width: transferPanel.width < 390 ? 38 : 68
                         height: 34
-                        text: window.transferPanelCollapsed ? "تكبير" : "تصغير"
+                        text: window.transferPanel.width < 390
+                              ? "↕"
+                              : window.transferPanelCollapsed ? "تكبير" : "تصغير"
                         onClicked: window.transferPanelCollapsed = !window.transferPanelCollapsed
 
                         background: Rectangle {
@@ -1912,7 +1917,7 @@ ApplicationWindow {
                     }
 
                     Button {
-                        width: 34
+                        width: transferPanel.width < 390 ? 28 : 34
                         height: 34
                         text: "✕"
                         onClicked: window.transferPanelDismissed = true
@@ -1954,7 +1959,7 @@ ApplicationWindow {
                 id: transferListView
                 visible: !window.transferPanelCollapsed
                 width: parent.width
-                height: Math.max(120, parent.height - 70)
+                height: Math.max(0, parent.height - 70)
                 clip: true
                 spacing: 5
                 model: transferDevicesModel
@@ -2582,7 +2587,7 @@ ApplicationWindow {
                         id: deviceSelectionCheckBox
                         x: 0
                         y: 0
-                        width: parent.width - (modelData.type === "usb_storage" ? 0 : 90)
+                        width: parent.width - (modelData.type === "usb_storage" ? 0 : 124)
                         height: parent.height
                         leftPadding: 38
                         rightPadding: 10
@@ -2664,6 +2669,45 @@ ApplicationWindow {
                             window.selectedAdbSerials = selected
                             appController.setADBDeviceSelection(selected)
                             window.updateAdbDeviceStatus()
+                        }
+                    }
+
+                    Button {
+                        id: renameDeviceButton
+                        objectName: "renameDeviceButton"
+                        anchors.right: continueDeviceButton.left
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 28
+                        visible: modelData.type !== "usb_storage"
+                        padding: 0
+                        ToolTip.visible: hovered
+                        ToolTip.text: "تغيير الاسم داخل التطبيق فقط"
+                        onClicked: {
+                            window.renameDeviceSerial = String(modelData.serial || "")
+                            window.renameDeviceDisplayName = String(modelData.name || modelData.model || "")
+                            renameDeviceDialog.open()
+                            Qt.callLater(function() {
+                                renameDeviceNameField.text = window.renameDeviceDisplayName
+                                renameDeviceNameField.selectAll()
+                                renameDeviceNameField.forceActiveFocus()
+                            })
+                        }
+                        contentItem: Text {
+                            text: "✎"
+                            color: renameDeviceButton.hovered ? "#9CEBFA" : "#B7D4E6"
+                            font.family: "Segoe UI Symbol"
+                            font.pixelSize: 16
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            radius: 8
+                            color: renameDeviceButton.pressed ? "#174357"
+                                   : renameDeviceButton.hovered ? "#1B3448" : "#142536"
+                            border.width: 1
+                            border.color: renameDeviceButton.hovered ? "#2E8EAC" : "#36546D"
                         }
                     }
 
@@ -2787,6 +2831,71 @@ ApplicationWindow {
                     elide: Text.ElideLeft
                     wrapMode: Text.NoWrap
                     clip: true
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: renameDeviceDialog
+        objectName: "renameDeviceDialog"
+        modal: true
+        width: Math.min(380, window.width - 36)
+        height: 210
+        anchors.centerIn: parent
+        standardButtons: Dialog.NoButton
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle {
+            radius: 15
+            color: "#101722"
+            border.width: 1
+            border.color: "#31566E"
+        }
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 10
+            Text {
+                Layout.fillWidth: true
+                text: "اسم الهاتف داخل التطبيق"
+                color: "#F2F7FC"
+                font.pixelSize: 16
+                font.bold: true
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "هذا الاسم محلي في KafiaNet فقط؛ لن يتغير الاسم الأصلي داخل Android."
+                color: "#9EB0C2"
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+            }
+            TextField {
+                id: renameDeviceNameField
+                objectName: "renameDeviceNameField"
+                Layout.fillWidth: true
+                maximumLength: 32
+                placeholderText: "اسم العرض"
+                onAccepted: {
+                    if (appController && appController.renameADBDevice(
+                            window.renameDeviceSerial, text))
+                        renameDeviceDialog.close()
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Button {
+                    Layout.fillWidth: true
+                    text: "حفظ الاسم"
+                    onClicked: {
+                        if (appController && appController.renameADBDevice(
+                                window.renameDeviceSerial, renameDeviceNameField.text))
+                            renameDeviceDialog.close()
+                    }
+                }
+                Button {
+                    Layout.fillWidth: true
+                    text: "إلغاء"
+                    onClicked: renameDeviceDialog.close()
                 }
             }
         }

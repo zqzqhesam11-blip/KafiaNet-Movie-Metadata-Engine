@@ -279,12 +279,22 @@ def _discovered_card_color(folder_name):
     return palette[int.from_bytes(digest[:4], "big") % len(palette)]
 
 
-def discover_dashboard_games(source_root, flash_source_root=None):
-    """Return the original built-in cards plus newly discovered top-level folders.
+def _dashboard_folder_sort_timestamp(folder):
+    """Return a portable folder modification timestamp, or zero when absent."""
+    try:
+        return int(Path(folder).stat().st_mtime_ns)
+    except (OSError, TypeError, ValueError, AttributeError):
+        try:
+            return int(Path(folder).stat().st_mtime * 1_000_000_000)
+        except (OSError, TypeError, ValueError, AttributeError):
+            return 0
 
-    The original eight cards remain first with their existing artwork/colors.
-    Scanning is limited to the selected source root's first level so nested
-    versions and data directories do not become duplicate cards.
+
+def discover_dashboard_games(source_root, flash_source_root=None):
+    """Return fixed and discovered cards ordered by their folder modification time.
+
+    Only top-level source folders are scanned. Fixed cards remain visible when
+    absent, while present folders modified most recently appear first.
     """
     root = Path(source_root)
     flash_root = Path(flash_source_root) if flash_source_root else root
@@ -357,4 +367,8 @@ def discover_dashboard_games(source_root, flash_source_root=None):
         used_names.add(name.casefold())
         claimed_paths.add(resolved)
 
+    cards.sort(
+        key=lambda item: _dashboard_folder_sort_timestamp(item.get("sourcePath") or ""),
+        reverse=True,
+    )
     return cards

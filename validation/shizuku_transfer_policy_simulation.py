@@ -588,3 +588,7 @@ check(
     and "except Exception:\n                            resume_handoff = False" in handoff_source,
 )
 print("SHIZUKU TRANSFER POLICY SIMULATION: PASS")
+
+assert "clearSmallSavedDestination(String destination, long thresholdBytes)" in helper_service
+assert '"/destination/clear-small-saved"' in helper_activity
+assert '"/destination/clear-small-saved"' in engine_source

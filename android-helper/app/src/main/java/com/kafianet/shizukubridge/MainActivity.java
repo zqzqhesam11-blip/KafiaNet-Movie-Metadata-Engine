@@ -746,6 +746,16 @@ public final class MainActivity extends Activity {
                     throw new IllegalStateException("Shizuku is not ready for destination inspection");
                 }
                 result = new JSONObject(userService.inspectDestination(destination));
+            } else if ("POST".equals(method) && "/destination/clear-small-saved".equals(path)) {
+                JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
+                String destination = payload.getString("destination");
+                long thresholdBytes = payload.getLong("thresholdBytes");
+                if (userService == null || !state.startsWith("ready_")) {
+                    throw new IllegalStateException("Shizuku is not ready for PUBG Saved cleanup");
+                }
+                result = new JSONObject(
+                        userService.clearSmallSavedDestination(destination, thresholdBytes)
+                );
             } else if ("POST".equals(method) && "/red-dead/install".equals(path)) {
                 JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
                 String installId = payload.getString("installId");

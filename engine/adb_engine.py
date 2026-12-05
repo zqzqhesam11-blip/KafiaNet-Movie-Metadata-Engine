@@ -1184,6 +1184,48 @@ class ADBEngine(QObject):
             str(destination),
         ]
 
+    @staticmethod
+    def _is_pubg_saved_destination(destination):
+        normalized = str(destination or "").replace("\\", "/").casefold()
+        if normalized.startswith("/sdcard/"):
+            normalized = "/storage/emulated/0/" + normalized[len("/sdcard/"):]
+        normalized = normalized.rstrip("/")
+        return normalized in {
+            "/storage/emulated/0/android/data/com.tencent.ig/files/ue4game/shadowtrackerextra/shadowtrackerextra/saved",
+            "/storage/emulated/0/android/data/com.tencent.igfit/files/ue4game/shadowtrackerextra/shadowtrackerextra/saved",
+        }
+
+    def _cleanup_small_pubg_saved_destination(self, device, remote_path):
+        """Empty Saved children only when a pre-copy measurement proves <100 MiB."""
+        threshold_bytes = 100 * 1024 * 1024
+        try:
+            result = self._run(["-s", device, "shell", "du", "-sk", remote_path], timeout=4)
+        except Exception as exc:
+            print("PUBG SAVED SIZE CHECK SKIPPED:", repr(exc))
+            return "unavailable", 0, str(exc)
+        output = (str(result.stdout or "") + "\\n" + str(result.stderr or "")).strip()
+        match = re.search(r"^\\s*(\\d+)\\s+", output, flags=re.MULTILINE)
+        if result.returncode != 0 or not match:
+            print("PUBG SAVED SIZE CHECK UNAVAILABLE:", output[:500])
+            return "unavailable", 0, output
+        size_bytes = int(match.group(1)) * 1024
+        if size_bytes >= threshold_bytes:
+            print("PUBG SAVED CLEANUP NOT NEEDED:", size_bytes, "bytes")
+            return "above_threshold", size_bytes, ""
+        command = (
+            "find " + self._shell_quote(remote_path)
+            + " -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
+        )
+        try:
+            deleted = self._run(["-s", device, "shell", "sh", "-c", command], timeout=10)
+        except Exception as exc:
+            return "failed", size_bytes, str(exc)
+        detail = (str(deleted.stdout or "") + "\\n" + str(deleted.stderr or "")).strip()
+        if deleted.returncode != 0:
+            return "failed", size_bytes, detail or "find/rm returned a non-zero exit code"
+        print("PUBG SAVED CONTENTS CLEARED; directory retained:", remote_path, size_bytes)
+        return "cleared", size_bytes, ""
+
     def _push_thread(
         self,
         device,
@@ -1191,6 +1233,7 @@ class ADBEngine(QObject):
         destination,
         secure_mkdir_retry_paths=None,
         retry_file=None,
+        saved_cleanup_checked=False,
     ):
 
         process = None
@@ -1249,6 +1292,27 @@ class ADBEngine(QObject):
             )
 
             print("ADB DESTINATION DIRECTORY CHECK:", check_path)
+
+            if is_saved_destination and not saved_cleanup_checked and self._is_pubg_saved_destination(check_path):
+                cleanup_status, cleanup_size, cleanup_error = self._cleanup_small_pubg_saved_destination(
+                    device, check_path
+                )
+                print("PUBG SAVED PRE-COPY CLEANUP:", cleanup_status, cleanup_size)
+                if cleanup_status == "failed":
+                    lowered = str(cleanup_error or "").casefold()
+                    permission_markers = (
+                        "permission denied", "operation not permitted", "eacces",
+                        "errno 13", "access denied"
+                    )
+                    if any(marker in lowered for marker in permission_markers):
+                        failure = (
+                            "KAFIANET_ANDROID_DATA_PERMISSION_DENIED: "
+                            "تعذر تنظيف محتويات PUBG Saved الصغيرة عبر ADB: " + str(cleanup_error)
+                        )
+                    else:
+                        failure = "KAFIANET_SAVED_CLEANUP_FAILED: " + str(cleanup_error)
+                    self.finished.emit(False, failure)
+                    return
 
             if not is_saved_destination:
                 # Existing non-Saved game destinations retain their current setup behavior.
@@ -1766,6 +1830,7 @@ class ADBEngine(QObject):
                     requested_destination,
                     secure_mkdir_retry_paths,
                     None,
+                    True,
                 )
                 return
 
@@ -1935,6 +2000,7 @@ class ADBEngine(QObject):
                             requested_destination,
                             secure_mkdir_retry_paths,
                             secure_retry_file,
+                            True,
                         ),
                         name=f"ADB-secure-mkdir-full-retry-{device}",
                         daemon=True,
@@ -2023,6 +2089,7 @@ class ADBEngine(QObject):
                             requested_destination,
                             secure_mkdir_retry_paths,
                             interrupted_file,
+                            True,
                         ),
                         name=f"ADB-push-resume-{device}",
                         daemon=True
@@ -3620,9 +3687,9 @@ exit 3
                     )
                     match = re.search(r"\bversionCode=(\d+)", version_text)
                     installed_code = int(match.group(1)) if match else 0
-                    if installed_code >= 18:
+                    if installed_code >= 22:
                         self.logChanged.emit(
-                            "مساعد KafiaNet الموحد 1.7.2 محدث؛ سنستخدم النسخة المثبتة."
+                            "مساعد KafiaNet الموحد 1.8.0 محدث؛ سنستخدم النسخة المثبتة."
                         )
                         return
                     self.logChanged.emit(
@@ -4080,6 +4147,23 @@ exit 3
                     "| canWrite hint:",
                     destination_check.get("canWrite"),
                 )
+
+                if self._is_pubg_saved_destination(destination):
+                    cleanup = request_json(
+                        "/destination/clear-small-saved",
+                        method="POST",
+                        payload={"destination": destination, "thresholdBytes": 100 * 1024 * 1024},
+                        timeout=15,
+                    )
+                    if cleanup.get("ok") is not True:
+                        raise RuntimeError(
+                            "KAFIANET_SHIZUKU_SAVED_CLEANUP_FAILED: "
+                            + str(cleanup.get("error") or cleanup)
+                        )
+                    print(
+                        "SHIZUKU PUBG SAVED PRE-COPY CLEANUP:",
+                        cleanup.get("cleaned"), cleanup.get("sizeBytes"), cleanup.get("reason", "")
+                    )
 
                 accepted = request_json(
                     "/stream/start",

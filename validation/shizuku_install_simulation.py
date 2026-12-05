@@ -34,8 +34,8 @@ for signature in (
     require(signature in engine, f"Generic ADB install API changed: {signature}")
 require(not re.search(r"def (?:install_batch|install_apks|install)\([^)]*shizuku_bridge", engine),
         "Generic ADBEngine install methods must not receive Shizuku bridge parameters.")
-require("if installed_code >= 18:" in engine and "installed_code >= 19" not in engine,
-        "Generic ADBEngine helper-version policy must remain at the original baseline.")
+require("if installed_code >= 22:" in engine and "installed_code >= 23" not in engine,
+        "ADBEngine must require the helper release that exposes the Saved cleanup RPC.")
 
 # Only Red Dead game operations are routed to the dedicated installer.
 require("def _is_red_dead_install(operation):" in app,

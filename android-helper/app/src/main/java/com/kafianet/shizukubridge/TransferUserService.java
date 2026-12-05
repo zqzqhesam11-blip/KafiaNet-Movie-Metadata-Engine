@@ -124,6 +124,89 @@ public final class TransferUserService extends ITransferUserService.Stub {
     }
 
     @Override
+    public String clearSmallSavedDestination(String destination, long thresholdBytes) {
+        JSONObject result = new JSONObject();
+        try {
+            final long maxAllowed = 100L * 1024L * 1024L;
+            if (thresholdBytes <= 0L || thresholdBytes > maxAllowed) {
+                throw new IllegalArgumentException("Invalid PUBG Saved cleanup threshold");
+            }
+            File root = checkedDestination(destination);
+            String canonical = root.getCanonicalPath().replace(File.separatorChar, '/');
+            String lower = canonical.toLowerCase();
+            while (lower.endsWith("/")) lower = lower.substring(0, lower.length() - 1);
+            boolean supported =
+                    "/storage/emulated/0/android/data/com.tencent.ig/files/ue4game/"
+                    .concat("shadowtrackerextra/shadowtrackerextra/saved").equals(lower)
+                    || "/storage/emulated/0/android/data/com.tencent.igfit/files/ue4game/"
+                    .concat("shadowtrackerextra/shadowtrackerextra/saved").equals(lower);
+            if (!supported) throw new SecurityException("Cleanup is limited to PUBG Saved directories");
+            if (!root.exists() || !root.isDirectory()) {
+                throw new java.io.FileNotFoundException("PUBG Saved directory is missing");
+            }
+            java.util.ArrayList<File> entries = new java.util.ArrayList<>();
+            long measuredBytes = measureSavedContents(root, thresholdBytes, entries);
+            result.put("path", root.getAbsolutePath());
+            result.put("sizeBytes", measuredBytes);
+            if (measuredBytes >= thresholdBytes) {
+                result.put("ok", true);
+                result.put("cleaned", false);
+                result.put("reason", "threshold_reached");
+                return result.toString();
+            }
+            entries.sort((left, right) ->
+                    Integer.compare(right.getAbsolutePath().length(), left.getAbsolutePath().length()));
+            for (File entry : entries) {
+                if (!entry.delete()) throw new java.io.IOException("Could not remove PUBG Saved child: " + entry);
+            }
+            result.put("ok", true);
+            result.put("cleaned", true);
+            result.put("reason", "below_100_mib");
+        } catch (Throwable error) {
+            try {
+                result.put("ok", false);
+                result.put("cleaned", false);
+                result.put("error", error.toString());
+            } catch (Exception ignored) {
+            }
+            android.util.Log.e("KafiaNetBridge", "PUBG Saved cleanup failed", error);
+        }
+        return result.toString();
+    }
+
+    private long measureSavedContents(File root, long thresholdBytes, java.util.List<File> entries)
+            throws Exception {
+        String rootPath = root.getCanonicalPath();
+        java.util.ArrayDeque<File> pending = new java.util.ArrayDeque<>();
+        File[] top = root.listFiles();
+        if (top == null) throw new java.io.IOException("Could not enumerate PUBG Saved contents");
+        for (File child : top) pending.addLast(child);
+        java.util.HashSet<String> visited = new java.util.HashSet<>();
+        long total = 0L;
+        while (!pending.isEmpty()) {
+            File current = pending.removeLast();
+            String canonical = current.getCanonicalPath();
+            if (!canonical.startsWith(rootPath + File.separator)) {
+                throw new SecurityException("PUBG Saved child resolves outside Saved");
+            }
+            if (!visited.add(canonical)) throw new SecurityException("Repeated or cyclic Saved entry");
+            StructStat stat = Os.lstat(current.getAbsolutePath());
+            boolean symbolicLink = OsConstants.S_ISLNK(stat.st_mode);
+            boolean directory = !symbolicLink && OsConstants.S_ISDIR(stat.st_mode);
+            entries.add(current);
+            if (directory) {
+                File[] children = current.listFiles();
+                if (children == null) throw new java.io.IOException("Could not enumerate Saved subdirectory");
+                for (File child : children) pending.addLast(child);
+            } else {
+                total += Math.max(0L, stat.st_size);
+                if (total >= thresholdBytes) return total;
+            }
+        }
+        return total;
+    }
+
+    @Override
     public String ping() {
         return "uid=" + Process.myUid() + ";pid=" + Process.myPid();
     }

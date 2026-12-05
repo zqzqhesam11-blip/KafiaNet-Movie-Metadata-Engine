@@ -845,6 +845,8 @@ class AppController(QObject):
         # Per-phone opt-in for the next successful game-data copy to appear in the
         # unique continuation register. This is independent of phone selection.
         self._continue_devices = set()
+        self._device_aliases = {}
+        self._busy_deselected_device_keys = set()
         self._active_operations = {}
         self._operation_state = "IDLE"
         self._operation_busy = False
@@ -950,6 +952,14 @@ class AppController(QObject):
                     for serial, timestamp in saved_seen.items()
                     if str(serial) and isinstance(timestamp, (int, float))
                 }
+                saved_aliases = settings.get("device_aliases") or {}
+                if isinstance(saved_aliases, dict):
+                    self._device_aliases = {
+                        str(identity): str(alias).strip()
+                        for identity, alias in saved_aliases.items()
+                        if str(identity).strip() and str(alias).strip()
+                        and len(str(alias).strip()) <= 32
+                    }
                 source = str(settings.get("source") or "WIRELESS").upper()
                 if source == "USB":
                     self.current_source = "USB"
@@ -1056,6 +1066,7 @@ class AppController(QObject):
                 "window_password_salt": self._window_password_salt.hex(),
                 "window_password_hash": self._window_password_hash,
                 "device_first_seen": self._device_first_seen,
+                "device_aliases": self._device_aliases,
             }
             temporary = self._settings_file.with_suffix(".tmp")
             temporary.write_text(
@@ -4938,12 +4949,38 @@ class AppController(QObject):
             for old_serial in pending_serial_remap:
                 self._pending_adb_serial_remap.pop(old_serial, None)
         incoming_by_physical_id = {}
+        incoming_info_by_serial = {}
         for item in android_devices:
+            serial = str(item.get("serial") or "")
+            incoming_info_by_serial[serial] = item
             physical_id = str(item.get("physical_id") or "").strip().casefold()
             if physical_id:
-                incoming_by_physical_id.setdefault(physical_id, []).append(
-                    str(item.get("serial") or "")
-                )
+                incoming_by_physical_id.setdefault(physical_id, []).append(serial)
+
+        remapped_deselected = set(self._busy_deselected_device_keys)
+        for old_serial, old_item in previous_info.items():
+            old_identity = self._device_identity_key(old_item)
+            if not old_identity:
+                continue
+            physical_id = str(old_item.get("physical_id") or "").strip().casefold()
+            candidates = incoming_by_physical_id.get(physical_id, []) if physical_id else []
+            forced = pending_serial_remap.get(old_serial, "")
+            replacement = (
+                forced if forced in incoming_serials
+                else next((candidate for candidate in candidates if candidate), "")
+                or (old_serial if old_serial in incoming_serials else "")
+            )
+            if old_identity in self._busy_deselected_device_keys and replacement:
+                new_identity = self._device_identity_key(incoming_info_by_serial.get(replacement, {}))
+                if new_identity:
+                    remapped_deselected.add(new_identity)
+            old_alias = self._device_aliases.get(old_identity)
+            if old_alias and replacement:
+                new_identity = self._device_identity_key(incoming_info_by_serial.get(replacement, {}))
+                if new_identity and new_identity != old_identity:
+                    self._device_aliases.setdefault(new_identity, old_alias)
+                    self._device_aliases.pop(old_identity, None)
+        self._busy_deselected_device_keys = remapped_deselected
 
         remapped_selection = []
         for old_serial in self.selected_devices:
@@ -4961,12 +4998,13 @@ class AppController(QObject):
                 else next((candidate for candidate in candidates if candidate), "")
             )
             candidate_serial = replacement or old_serial
+            candidate_info = incoming_info_by_serial.get(candidate_serial, old_item)
+            candidate_identity = self._device_identity_key(candidate_info)
             if (
-                candidate_serial in {
-                    str(item.get("serial") or "") for item in android_devices
-                }
-                or old_item.get("type") == "usb_storage"
-            ) and candidate_serial not in remapped_selection:
+                candidate_serial in incoming_serials
+                and (not candidate_identity or candidate_identity not in self._busy_deselected_device_keys)
+                and candidate_serial not in remapped_selection
+            ):
                 remapped_selection.append(candidate_serial)
 
         old_selected_device = self.selected_device
@@ -5064,20 +5102,23 @@ class AppController(QObject):
             serial for serial, operation in self._active_operations.items()
             if not operation.get("completed", False)
         }
-        # A busy device remains selected until it finishes; its checkbox is
-        # disabled in QML, and the setter blocks adding new busy devices.
+        devices_by_serial = {str(item.get("serial") or ""): item for item in devices}
         self.selected_devices = [
             serial for serial in self.selected_devices
             if serial in available_serials
+            and (not self._device_identity_key(devices_by_serial.get(serial, {}))
+                 or self._device_identity_key(devices_by_serial.get(serial, {}))
+                 not in self._busy_deselected_device_keys)
         ]
         self._device_info = {}
         android_serials = set()
         for item in devices:
             serial = str(item.get("serial") or "")
             item_type = str(item.get("type") or "android")
-            display_name = str(
-                item.get("name") or item.get("model") or serial or "Android"
-            ).strip()
+            original_name = str(item.get("name") or item.get("model") or serial or "Android").strip()
+            identity = self._device_identity_key(item)
+            display_name = str(self._device_aliases.get(identity) or "").strip() or original_name
+            item["original_name"] = original_name
             item["display_name"] = display_name
             item["units"] = 1
             if item_type != "usb_storage":
@@ -5103,6 +5144,7 @@ class AppController(QObject):
                 "continueEnabled": serial in self._continue_devices,
                 "model": item.get("display_name", serial),
                 "name": item.get("display_name", serial),
+                "originalName": item.get("original_name", item.get("display_name", serial)),
                 "type": item.get("type", "android"),
                 "units": int(item.get("units") or 1),
                 "root": str(item.get("root") or ""),
@@ -5144,10 +5186,55 @@ class AppController(QObject):
             self.setADBDeviceSelection([device])
             return
 
+        identity = self._device_identity_key(info)
+        if identity:
+            self._busy_deselected_device_keys.discard(identity)
         self.selected_device = device
         self.selected_devices = [device] if device else []
         print("ADB DEVICE SELECTED:", device)
         self.messageChanged.emit(f"تم تحديد الجهاز: {device}")
+
+    @staticmethod
+    def _device_identity_key(device_info):
+        info = device_info if isinstance(device_info, dict) else {}
+        physical_id = str(info.get("physical_id") or "").strip().casefold()
+        if physical_id:
+            return "physical:" + physical_id
+        serial = str(info.get("serial") or info.get("id") or "").strip().casefold()
+        return "serial:" + serial if serial else ""
+
+    @Slot(str, str, result=bool)
+    def renameADBDevice(self, serial, new_name):
+        """Change only the display label shown inside this app."""
+        serial = str(serial or "").strip()
+        info = self._device_info.get(serial)
+        if not serial or not info or info.get("type") == "usb_storage":
+            self.messageChanged.emit("اختر هاتف Android متصلاً لتغيير اسمه داخل التطبيق.")
+            return False
+        alias = str(new_name or "").strip()
+        if not alias or len(alias) > 32 or any(ord(char) < 32 for char in alias):
+            self.messageChanged.emit("اكتب اسماً من 1 إلى 32 حرفاً، دون محارف تحكم.")
+            return False
+        identity = self._device_identity_key(info)
+        if not identity:
+            self.messageChanged.emit("تعذر تحديد هوية الهاتف لحفظ الاسم المحلي.")
+            return False
+        original = str(info.get("original_name") or info.get("name") or info.get("model") or serial).strip()
+        previous = self._device_aliases.get(identity)
+        if alias.casefold() == original.casefold():
+            self._device_aliases.pop(identity, None)
+        else:
+            self._device_aliases[identity] = alias
+        if not self._save_settings():
+            if previous:
+                self._device_aliases[identity] = previous
+            else:
+                self._device_aliases.pop(identity, None)
+            self.messageChanged.emit("تعذر حفظ الاسم المحلي؛ لم يتغير اسم الهاتف.")
+            return False
+        self._apply_all_devices()
+        self.messageChanged.emit("تم تغيير الاسم المعروض داخل KafiaNet فقط؛ اسم الهاتف الأصلي لم يتغير.")
+        return True
 
     @Slot(list)
     def setADBDeviceSelection(self, devices):
@@ -5157,22 +5244,32 @@ class AppController(QObject):
             if not operation.get("completed", False)
         }
         previously_selected = set(self.selected_devices)
-        selected = []
+        requested = []
         for device in devices:
-            if (
-                isinstance(device, str)
-                and device in known
-                and (device not in busy or device in previously_selected)
-                and device not in selected
-            ):
-                selected.append(device)
-
+            if isinstance(device, str) and device in known and device not in requested:
+                requested.append(device)
+        requested_set = set(requested)
+        for serial in previously_selected.intersection(busy):
+            if serial not in requested_set:
+                identity = self._device_identity_key(self._device_info.get(serial, {}))
+                if identity:
+                    self._busy_deselected_device_keys.add(identity)
+        for serial in requested_set:
+            if serial not in busy:
+                identity = self._device_identity_key(self._device_info.get(serial, {}))
+                if identity:
+                    self._busy_deselected_device_keys.discard(identity)
+        selected = []
+        for serial in requested:
+            identity = self._device_identity_key(self._device_info.get(serial, {}))
+            if identity and identity in self._busy_deselected_device_keys:
+                continue
+            if serial not in busy or serial in previously_selected:
+                selected.append(serial)
         self.selected_devices = selected
         self.selected_device = next(
-            (
-                serial for serial in selected
-                if self._device_info.get(serial, {}).get("type") != "usb_storage"
-            ),
+            (serial for serial in selected
+             if self._device_info.get(serial, {}).get("type") != "usb_storage"),
             ""
         )
         print("COPY TARGETS SELECTED:", self.selected_devices)

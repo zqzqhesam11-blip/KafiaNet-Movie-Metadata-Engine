@@ -6,6 +6,7 @@ interface ITransferUserService {
     void destroy() = 16777114;
     String ping() = 1;
     String inspectDestination(String destination) = 16;
+    String clearSmallSavedDestination(String destination, long thresholdBytes) = 21;
     String getCopyStatus(String jobId) = 4;
     void cancelCopy(String jobId) = 5;
     boolean beginDirectStreamJob(String jobId, String destination, long totalBytes, int totalFiles) = 10;
