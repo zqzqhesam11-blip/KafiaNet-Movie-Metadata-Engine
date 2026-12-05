@@ -341,7 +341,7 @@ public final class TransferUserService extends ITransferUserService.Stub {
                         writeCommand,
                         stagingRoot,
                         logPrefix + "_write_" + String.format(Locale.ROOT, "%02d", index + 1) + ".log");
-                output.append("\n[install-write ").append(splitName).append("]\\n")
+                output.append("\n[install-write ").append(splitName).append("]\n")
                         .append(written.output);
                 if (!pmCommandSucceeded(written)) {
                     return new PmCommandResult(written.exitCode, output.toString());
