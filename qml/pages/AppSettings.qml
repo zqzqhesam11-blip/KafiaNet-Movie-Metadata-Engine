@@ -7,6 +7,7 @@ Item {
 
     property string selectedSerial: ""
     property string selectedDeviceName: ""
+    property var logoutAction: null
     property bool compatibilityChecksEnabled: appController
                                               ? appController.getOemCompatibilityChecksEnabled()
                                               : false
@@ -164,6 +165,61 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
+            Layout.preferredHeight: 104
+            radius: 10
+            color: "#101722"
+            border.width: 1
+            border.color: "#2B394B"
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 5
+
+                Text {
+                    text: "حساب التطبيق والأمان"
+                    color: "#66E8C1"
+                    font.pixelSize: 14
+                    font.bold: true
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "سيبقى الدخول محفوظاً عند إغلاق التطبيق حتى تختار تسجيل الخروج."
+                    color: "#AAB8C8"
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Button {
+                        objectName: "changeWindowPasswordButton"
+                        Layout.fillWidth: true
+                        text: "تغيير كلمة السر"
+                        onClicked: {
+                            currentPasswordField.text = ""
+                            newPasswordField.text = ""
+                            confirmNewPasswordField.text = ""
+                            changePasswordError.visible = false
+                            changeWindowPasswordDialog.open()
+                        }
+                    }
+
+                    Button {
+                        objectName: "logoutFromSettingsButton"
+                        Layout.fillWidth: true
+                        text: "تسجيل الخروج"
+                        onClicked: confirmLogoutDialog.open()
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 180
             radius: 10
@@ -197,6 +253,159 @@ Item {
             Button {
                 text: "أدوات Android الرسمية"
                 onClicked: Qt.openUrlExternally("https://developer.android.com/tools/releases/platform-tools")
+            }
+        }
+    }
+
+    Dialog {
+        id: changeWindowPasswordDialog
+        objectName: "changeWindowPasswordDialog"
+        modal: true
+        closePolicy: Popup.NoAutoClose
+        width: Math.min(430, root.width - 36)
+        height: Math.min(430, root.height - 32)
+        anchors.centerIn: root
+        standardButtons: Dialog.NoButton
+
+        function submitPasswordChange() {
+            if (newPasswordField.text.length < 6) {
+                changePasswordError.text = "كلمة المرور الجديدة يجب أن تكون 6 أحرف أو أرقام على الأقل."
+                changePasswordError.visible = true
+                return false
+            }
+            if (newPasswordField.text !== confirmNewPasswordField.text) {
+                changePasswordError.text = "تأكيد كلمة المرور غير مطابق."
+                changePasswordError.visible = true
+                return false
+            }
+            if (!appController
+                    || !appController.changeWindowPassword(
+                        currentPasswordField.text, newPasswordField.text)) {
+                changePasswordError.text = "كلمة المرور الحالية غير صحيحة أو تعذر حفظ التغيير."
+                changePasswordError.visible = true
+                currentPasswordField.selectAll()
+                currentPasswordField.forceActiveFocus()
+                return false
+            }
+            changePasswordError.visible = false
+            changeWindowPasswordDialog.close()
+            return true
+        }
+
+        background: Rectangle {
+            radius: 16
+            color: "#101722"
+            border.width: 1
+            border.color: "#2C5870"
+        }
+
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 9
+
+            Text {
+                text: "تغيير كلمة سر التطبيق"
+                color: "#F5F8FC"
+                font.pixelSize: 17
+                font.bold: true
+            }
+
+            TextField {
+                id: currentPasswordField
+                objectName: "currentWindowPasswordField"
+                Layout.fillWidth: true
+                echoMode: TextInput.Password
+                placeholderText: "كلمة السر الحالية"
+                onAccepted: newPasswordField.forceActiveFocus()
+            }
+
+            TextField {
+                id: newPasswordField
+                objectName: "newWindowPasswordField"
+                Layout.fillWidth: true
+                echoMode: TextInput.Password
+                placeholderText: "كلمة السر الجديدة (6 أحرف أو أرقام على الأقل)"
+                onAccepted: confirmNewPasswordField.forceActiveFocus()
+            }
+
+            TextField {
+                id: confirmNewPasswordField
+                objectName: "confirmWindowPasswordField"
+                Layout.fillWidth: true
+                echoMode: TextInput.Password
+                placeholderText: "تأكيد كلمة السر الجديدة"
+                onAccepted: changeWindowPasswordDialog.submitPasswordChange()
+            }
+
+            Text {
+                id: changePasswordError
+                Layout.fillWidth: true
+                visible: false
+                color: "#FF7777"
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Button {
+                    Layout.fillWidth: true
+                    text: "حفظ كلمة السر"
+                    onClicked: changeWindowPasswordDialog.submitPasswordChange()
+                }
+                Button {
+                    Layout.fillWidth: true
+                    text: "إلغاء"
+                    onClicked: changeWindowPasswordDialog.close()
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: confirmLogoutDialog
+        objectName: "confirmLogoutDialog"
+        modal: true
+        width: Math.min(360, root.width - 36)
+        anchors.centerIn: root
+        standardButtons: Dialog.NoButton
+
+        background: Rectangle {
+            radius: 14
+            color: "#101722"
+            border.width: 1
+            border.color: "#34465B"
+        }
+
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 12
+
+            Text {
+                Layout.fillWidth: true
+                text: "هل تريد تسجيل الخروج؟ سيُطلب إدخال كلمة السر مرة أخرى."
+                color: "#EAF1F8"
+                font.pixelSize: 13
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Button {
+                    Layout.fillWidth: true
+                    text: "تسجيل الخروج"
+                    onClicked: {
+                        if (root.logoutAction && root.logoutAction())
+                            confirmLogoutDialog.close()
+                    }
+                }
+                Button {
+                    Layout.fillWidth: true
+                    text: "إلغاء"
+                    onClicked: confirmLogoutDialog.close()
+                }
             }
         }
     }

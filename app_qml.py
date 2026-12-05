@@ -649,6 +649,10 @@ def _extract_apk_package_name(apk_path):
 
 class AppController(QObject):
 
+    _WINDOW_PASSWORD_DEFAULT_SALT_HEX = "5c1698fab0d3d99a4fd63f40427556c5"
+    _WINDOW_PASSWORD_DEFAULT_HASH = "4604842565cfb13a9e2a70a7c2c6c053af2d08fb1c6d1d23f231c5b8544a28d5"
+    _WINDOW_PASSWORD_ITERATIONS = 300000
+
     messageChanged = Signal(str)
     transferPercentChanged = Signal(int)
     transferSpeedChanged = Signal(str)
@@ -891,11 +895,14 @@ class AppController(QObject):
         self._pubg_source_size = "Saved"
         self._selected_game_versions = {}
         self._oem_compatibility_checks_enabled = False
+        self._window_password_salt = bytes.fromhex(self._WINDOW_PASSWORD_DEFAULT_SALT_HEX)
+        self._window_password_hash = self._WINDOW_PASSWORD_DEFAULT_HASH
         self._app_data_dir = (
             Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
             / "KafiaNetControlPro"
         )
         self._settings_file = self._app_data_dir / "settings.json"
+        self._auth_session_file = self._app_data_dir / "login_session.bin"
         self._history_file = self._app_data_dir / "transfer_history.json"
         self._transfer_history = []
         self._device_first_seen = {}
@@ -929,6 +936,14 @@ class AppController(QObject):
                 self._oem_compatibility_checks_enabled = bool(
                     settings.get("oem_compatibility_checks_enabled", False)
                 )
+                saved_password_salt = str(settings.get("window_password_salt") or "")
+                saved_password_hash = str(settings.get("window_password_hash") or "")
+                if (
+                    re.fullmatch(r"[0-9a-fA-F]{32}", saved_password_salt)
+                    and re.fullmatch(r"[0-9a-fA-F]{64}", saved_password_hash)
+                ):
+                    self._window_password_salt = bytes.fromhex(saved_password_salt)
+                    self._window_password_hash = saved_password_hash.lower()
                 saved_seen = settings.get("device_first_seen") or {}
                 self._device_first_seen = {
                     str(serial): float(timestamp)
@@ -1038,6 +1053,8 @@ class AppController(QObject):
                 "pubg_source_size": self._pubg_source_size,
                 "selected_game_versions": self._selected_game_versions,
                 "oem_compatibility_checks_enabled": self._oem_compatibility_checks_enabled,
+                "window_password_salt": self._window_password_salt.hex(),
+                "window_password_hash": self._window_password_hash,
                 "device_first_seen": self._device_first_seen,
             }
             temporary = self._settings_file.with_suffix(".tmp")
@@ -1046,8 +1063,10 @@ class AppController(QObject):
                 encoding="utf-8"
             )
             temporary.replace(self._settings_file)
-        except OSError as exc:
+            return True
+        except (OSError, TypeError, ValueError) as exc:
             print("SETTINGS SAVE WARNING:", exc)
+            return False
 
     def _save_transfer_history(self):
         try:
@@ -2712,17 +2731,196 @@ class AppController(QObject):
         self._emit_transfer_summary()
         return status
 
+    def _window_password_fingerprint(self):
+        """Bind the remembered-login token to the currently active password."""
+        return hashlib.sha256(
+            self._window_password_salt + bytes.fromhex(self._window_password_hash)
+        ).hexdigest()
+
+    @staticmethod
+    def _dpapi_session_transform(data, protect):
+        """Protect/unprotect a small session marker using the current Windows user DPAPI."""
+        if os.name != "nt":
+            raise OSError("Windows DPAPI is unavailable on this platform")
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [
+                ("cbData", wintypes.DWORD),
+                ("pbData", ctypes.POINTER(ctypes.c_byte)),
+            ]
+
+        def make_blob(value):
+            buffer = ctypes.create_string_buffer(value, len(value))
+            blob = DATA_BLOB(
+                len(value),
+                ctypes.cast(buffer, ctypes.POINTER(ctypes.c_byte)),
+            )
+            return blob, buffer
+
+        source_blob, source_buffer = make_blob(bytes(data))
+        entropy_blob, entropy_buffer = make_blob(b"CN PlayHub remembered login v1")
+        result_blob = DATA_BLOB()
+        crypt32 = ctypes.WinDLL("Crypt32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("Kernel32", use_last_error=True)
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+
+        try:
+            if protect:
+                transform = crypt32.CryptProtectData
+                transform.argtypes = [
+                    ctypes.POINTER(DATA_BLOB), wintypes.LPCWSTR,
+                    ctypes.POINTER(DATA_BLOB), ctypes.c_void_p,
+                    ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB),
+                ]
+                transform.restype = wintypes.BOOL
+                succeeded = transform(
+                    ctypes.byref(source_blob),
+                    "CN PlayHub remembered login",
+                    ctypes.byref(entropy_blob),
+                    None, None, 0x1, ctypes.byref(result_blob),
+                )
+            else:
+                transform = crypt32.CryptUnprotectData
+                transform.argtypes = [
+                    ctypes.POINTER(DATA_BLOB), ctypes.POINTER(wintypes.LPWSTR),
+                    ctypes.POINTER(DATA_BLOB), ctypes.c_void_p,
+                    ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB),
+                ]
+                transform.restype = wintypes.BOOL
+                description = wintypes.LPWSTR()
+                succeeded = transform(
+                    ctypes.byref(source_blob),
+                    ctypes.byref(description),
+                    ctypes.byref(entropy_blob),
+                    None, None, 0x1, ctypes.byref(result_blob),
+                )
+                if description:
+                    kernel32.LocalFree(ctypes.cast(description, ctypes.c_void_p))
+
+            if not succeeded:
+                raise ctypes.WinError(ctypes.get_last_error())
+
+            return ctypes.string_at(result_blob.pbData, result_blob.cbData)
+        finally:
+            if result_blob.pbData:
+                kernel32.LocalFree(ctypes.cast(result_blob.pbData, ctypes.c_void_p))
+
+    def _write_remembered_login_session(self):
+        try:
+            self._app_data_dir.mkdir(parents=True, exist_ok=True)
+            payload = json.dumps({
+                "version": 1,
+                "password_fingerprint": self._window_password_fingerprint(),
+            }, separators=(",", ":")).encode("utf-8")
+            protected = self._dpapi_session_transform(payload, True)
+            temporary = self._auth_session_file.with_suffix(".tmp")
+            temporary.write_bytes(protected)
+            temporary.replace(self._auth_session_file)
+            return True
+        except (OSError, ValueError, TypeError, ctypes.ArgumentError) as exc:
+            print("REMEMBERED LOGIN SAVE WARNING:", exc)
+            return False
+
+    def _has_valid_remembered_login_session(self):
+        if not self._auth_session_file.is_file():
+            return False
+        try:
+            protected = self._auth_session_file.read_bytes()
+            payload = self._dpapi_session_transform(protected, False)
+            session = json.loads(payload.decode("utf-8"))
+            valid = (
+                isinstance(session, dict)
+                and session.get("version") == 1
+                and hmac.compare_digest(
+                    str(session.get("password_fingerprint") or ""),
+                    self._window_password_fingerprint(),
+                )
+            )
+            if not valid:
+                try:
+                    self._auth_session_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return valid
+        except (OSError, ValueError, TypeError, UnicodeError, ctypes.ArgumentError) as exc:
+            print("REMEMBERED LOGIN LOAD WARNING:", exc)
+            return False
+
+    @Slot(result=bool)
+    def hasRememberedLogin(self):
+        return self._has_valid_remembered_login_session()
+
+    @Slot(result=bool)
+    def rememberWindowLogin(self):
+        """Persist only a DPAPI-protected session marker, never the password."""
+        saved = self._write_remembered_login_session()
+        if saved:
+            self.messageChanged.emit("تم حفظ جلسة الدخول لهذا المستخدم على هذا الجهاز.")
+        else:
+            self.messageChanged.emit("تعذر حفظ جلسة الدخول؛ ستحتاج إلى إدخال كلمة المرور عند التشغيل التالي.")
+        return saved
+
+    @Slot(result=bool)
+    def clearRememberedLogin(self):
+        try:
+            self._auth_session_file.unlink(missing_ok=True)
+            self.messageChanged.emit("تم تسجيل الخروج. سيُطلب إدخال كلمة المرور مجدداً.")
+            return True
+        except OSError as exc:
+            print("REMEMBERED LOGIN CLEAR WARNING:", exc)
+            self.messageChanged.emit("تعذر حذف جلسة الدخول؛ لم يتم تسجيل الخروج.")
+            return False
+
     @Slot(str, result=bool)
     def verifyWindowPassword(self, password):
-        """Verify the local window-lock password without embedding it in QML."""
+        """Verify the active local password using its PBKDF2 salt and digest."""
         candidate = hashlib.pbkdf2_hmac(
             "sha256",
             str(password or "").encode("utf-8"),
-            bytes.fromhex("5c1698fab0d3d99a4fd63f40427556c5"),
-            300000
+            self._window_password_salt,
+            self._WINDOW_PASSWORD_ITERATIONS,
         ).hex()
-        expected = "4604842565cfb13a9e2a70a7c2c6c053af2d08fb1c6d1d23f231c5b8544a28d5"
-        return hmac.compare_digest(candidate, expected)
+        return hmac.compare_digest(candidate, self._window_password_hash)
+
+    @Slot(str, str, result=bool)
+    def changeWindowPassword(self, current_password, new_password):
+        """Change the local password while retaining the first-install default."""
+        if not self.verifyWindowPassword(current_password):
+            self.messageChanged.emit("كلمة المرور الحالية غير صحيحة.")
+            return False
+
+        selected = str(new_password or "")
+        if len(selected) < 6 or not selected.strip():
+            self.messageChanged.emit("كلمة المرور الجديدة يجب أن تتكون من 6 أحرف أو أرقام على الأقل.")
+            return False
+
+        new_salt = secrets.token_bytes(16)
+        new_hash = hashlib.pbkdf2_hmac(
+            "sha256",
+            selected.encode("utf-8"),
+            new_salt,
+            self._WINDOW_PASSWORD_ITERATIONS,
+        ).hex()
+
+        previous_salt = self._window_password_salt
+        previous_hash = self._window_password_hash
+        self._window_password_salt = new_salt
+        self._window_password_hash = new_hash
+
+        if not self._save_settings():
+            self._window_password_salt = previous_salt
+            self._window_password_hash = previous_hash
+            self.messageChanged.emit("تعذر حفظ كلمة المرور الجديدة؛ بقيت كلمة المرور السابقة كما هي.")
+            return False
+
+        # The active user remains logged in. Refresh the encrypted marker so the
+        # changed password is used to validate the next automatic startup.
+        if self._write_remembered_login_session():
+            self.messageChanged.emit("تم تغيير كلمة المرور وحفظ جلسة الدخول.")
+        else:
+            self.messageChanged.emit("تم تغيير كلمة المرور، لكن تعذر حفظ جلسة الدخول لهذا الجهاز.")
+        return True
 
 
     @staticmethod

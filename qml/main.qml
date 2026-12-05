@@ -25,6 +25,7 @@ ApplicationWindow {
     property int sidebarWidth: sidebarCollapsed ? 78 : 240
 
     property bool appUnlocked: false
+    property bool loginRequired: appController ? !appController.hasRememberedLogin() : true
 
     property bool wirelessConnected: true
     property bool usbReady: false
@@ -206,6 +207,16 @@ ApplicationWindow {
 
     function askWindowUnlock() {
         openFullscreenPasswordDialog(false)
+    }
+
+    function logoutFromSettings() {
+        if (!appController || !appController.clearRememberedLogin())
+            return false
+        window.loginRequired = true
+        startupPasswordField.text = ""
+        startupPasswordError.visible = false
+        Qt.callLater(function() { startupPasswordField.forceActiveFocus() })
+        return true
     }
 
     function handleWindowUnlock() {
@@ -1745,6 +1756,7 @@ ApplicationWindow {
                 }
                 return selectedSerial
             }
+            logoutAction: function() { return window.logoutFromSettings() }
         }
     }
 
@@ -2881,7 +2893,7 @@ ApplicationWindow {
         id: startupPasswordDialog
         modal: true
         closePolicy: Popup.NoAutoClose
-        visible: true
+        visible: window.loginRequired
         width: Math.min(400, window.width - 36)
         height: Math.min(286, window.height - 32)
         anchors.centerIn: parent
@@ -2891,6 +2903,9 @@ ApplicationWindow {
             if (appController
                     && appController.verifyWindowPassword(startupPasswordField.text)) {
                 startupPasswordError.visible = false
+                appController.rememberWindowLogin()
+                window.loginRequired = false
+                window.appUnlocked = true
                 startupPasswordDialog.close()
                 return true
             }
