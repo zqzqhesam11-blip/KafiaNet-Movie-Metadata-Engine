@@ -553,7 +553,7 @@ def prepare_red_dead_turnip_install_set(
     rebuilt = workspace / "base_turnip_unsigned.apk"
     _run([
         str(paths["java"]), "-jar", str(paths["apktool"]),
-        "d", "-f", "-s", "-r", str(original_base), "-o", str(decoded),
+        "d", "-f", "-s", str(original_base), "-o", str(decoded),
     ], timeout=1800)
     manifest = decoded / "AndroidManifest.xml"
     original_factory = _patch_manifest(manifest)
