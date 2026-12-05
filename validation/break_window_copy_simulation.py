@@ -134,19 +134,29 @@ def main():
 
         selection_probe = SimpleNamespace(
             _device_info={
-                "PHONE-BUSY": {"type": "android"},
-                "PHONE-IDLE": {"type": "android"},
+                "PHONE-BUSY": {"type": "android", "serial": "PHONE-BUSY"},
+                "PHONE-IDLE": {"type": "android", "serial": "PHONE-IDLE"},
                 "USB-IDLE": {"type": "usb_storage"},
             },
             _active_operations={"PHONE-BUSY": {"completed": False}},
-            selected_devices=[],
-            selected_device="",
+            _busy_deselected_device_keys=set(),
+            _device_identity_key=AppController._device_identity_key,
+            selected_devices=["PHONE-BUSY"],
+            selected_device="PHONE-BUSY",
         )
+        # Unchecking a phone during an active transfer records its stable identity.
+        AppController.setADBDeviceSelection(
+            selection_probe, ["PHONE-IDLE", "USB-IDLE"]
+        )
+        assert selection_probe.selected_devices == ["PHONE-IDLE", "USB-IDLE"]
+        assert "serial:phone-busy" in selection_probe._busy_deselected_device_keys
+        # A refresh/request that still contains the busy phone must not reselect it.
         AppController.setADBDeviceSelection(
             selection_probe, ["PHONE-BUSY", "PHONE-IDLE", "USB-IDLE"]
         )
         assert selection_probe.selected_devices == ["PHONE-IDLE", "USB-IDLE"]
         assert selection_probe.selected_device == "PHONE-IDLE"
+        # Once the transfer completes, the phone can be selected normally again.
         selection_probe._active_operations["PHONE-BUSY"]["completed"] = True
         AppController.setADBDeviceSelection(
             selection_probe, ["PHONE-BUSY", "PHONE-IDLE"]
