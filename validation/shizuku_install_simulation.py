@@ -59,7 +59,7 @@ require("public String installRedDeadPackages(" in service,
         "The Red Dead-only helper install implementation is missing.")
 require('"/red-dead/install".equals(path)' in activity,
         "The Android helper route is not scoped to Red Dead.")
-require("versionCode 20" in gradle and "versionName '1.7.4'" in gradle,
+require("versionCode 21" in gradle and "versionName '1.7.5'" in gradle,
         "The Android helper version does not match its install RPC.")
 require(".version(14)" in activity,
         "The Shizuku UserService interface version was not advanced.")
