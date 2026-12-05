@@ -2,6 +2,8 @@
 from pathlib import Path
 import re
 
+from engine.red_dead_shizuku_install import _red_dead_install_apk_filename
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -58,4 +60,30 @@ require("versionCode 20" in gradle and "versionName '1.7.4'" in gradle,
         "The Android helper version does not match its install RPC.")
 require(".version(14)" in activity,
         "The Shizuku UserService interface version was not advanced.")
+
+# Red Dead split APKs are staged under their real PackageInstaller entry names.
+require(_red_dead_install_apk_filename(Path("apk_001_base.apk"), 0, 2) == "base.apk",
+        "The Red Dead session did not normalize its base APK filename.")
+require(_red_dead_install_apk_filename(Path("apk_002_split_config.arm64_v8a.apk"), 1, 2)
+        == "split_config.arm64_v8a.apk",
+        "The APKS extraction prefix leaked into the split session filename.")
+require(_red_dead_install_apk_filename(Path("split_01_split_config.en.apk"), 1, 2)
+        == "split_config.en.apk",
+        "The installed-package pull prefix leaked into the split session filename.")
+require(_red_dead_install_apk_filename(Path("any_source_name.apk"), 0, 1) == "base.apk",
+        "A single Red Dead APK must be written as base.apk.")
+
+red_dead_install_body = service.split("public String installRedDeadPackages(", 1)[1].split(
+    "private File checkedDestination(", 1
+)[0]
+require('"install-create"' in red_dead_install_body
+        and '"install-write"' in red_dead_install_body
+        and '"install-commit"' in red_dead_install_body,
+        "Red Dead does not use the complete PackageInstaller session lifecycle.")
+require('"install-abandon"' in red_dead_install_body,
+        "A failed Red Dead install session is not abandoned.")
+require('"install-multiple"' not in red_dead_install_body,
+        "Red Dead still calls the unsupported install-multiple command.")
+require('apkPaths.length == 1 ? "install" : "install-multiple"' in service,
+        "The generic helper installation path was modified by the Red Dead-only fix.")
 print("RED_DEAD_ONLY_SHIZUKU_INSTALL_SIMULATION: PASS")
