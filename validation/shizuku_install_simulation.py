@@ -76,15 +76,21 @@ require(_red_dead_install_apk_filename(Path("split_01_split_config.en.apk"), 1, 
 require(_red_dead_install_apk_filename(Path("any_source_name.apk"), 0, 1) == "base.apk",
         "A single Red Dead APK must be written as base.apk.")
 
+red_dead_session_installer = service.split(
+    "private static PmCommandResult redDeadInstallCommand(", 1
+)[1].split(
+    "Red Dead-only install entry point", 1
+)[0]
+require('"install-create"' in red_dead_session_installer
+        and '"install-write"' in red_dead_session_installer
+        and '"install-commit"' in red_dead_session_installer,
+        "Red Dead does not use the complete PackageInstaller session lifecycle.")
+require('"install-abandon"' in red_dead_session_installer,
+        "A failed Red Dead install session is not abandoned.")
+
 red_dead_install_body = service.split("public String installRedDeadPackages(", 1)[1].split(
     "private File checkedDestination(", 1
 )[0]
-require('"install-create"' in red_dead_install_body
-        and '"install-write"' in red_dead_install_body
-        and '"install-commit"' in red_dead_install_body,
-        "Red Dead does not use the complete PackageInstaller session lifecycle.")
-require('"install-abandon"' in red_dead_install_body,
-        "A failed Red Dead install session is not abandoned.")
 require('"install-multiple"' not in red_dead_install_body,
         "Red Dead still calls the unsupported install-multiple command.")
 require('apkPaths.length == 1 ? "install" : "install-multiple"' in service,
