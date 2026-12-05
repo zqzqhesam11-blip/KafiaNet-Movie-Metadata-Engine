@@ -21,6 +21,7 @@ installer = (ROOT / "engine" / "red_dead_shizuku_install.py").read_text(encoding
 aidl = (ROOT / "android-helper/app/src/main/aidl/com/kafianet/shizukubridge/ITransferUserService.aidl").read_text(encoding="utf-8")
 service = (ROOT / "android-helper/app/src/main/java/com/kafianet/shizukubridge/TransferUserService.java").read_text(encoding="utf-8")
 activity = (ROOT / "android-helper/app/src/main/java/com/kafianet/shizukubridge/MainActivity.java").read_text(encoding="utf-8")
+native_bridge = (ROOT / "android-helper/reddead-bootstrap/src/main/cpp/red_dead_bridge.cpp").read_text(encoding="utf-8")
 gradle = (ROOT / "android-helper/app/build.gradle").read_text(encoding="utf-8")
 workflow = (ROOT / ".github/workflows/build-self-contained-installer.yml").read_text(encoding="utf-8")
 
@@ -70,6 +71,8 @@ require(
 )
 require(".version(14)" in activity,
         "The Shizuku UserService interface version was not advanced.")
+require(r"value[prefix.size()] == '\\0'" in native_bridge,
+        "The native app-path boundary check must compare the actual NUL character.")
 
 # Red Dead split APKs are staged under their real PackageInstaller entry names.
 require(_red_dead_install_apk_filename(Path("apk_001_base.apk"), 0, 2) == "base.apk",
