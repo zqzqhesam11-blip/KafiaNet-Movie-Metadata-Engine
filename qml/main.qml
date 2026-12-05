@@ -1962,7 +1962,7 @@ ApplicationWindow {
                                   ? "#A83232"
                                   : status === "مساحة غير كافية"
                                     ? "#A87624"
-                                    : status === "اكتمل" || status === "مراجعة"
+                                    : status === "اكتمل" || status === "تكملة"
                                       ? "#247A58"
                                       : "#29384A"
 
@@ -2031,7 +2031,7 @@ ApplicationWindow {
                                        ? "#FF8C8C"
                                        : status === "مساحة غير كافية"
                                          ? "#FFC56E"
-                                         : status === "اكتمل" || status === "مراجعة"
+                                         : status === "اكتمل" || status === "تكملة"
                                            ? "#42D995" : "#00D9FF"
                                 font.pixelSize: 10
                                 font.bold: true
@@ -2561,90 +2561,143 @@ ApplicationWindow {
                     policy: ScrollBar.AsNeeded
                     width: 8
                 }
-                delegate: CheckBox {
-                    id: deviceSelectionCheckBox
+                delegate: Item {
+                    id: deviceSelectionRow
                     width: adbDeviceList.width
                     height: 64
-                    leftPadding: 38
-                    rightPadding: 10
-                    topPadding: 5
-                    bottomPadding: 5
-                    spacing: 7
-                    clip: true
-                    text: String(modelData.name || modelData.model || "Android")
-                    checked: window.selectedAdbSerials.indexOf(modelData.serial) !== -1
-                    // A busy phone can be unchecked, but cannot be newly selected.
-                    enabled: !Boolean(modelData.busy) || checked
-                    ToolTip.visible: hovered
-                    ToolTip.text: deviceSelectionCheckBox.text
-                    indicator: Rectangle {
-                        implicitWidth: 21
-                        implicitHeight: 21
-                        x: 8
-                        y: (deviceSelectionCheckBox.height - height) / 2
-                        radius: 6
-                        color: deviceSelectionCheckBox.checked ? "#00CBE8" : "#0B121C"
-                        border.width: 1
-                        border.color: deviceSelectionCheckBox.checked ? "#00CBE8" : "#61758D"
-                        Text {
-                            anchors.centerIn: parent
-                            visible: deviceSelectionCheckBox.checked
-                            text: "✓"
-                            color: "#06131B"
-                            font.pixelSize: 14
+
+                    CheckBox {
+                        id: deviceSelectionCheckBox
+                        x: 0
+                        y: 0
+                        width: parent.width - (modelData.type === "usb_storage" ? 0 : 90)
+                        height: parent.height
+                        leftPadding: 38
+                        rightPadding: 10
+                        topPadding: 5
+                        bottomPadding: 5
+                        spacing: 7
+                        clip: true
+                        text: String(modelData.name || modelData.model || "Android")
+                        checked: window.selectedAdbSerials.indexOf(modelData.serial) !== -1
+                        // A busy phone can be unchecked, but cannot be newly selected.
+                        enabled: !Boolean(modelData.busy) || checked
+                        ToolTip.visible: hovered
+                        ToolTip.text: deviceSelectionCheckBox.text
+                        indicator: Rectangle {
+                            implicitWidth: 21
+                            implicitHeight: 21
+                            x: 8
+                            y: (deviceSelectionCheckBox.height - height) / 2
+                            radius: 6
+                            color: deviceSelectionCheckBox.checked ? "#00CBE8" : "#0B121C"
+                            border.width: 1
+                            border.color: deviceSelectionCheckBox.checked ? "#00CBE8" : "#61758D"
+                            Text {
+                                anchors.centerIn: parent
+                                visible: deviceSelectionCheckBox.checked
+                                text: "✓"
+                                color: "#06131B"
+                                font.pixelSize: 14
+                                font.bold: true
+                            }
+                        }
+                        contentItem: Column {
+                            anchors.fill: parent
+                            anchors.rightMargin: 8
+                            spacing: 2
+                            Text {
+                                width: parent.width
+                                height: 22
+                                text: deviceSelectionCheckBox.text
+                                color: deviceSelectionCheckBox.checked ? "#FFFFFF" : "#DCE6F2"
+                                font.pixelSize: 13
+                                font.bold: deviceSelectionCheckBox.checked
+                                maximumLineCount: 1
+                                clip: true
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                                wrapMode: Text.NoWrap
+                            }
+                            Text {
+                                width: parent.width
+                                height: 16
+                                visible: modelData.type === "usb_storage" || Boolean(modelData.busy)
+                                text: modelData.type === "usb_storage"
+                                      ? String(modelData.units || 1) + " وحدة  •  قيمة "
+                                        + String(modelData.billingValue || 0) + "  •  متاح "
+                                        + String(modelData.freeText || "--")
+                                      : "قيد النسخ الآن"
+                                color: modelData.type === "usb_storage" ? "#8EA6BC" : "#FFC56E"
+                                font.pixelSize: 9
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                                wrapMode: Text.NoWrap
+                            }
+                        }
+                        background: Rectangle {
+                            radius: 11
+                            color: deviceSelectionCheckBox.checked ? "#153545"
+                                   : deviceSelectionCheckBox.hovered ? "#1A2938" : "#121C29"
+                            border.width: 1
+                            border.color: deviceSelectionCheckBox.checked ? "#00BBD8" : "#293B50"
+                        }
+                        onClicked: {
+                            var selected = window.selectedAdbSerials.slice()
+                            var index = selected.indexOf(modelData.serial)
+                            if (checked && index === -1)
+                                selected.push(modelData.serial)
+                            else if (!checked && index !== -1)
+                                selected.splice(index, 1)
+                            window.selectedAdbSerials = selected
+                            appController.setADBDeviceSelection(selected)
+                            window.updateAdbDeviceStatus()
+                        }
+                    }
+
+                    Button {
+                        id: continueDeviceButton
+                        objectName: "continueDeviceButton"
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 82
+                        height: 34
+                        checkable: true
+                        checked: Boolean(modelData.continueEnabled)
+                        visible: modelData.type !== "usb_storage"
+                        enabled: visible && !Boolean(modelData.busy)
+                        text: "تكملة"
+                        padding: 3
+                        ToolTip.visible: hovered
+                        ToolTip.text: checked
+                                      ? "سيُسجل الهاتف في تكملة عند نجاح النسخ."
+                                      : "فعّل الخيار لإضافة الهاتف إلى سجل تكملة بعد اكتمال النسخ."
+                        contentItem: Text {
+                            text: continueDeviceButton.checked ? "✓ تكملة" : "تكملة"
+                            color: continueDeviceButton.checked ? "#E8FFF4"
+                                  : continueDeviceButton.enabled ? "#B7D4E6" : "#788695"
+                            font.pixelSize: 11
                             font.bold: true
-                        }
-                    }
-                    contentItem: Column {
-                        anchors.fill: parent
-                        anchors.rightMargin: 8
-                        spacing: 2
-                        Text {
-                            width: parent.width
-                            height: 22
-                            text: deviceSelectionCheckBox.text
-                            color: deviceSelectionCheckBox.checked ? "#FFFFFF" : "#DCE6F2"
-                            font.pixelSize: 13
-                            font.bold: deviceSelectionCheckBox.checked
-                            maximumLineCount: 1
-                            clip: true
+                            horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                             elide: Text.ElideRight
-                            wrapMode: Text.NoWrap
                         }
-                        Text {
-                            width: parent.width
-                            height: 16
-                            visible: modelData.type === "usb_storage" || Boolean(modelData.busy)
-                            text: modelData.type === "usb_storage"
-                                  ? String(modelData.units || 1) + " وحدة  •  قيمة "
-                                    + String(modelData.billingValue || 0) + "  •  متاح "
-                                    + String(modelData.freeText || "--")
-                                  : "قيد النسخ الآن"
-                            color: modelData.type === "usb_storage" ? "#8EA6BC" : "#FFC56E"
-                            font.pixelSize: 9
-                            verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight
-                            wrapMode: Text.NoWrap
+                        background: Rectangle {
+                            radius: 9
+                            color: continueDeviceButton.checked ? "#15513F"
+                                   : continueDeviceButton.enabled
+                                     ? (continueDeviceButton.hovered ? "#1C3446" : "#172635")
+                                     : "#171F2A"
+                            border.width: 1
+                            border.color: continueDeviceButton.checked ? "#42D995"
+                                          : continueDeviceButton.enabled ? "#3D637B" : "#303B49"
                         }
-                    }
-                    background: Rectangle {
-                        radius: 11
-                        color: deviceSelectionCheckBox.checked ? "#153545"
-                               : deviceSelectionCheckBox.hovered ? "#1A2938" : "#121C29"
-                        border.width: 1
-                        border.color: deviceSelectionCheckBox.checked ? "#00BBD8" : "#293B50"
-                    }
-                    onClicked: {
-                        var selected = window.selectedAdbSerials.slice()
-                        var index = selected.indexOf(modelData.serial)
-                        if (checked && index === -1)
-                            selected.push(modelData.serial)
-                        else if (!checked && index !== -1)
-                            selected.splice(index, 1)
-                        window.selectedAdbSerials = selected
-                        appController.setADBDeviceSelection(selected)
-                        window.updateAdbDeviceStatus()
+                        onClicked: {
+                            if (!appController.setDeviceContinueEnabled(
+                                    modelData.serial, checked)) {
+                                checked = Boolean(modelData.continueEnabled)
+                            }
+                        }
                     }
                 }
             }

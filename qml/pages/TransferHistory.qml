@@ -63,13 +63,21 @@ Item {
         return count
     }
 
-    readonly property int reviewCount: {
+    readonly property int continueCount: {
+        var seenSerials = ({})
         var count = 0
         for (var i = 0; i < visibleEntries.length; ++i) {
-            if (visibleEntries[i].kind === "نسخ"
-                    && visibleEntries[i].target_type !== "usb_storage"
-                    && visibleEntries[i].status === "مراجعة")
-                count += Math.max(1, Number(visibleEntries[i].units || 1))
+            var entry = visibleEntries[i]
+            if (entry.kind !== "نسخ"
+                    || entry.target_type === "usb_storage"
+                    || entry.status !== "تكملة")
+                continue
+            var serial = String(entry.serial || "").trim()
+            var key = serial || ("legacy-" + String(entry.id || i))
+            if (!seenSerials[key]) {
+                seenSerials[key] = true
+                count += 1
+            }
         }
         return count
     }
@@ -235,7 +243,7 @@ Item {
             var entry = source[i]
             if (!root.isGameCardHistoryEntry(entry)
                     || entry.target_type === "usb_storage"
-                    || (entry.status !== "اكتمل" && entry.status !== "مراجعة"))
+                    || (entry.status !== "اكتمل" && entry.status !== "تكملة"))
                 continue
 
             var serial = String(entry.serial || "").trim()
@@ -331,7 +339,7 @@ Item {
 
     function statusColor(status) {
         if (status === "اكتمل" || status === "اكتمل مع تخطي"
-                || status === "تم التخطي" || status === "مراجعة"
+                || status === "تم التخطي" || status === "تكملة"
                 || status === "تمت المعالجة")
             return "#42D995"
         if (status === "مساحة غير كافية")
@@ -625,8 +633,8 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 12
                     spacing: 4
-                    Text { text: "مراجعة"; color: "#91A7B4"; font.pixelSize: 10 }
-                    Text { text: root.reviewCount; color: "#67C7F2"; font.pixelSize: 23; font.bold: true }
+                    Text { text: "تكملة"; color: "#91A7B4"; font.pixelSize: 10 }
+                    Text { text: root.continueCount; color: "#67C7F2"; font.pixelSize: 23; font.bold: true }
                 }
             }
 
@@ -844,7 +852,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "أجهزة اكتمل نسخها ضمن التاريخ المحدد"
+                        text: "كل هاتف يظهر مرة واحدة فقط بحسب معرّفه، حتى مع تكرار النسخ"
                         color: "#77869B"
                         font.pixelSize: 10
                     }

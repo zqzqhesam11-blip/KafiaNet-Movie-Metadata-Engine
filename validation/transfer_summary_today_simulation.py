@@ -50,7 +50,7 @@ def main():
         {
             "id": "today-review",
             "kind": "نسخ",
-            "status": "مراجعة",
+            "status": "تكملة",
             "target_type": "android",
             "serial": "DEVICE-C",
             "game": "Genshin Impact",
@@ -87,7 +87,7 @@ def main():
 
     assert summary["completed"] == 5, summary
     assert summary["completedToday"] == 2, summary
-    assert summary["review"] == 1, summary
+    assert summary["continue"] == 1, summary
     assert summary["failed"] == 1, summary
     assert summary["totalCopies"] == 9, summary
 

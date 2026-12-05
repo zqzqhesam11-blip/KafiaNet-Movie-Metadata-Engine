@@ -838,6 +838,9 @@ class AppController(QObject):
         # ???? ADB ??????
         self.selected_device = ""
         self.selected_devices = []
+        # Per-phone opt-in for the next successful game-data copy to appear in the
+        # unique continuation register. This is independent of phone selection.
+        self._continue_devices = set()
         self._active_operations = {}
         self._operation_state = "IDLE"
         self._operation_busy = False
@@ -959,9 +962,8 @@ class AppController(QObject):
             self._save_transfer_history()
 
     def _migrate_transfer_history(self):
-        """Normalize legacy history so installs and duplicate copies are not counted as new successes."""
+        """Rename the legacy review label without auto-classifying repeat copies."""
         changed = False
-        completed_keys = set()
         pending_failures = {}
 
         for entry in self._transfer_history:
@@ -980,18 +982,21 @@ class AppController(QObject):
             if kind != "نسخ":
                 continue
 
-            # USB history has its own file counters; never merge its rows
-            # into the one-success-per-phone/game migration logic.
+            # USB history has its own file counters and does not use the
+            # per-phone Android continuation register.
             if str(entry.get("target_type") or "android") == "usb_storage":
                 continue
 
             serial = str(entry.get("serial") or "")
             game = str(entry.get("game") or "")
-            if not serial or not game:
-                # Never merge entries when a stable device identity is unavailable.
-                key = None
-            else:
-                key = (serial, game)
+            key = (serial, game) if serial and game else None
+
+            # Preserve old visible rows under the new name. A plain repeated
+            # "اكتمل" row stays successful; it is never auto-promoted.
+            if status == "مراجعة":
+                entry["status"] = "تكملة"
+                status = "تكملة"
+                changed = True
 
             message = str(entry.get("raw_message") or entry.get("message") or "")
             if status == "غير مكتمل" and any(
@@ -1010,18 +1015,9 @@ class AppController(QObject):
                     pending_failures.setdefault(key, []).append(entry)
                 continue
 
-            if status in ("اكتمل", "مراجعة"):
-                if key is None:
-                    continue
-
-                already_completed = key in completed_keys
-                if status == "اكتمل" and already_completed:
-                    entry["status"] = "مراجعة"
-                    changed = True
-                completed_keys.add(key)
-
-                # A later successful copy resolves all earlier failed attempts
-                # for this same phone/game, but does not erase their history rows.
+            if status in ("اكتمل", "تكملة") and key is not None:
+                # A later successful copy resolves earlier failed attempts for
+                # this same phone/game without deleting their original rows.
                 unresolved = pending_failures.pop(key, [])
                 for failed_entry in unresolved:
                     failed_entry["status"] = "تمت المعالجة"
@@ -2504,7 +2500,8 @@ class AppController(QObject):
         completed = 0
         completed_today = 0
         failed = 0
-        review = 0
+        continue_serials = set()
+        continue_legacy_count = 0
         insufficient_space = 0
         completed_keys = set()
         today = datetime.now().astimezone().date()
@@ -2541,8 +2538,13 @@ class AppController(QObject):
                         # Legacy or malformed timestamps stay in lifetime totals,
                         # but are not assigned to today's count without reliable dates.
                         pass
-            elif status == "مراجعة":
-                review += self._copy_entry_units(item)
+            elif status == "تكملة":
+                serial = str(item.get("serial") or "").strip()
+                if serial:
+                    continue_serials.add(serial)
+                else:
+                    # Legacy rows without a stable serial cannot be safely deduplicated.
+                    continue_legacy_count += 1
             elif status == "مساحة غير كافية" or (
                 status == "غير مكتمل"
                 and self._is_insufficient_storage_failure(raw_message)
@@ -2555,7 +2557,9 @@ class AppController(QObject):
             "completed": completed,
             "completedToday": completed_today,
             "failed": failed,
-            "review": review,
+            "continue": len(continue_serials) + continue_legacy_count,
+            # Keep the old summary key for callers that have not migrated yet.
+            "review": len(continue_serials) + continue_legacy_count,
             "insufficientSpace": insufficient_space,
             "totalCopies": sum(self._copy_entry_units(item) for item in copy_entries),
         }
@@ -2628,14 +2632,6 @@ class AppController(QObject):
                 else "اكتمل"
             )
         elif completed:
-            previously_completed = any(
-                item.get("kind") == "نسخ"
-                and str(item.get("serial") or "") == serial
-                and str(item.get("game") or "") == game
-                and item.get("status") in ("اكتمل", "مراجعة")
-                for item in self._transfer_history
-            )
-
             # A successful retry resolves earlier failures for this same phone/game.
             resolved_at = datetime.now().astimezone().isoformat(timespec="seconds")
             for item in self._transfer_history:
@@ -2652,7 +2648,9 @@ class AppController(QObject):
                     item["resolved_at"] = resolved_at
                     item["resolved_by"] = entry_id
 
-            status = "مراجعة" if previously_completed else "اكتمل"
+            # Re-copying after a format, uninstall, or game update is ordinary
+            # success unless the user explicitly enabled "تكملة" for this phone.
+            status = "تكملة" if operation.get("continue_requested", False) else "اكتمل"
         else:
             status = (
                 "مساحة غير كافية"
@@ -2967,6 +2965,7 @@ class AppController(QObject):
                 "serial": serial,
                 "physicalId": str(item.get("physical_id") or ""),
                 "selected": serial in self.selected_devices,
+                "continueEnabled": serial in self._continue_devices,
                 "model": str(item.get("display_name") or item.get("name") or item.get("model") or serial),
                 "name": str(item.get("display_name") or item.get("name") or item.get("model") or serial),
                 "type": item.get("type", "android"),
@@ -4092,6 +4091,13 @@ class AppController(QObject):
 
         operation["completed"] = True
         operation["phase"] = "final"
+        if (
+            operation.get("kind") == "copy"
+            and success
+            and not operation.get("cancelled", False)
+            and operation.get("continue_requested", False)
+        ):
+            self._continue_devices.discard(str(serial))
         self._emit_device_busy_state()
         operation["status"] = (
             "ملغي" if operation.get("cancelled")
@@ -4142,14 +4148,14 @@ class AppController(QObject):
                 status=operation["status"],
                 operation_text=operation["operation"]
             )
-        elif operation.get("kind") == "copy" and history_status == "مراجعة":
-            operation["status"] = "مراجعة"
-            operation["operation"] = "نسخ إضافي — يُحتسب ضمن المراجعة"
+        elif operation.get("kind") == "copy" and history_status == "تكملة":
+            operation["status"] = "تكملة"
+            operation["operation"] = "تم تسجيل الهاتف في سجل تكملة"
         elif operation.get("kind") == "copy" and history_status == "مساحة غير كافية":
             operation["status"] = "مساحة غير كافية"
             operation["operation"] = "مساحة التخزين غير كافية"
         if operation.get("kind") in ("copy", "break_copy") and history_status in (
-            "مراجعة", "مساحة غير كافية"
+            "تكملة", "مساحة غير كافية"
         ):
             self._update_operation(
                 serial,
@@ -4782,6 +4788,25 @@ class AppController(QObject):
             self.selected_device = old_selected_device
         self.selected_devices = remapped_selection
 
+        remapped_continue_devices = set()
+        for old_serial in self._continue_devices:
+            if old_serial in incoming_serials:
+                remapped_continue_devices.add(old_serial)
+                continue
+            old_item = previous_info.get(old_serial, {})
+            physical_id = str(old_item.get("physical_id") or "").strip().casefold()
+            candidates = incoming_by_physical_id.get(physical_id, []) if physical_id else []
+            forced_replacement = pending_serial_remap.get(old_serial, "")
+            replacement = (
+                forced_replacement
+                if forced_replacement in incoming_serials
+                else next((candidate for candidate in candidates if candidate), "")
+            )
+            # Keep the pending opt-in if the phone temporarily disappears. If
+            # its ADB serial changes, follow the same physical phone identity.
+            remapped_continue_devices.add(replacement or old_serial)
+        self._continue_devices = remapped_continue_devices
+
         preferred_serials = set(self.selected_devices)
         if self.selected_device:
             preferred_serials.add(self.selected_device)
@@ -4870,6 +4895,7 @@ class AppController(QObject):
                 "serial": serial,
                 "physicalId": str(item.get("physical_id") or ""),
                 "selected": serial in self.selected_devices,
+                "continueEnabled": serial in self._continue_devices,
                 "model": item.get("display_name", serial),
                 "name": item.get("display_name", serial),
                 "type": item.get("type", "android"),
@@ -4945,6 +4971,29 @@ class AppController(QObject):
             ""
         )
         print("COPY TARGETS SELECTED:", self.selected_devices)
+
+    @Slot(str, bool, result=bool)
+    def setDeviceContinueEnabled(self, serial, enabled):
+        """Opt one Android phone into the continuation register for its next successful copy."""
+        serial = str(serial or "").strip()
+        info = self._device_info.get(serial, {})
+        if not serial or not info or info.get("type") == "usb_storage":
+            return False
+
+        operation = self._active_operations.get(serial)
+        if operation and not operation.get("completed", False):
+            self.messageChanged.emit(
+                "لا يمكن تغيير خيار تكملة أثناء نقل الملفات إلى هذا الهاتف."
+            )
+            return False
+
+        if bool(enabled):
+            self._continue_devices.add(serial)
+        else:
+            self._continue_devices.discard(serial)
+
+        self._emit_device_busy_state()
+        return True
 
     @Slot(result=int)
     def getSelectedTargetUnits(self):
@@ -5374,6 +5423,7 @@ class AppController(QObject):
                     "game": game_name,
                     "game_version": selected_game_version,
                     "kind": "copy",
+                    "continue_requested": False,
                     "source": push_source,
                     "destination": str(local_destination),
                     "status": "جاري التجهيز",
@@ -5411,6 +5461,7 @@ class AppController(QObject):
                 "game": game_name,
                 "game_version": selected_game_version,
                 "kind": "copy",
+                "continue_requested": serial in self._continue_devices,
                 "source": str(copy_parts[0]["source"]) if copy_parts else push_source,
                 "destination": str(copy_parts[0]["destination"]) if copy_parts else adb_destination,
                 "copy_parts": copy_parts,

@@ -193,6 +193,52 @@ def engine_for(serial):
     )
 
 
+def test_per_phone_continue_toggle_clears_only_after_success():
+    controller = make_controller()
+    controller._device_info = {
+        "SERIAL_A": {
+            "type": "android",
+            "display_name": "Samsung A",
+            "name": "Samsung A",
+        }
+    }
+    emitted = []
+    controller.adbDevicesChanged.connect(emitted.append)
+
+    assert controller.setDeviceContinueEnabled("SERIAL_A", True) is True
+    assert emitted[-1][0]["continueEnabled"] is True
+
+    failed_operation = dict(
+        rows(["SERIAL_A"])[0],
+        model="Samsung A",
+        device_name="Samsung A",
+        source="source-folder",
+        destination="/sdcard/GameData/",
+        history_recorded=False,
+        continue_requested=True,
+    )
+    controller._start_operation(failed_operation)
+    assert controller.setDeviceContinueEnabled("SERIAL_A", False) is False
+    engine_for("SERIAL_A").finish(False, "device disconnected")
+    assert "SERIAL_A" in controller._continue_devices
+    assert controller.getTransferHistory()[0]["status"] == "فشل"
+
+    successful_operation = dict(
+        rows(["SERIAL_A"])[0],
+        model="Samsung A",
+        device_name="Samsung A",
+        source="source-folder",
+        destination="/sdcard/GameData/",
+        history_recorded=False,
+        continue_requested=True,
+    )
+    controller._start_operation(successful_operation)
+    engine_for("SERIAL_A").finish(True, "copy complete")
+    assert "SERIAL_A" not in controller._continue_devices
+    assert controller.getTransferHistory()[0]["status"] == "تكملة"
+    assert emitted[-1][0]["continueEnabled"] is False
+
+
 def test_discovery_and_selection(controller):
     models = []
     controller.adbDevicesChanged.connect(models.append)
@@ -442,16 +488,17 @@ def test_transfer_history_and_completed_card_dismissal():
     assert history[0]["message"] == "device disconnected"
 
 
-def test_copy_history_retry_review_and_storage_counters():
+def test_copy_history_retry_and_explicit_continue_counters():
     controller = make_controller()
 
-    def finish_copy(serial, success, message):
+    def finish_copy(serial, success, message, continue_requested=False):
         operation = dict(
             rows([serial])[0],
             model="Phone " + serial,
             source="source-folder",
             destination="/sdcard/GameData/",
             history_recorded=False,
+            continue_requested=continue_requested,
         )
         controller._start_operation(operation)
         FakeOperationEngine.instances[-1].finish(success, message)
@@ -469,11 +516,22 @@ def test_copy_history_retry_review_and_storage_counters():
     assert summary["failed"] == 0
     assert summary["completed"] == 1
 
-    finish_copy("SERIAL_A", True, "repeat copy")
-    assert controller.getTransferHistory()[0]["status"] == "مراجعة"
+    # Re-copying after a format or update is normal success by default.
+    finish_copy("SERIAL_A", True, "repeat copy without continuation")
+    assert controller.getTransferHistory()[0]["status"] == "اكتمل"
     summary = controller.getTransferSummary()
     assert summary["completed"] == 1
-    assert summary["review"] == 1
+    assert summary["continue"] == 0
+
+    # Only the explicit per-phone opt-in produces a continuation row.
+    finish_copy(
+        "SERIAL_A", True, "repeat copy with continuation",
+        continue_requested=True,
+    )
+    assert controller.getTransferHistory()[0]["status"] == "تكملة"
+    summary = controller.getTransferSummary()
+    assert summary["completed"] == 1
+    assert summary["continue"] == 1
 
     finish_copy("SERIAL_B", False, "adb: failed to copy: No space left on device")
     summary = controller.getTransferSummary()
@@ -939,17 +997,24 @@ def test_legacy_history_migration_separates_installs_retries_and_duplicates():
             "id": "4", "kind": "نسخ", "status": "اكتمل",
             "serial": "SERIAL_A", "game": "PUBG Mobile",
         },
+        {
+            "id": "5", "kind": "نسخ", "status": "مراجعة",
+            "serial": "SERIAL_B", "game": "Fortnite",
+        },
     ]
     assert controller._migrate_transfer_history() is True
     entries = controller._transfer_history
     assert entries[0]["status"] == "تم التثبيت"
     assert entries[1]["status"] == "تمت المعالجة"
     assert entries[2]["status"] == "اكتمل"
-    assert entries[3]["status"] == "مراجعة"
+    # Historical repeat copies are not newly classified; only legacy review
+    # rows are renamed to the explicit "تكملة" label.
+    assert entries[3]["status"] == "اكتمل"
+    assert entries[4]["status"] == "تكملة"
     summary = controller.getTransferSummary()
     assert summary["completed"] == 1
     assert summary["failed"] == 0
-    assert summary["review"] == 1
+    assert summary["continue"] == 1
 
 
 def test_pubg_flash_uses_fixed_source_and_exact_package_destination():
@@ -3259,7 +3324,10 @@ def test_paths_and_ui():
     assert 'onClosing: function(closeEvent)' in qml
     assert "completedCount" in history_qml
     assert "failedCount" in history_qml
-    assert "reviewCount" in history_qml
+    assert "continueCount" in history_qml
+    assert 'text: "تكملة"' in history_qml
+    assert "setDeviceContinueEnabled" in qml
+    assert 'objectName: "continueDeviceButton"' in qml
     assert "insufficientSpaceCount" in history_qml
     assert 'String(modelData.serial ||' not in history_qml
     assert "ScrollBar.AsNeeded" in history_qml
