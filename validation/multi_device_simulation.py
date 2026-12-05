@@ -971,9 +971,15 @@ def test_pubg_source_size_selects_sibling_folder():
             # its transfer; selecting it again is an explicit user action.
             controller.setADBDeviceSelection(["SERIAL_A"])
 
+        history = controller.getTransferHistory()
+        assert len(history) == 3
+        assert all(entry["status"] == "اكتمل" for entry in history)
+
         summary = controller.getTransferSummary()
         assert summary["completed"] == 1
-        assert summary["review"] == 2
+        assert summary["continue"] == 0
+        # The legacy summary key remains a compatibility alias only.
+        assert summary["review"] == summary["continue"]
 
         # A missing selected variant must be rejected before creating an ADB job.
         (game / "Low" / "Saved" / "asset.pak").unlink()
