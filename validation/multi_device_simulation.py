@@ -3787,8 +3787,12 @@ def test_paths_and_ui():
     assert 'deviceSelectionCheckBox.checked' in qml
     assert "enabled: !Boolean(modelData.busy) || checked" in qml
     assert "window.visibility !== Window.Minimized" not in qml
-    assert "scale: window.compactUiScale" in qml
-    assert "transformOrigin: Item.BottomRight" in qml
+    # The transfer panel now resizes from the available client area instead
+    # of applying a second visual scale that could make its controls too small.
+    assert "width: Math.min(460, Math.max(250, parent.width * 0.34))" in qml
+    assert "Math.min(parent.height * 0.74, 680)" in qml
+    assert "scale: window.compactUiScale" not in qml
+    assert "transformOrigin: Item.BottomRight" not in qml
     assert "delegate: ItemDelegate" in qml
     assert "popup: Popup" in qml
     assert "pubgSourceSizeSelector.delegateModel" in qml

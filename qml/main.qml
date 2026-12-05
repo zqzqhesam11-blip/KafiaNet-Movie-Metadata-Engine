@@ -134,12 +134,6 @@ ApplicationWindow {
     property var transferDevices: []
     property bool transferPanelDismissed: false
     property bool transferPanelCollapsed: false
-    // Scales floating UI with the application client area while preserving
-    // the normal 1500x900 appearance.
-    property real compactUiScale: Math.max(
-        0.72,
-        Math.min(1.0, Math.min(window.width / 1500, window.height / 900))
-    )
     property bool transferCompletedCountVisible: true
 
     // Full-screen guard is an application-level kiosk-style lock.
