@@ -71,7 +71,7 @@ require(
 )
 require(".version(14)" in activity,
         "The Shizuku UserService interface version was not advanced.")
-require(r"value[prefix.size()] == '\\0'" in native_bridge,
+require(r"value[prefix.size()] == '\0'" in native_bridge,
         "The native app-path boundary check must compare the actual NUL character.")
 
 # Red Dead split APKs are staged under their real PackageInstaller entry names.
