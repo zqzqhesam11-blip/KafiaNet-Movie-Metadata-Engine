@@ -39,6 +39,24 @@ def _safe_member(raw: str) -> PurePosixPath | None:
     return member
 
 
+def _red_dead_install_apk_filename(local_path: str | Path, index: int, total: int) -> str:
+    """Return the package-manager session entry name for a Red Dead APK split."""
+    if total < 1 or index < 0 or index >= total:
+        raise ValueError("Invalid Red Dead APK split position.")
+    if index == 0:
+        return "base.apk"
+
+    name = Path(local_path).name
+    # Strip only the staging prefixes introduced by our PC-side extraction and
+    # read-only phone-pull workspaces. Keep the APK's actual split filename.
+    name = re.sub(r"^(?:source|apk|split)_\\d+_", "", name, flags=re.IGNORECASE)
+    if name.casefold() in ("base.apk", "base-master.apk"):
+        raise ValueError(f"Unexpected second base APK in Red Dead split set: {name}")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\\.apk", name, flags=re.IGNORECASE):
+        raise ValueError(f"Invalid Red Dead APK split filename: {name!r}")
+    return name
+
+
 def _extract_packages(source_path: str, work_dir: Path):
     source = Path(str(source_path or "")).resolve(strict=True)
     if not source.is_file():
@@ -336,14 +354,18 @@ def run_red_dead_shizuku_install(
             raise RuntimeError("تعذر تجهيز ملفات Red Dead المؤقتة: " + detail)
         stage_created = True
 
+        remote_apk_names = [
+            _red_dead_install_apk_filename(local, index, len(apk_paths))
+            for index, local in enumerate(apk_paths)
+        ]
+        if len({name.casefold() for name in remote_apk_names}) != len(remote_apk_names):
+            raise ValueError("Red Dead APK set contains duplicate package split filenames.")
+
         remote_apks = []
-        for index, local in enumerate(apk_paths, start=1):
+        for index, (local, safe_name) in enumerate(zip(apk_paths, remote_apk_names), start=1):
             if engine._cancel_event.is_set():
                 raise RuntimeError("تم إلغاء تثبيت Red Dead.")
-            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", local.name).strip("._")
-            if not safe_name.lower().endswith(".apk"):
-                safe_name = f"split_{index:03d}.apk"
-            remote = f"{stage_root}/{index:03d}_{safe_name}"
+            remote = f"{stage_root}/{safe_name}"
             engine.statusChanged.emit(
                 f"جاري إرسال ملفات Red Dead إلى الهاتف ({index}/{len(apk_paths)})..."
             )
