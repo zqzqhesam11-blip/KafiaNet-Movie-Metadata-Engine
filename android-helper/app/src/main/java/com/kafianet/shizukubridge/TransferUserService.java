@@ -309,7 +309,7 @@ public final class TransferUserService extends ITransferUserService.Stub {
                 .matcher(created.output);
         if (!sessionMatch.find()) {
             return new PmCommandResult(
-                    1, output + "\\nCould not parse PackageInstaller session id.");
+                    1, output + "\nCould not parse PackageInstaller session id.");
         }
         String sessionId = sessionMatch.group(1);
         boolean committed = false;
@@ -341,7 +341,7 @@ public final class TransferUserService extends ITransferUserService.Stub {
                         writeCommand,
                         stagingRoot,
                         logPrefix + "_write_" + String.format(Locale.ROOT, "%02d", index + 1) + ".log");
-                output.append("\\n[install-write ").append(splitName).append("]\\n")
+                output.append("\n[install-write ").append(splitName).append("]\\n")
                         .append(written.output);
                 if (!pmCommandSucceeded(written)) {
                     return new PmCommandResult(written.exitCode, output.toString());
@@ -353,7 +353,7 @@ public final class TransferUserService extends ITransferUserService.Stub {
                             "/system/bin/pm", "install-commit", sessionId),
                     stagingRoot,
                     logPrefix + "_commit.log");
-            output.append("\\n[install-commit ").append(sessionId).append("]\\n")
+            output.append("\n[install-commit ").append(sessionId).append("]\\n")
                     .append(commit.output);
             committed = pmCommandSucceeded(commit);
             return new PmCommandResult(commit.exitCode, output.toString());
