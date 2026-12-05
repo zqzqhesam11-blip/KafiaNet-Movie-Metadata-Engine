@@ -3649,8 +3649,8 @@ def test_paths_and_ui():
     assert "Source file was truncated during transfer" in adb_source
     assert "KafiaNetTransfer" not in adb_source
     helper_gradle = Path("android-helper/app/build.gradle").read_text(encoding="utf-8")
-    assert "versionCode 21" in helper_gradle
-    assert "versionName '1.7.5'" in helper_gradle
+    assert "versionCode 22" in helper_gradle
+    assert "versionName '1.8.0'" in helper_gradle
     assert "install_helper_if_outdated()" in engine_source
     assert "installed_code >= 18" in engine_source
     assert ".version(14)" in helper_activity_java
