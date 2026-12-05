@@ -3961,7 +3961,7 @@ def run_once():
     test_zero_selection(controller)
     test_independent_operations(controller)
     test_transfer_history_and_completed_card_dismissal()
-    test_copy_history_retry_review_and_storage_counters()
+    test_copy_history_retry_and_explicit_continue_counters()
     test_legacy_history_migration_separates_installs_retries_and_duplicates()
     test_amount_based_install_randomly_selects_unique_game_folders()
     test_amount_200_uses_tariff_count_not_currency_as_game_count()
