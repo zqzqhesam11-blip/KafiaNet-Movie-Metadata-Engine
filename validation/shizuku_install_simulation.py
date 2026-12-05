@@ -22,6 +22,7 @@ aidl = (ROOT / "android-helper/app/src/main/aidl/com/kafianet/shizukubridge/ITra
 service = (ROOT / "android-helper/app/src/main/java/com/kafianet/shizukubridge/TransferUserService.java").read_text(encoding="utf-8")
 activity = (ROOT / "android-helper/app/src/main/java/com/kafianet/shizukubridge/MainActivity.java").read_text(encoding="utf-8")
 gradle = (ROOT / "android-helper/app/build.gradle").read_text(encoding="utf-8")
+workflow = (ROOT / ".github/workflows/build-self-contained-installer.yml").read_text(encoding="utf-8")
 
 # The old generic ADBEngine installation entry points must retain their exact signatures.
 for signature in (
@@ -59,8 +60,14 @@ require("public String installRedDeadPackages(" in service,
         "The Red Dead-only helper install implementation is missing.")
 require('"/red-dead/install".equals(path)' in activity,
         "The Android helper route is not scoped to Red Dead.")
-require("versionCode 21" in gradle and "versionName '1.7.5'" in gradle,
-        "The Android helper version does not match its install RPC.")
+helper_version_code = re.search(r"\bversionCode\s+(\d+)", gradle)
+helper_version_name = re.search(r"\bversionName\s+'([^']+)'", gradle)
+require(helper_version_code is not None and helper_version_name is not None,
+        "The Android helper version is missing from Gradle configuration.")
+require(
+    f"versionCode='{helper_version_code.group(1)}' versionName='{helper_version_name.group(1)}'" in workflow,
+    "The Windows build identity gate does not match the Android helper Gradle version."
+)
 require(".version(14)" in activity,
         "The Shizuku UserService interface version was not advanced.")
 
