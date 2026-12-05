@@ -78,7 +78,7 @@ assert 'elide: Text.ElideRight' in main_qml
 assert 'wrapMode: Text.NoWrap' in main_qml
 assert 'text: String(window.adbDevices.length)' not in main_qml
 assert 'objectName: "continueDeviceButton"' in main_qml
-assert "appController.setDeviceContinueEnabled(modelData.serial, checked)" in main_qml
+assert "appController.setDeviceContinueEnabled( modelData.serial, checked)" in " ".join(main_qml.split())
 assert 'continueEnabled: serial in self._continue_devices' in app_source
 assert '"physical_id": str(' in record_method
 assert 'entry.physical_id || entry.serial' in history_qml
