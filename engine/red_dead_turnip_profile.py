@@ -199,13 +199,13 @@ def classify_red_dead_device(
         return profile(False, False, None, "unsupported_abi", "الجهاز لا يعلن دعم ARM64؛ لا يمكن استخدام حزمة Turnip.")
     if gpu_model is None:
         return profile(False, False, None, "unsupported_or_unknown_gpu", "لم يتم تأكيد معالج Adreno؛ الأجهزة ذات Mali/PowerVR أو GPU مجهول لا تحصل على تعديل Turnip.")
-    if gpu_model in {605, 608, 612, 613}:
+    if gpu_model in {605, 608, 612}:
         return profile(
             True,
             True,
             "banners_aio_adreno_6xx",
             "mesa_upstream_device_entry_unvalidated",
-            f"Adreno {gpu_model} موجود في جدول Mesa ضمن A6xx، لكن إدخال هذا الطراز معلّم بأنه يحتاج اختبارًا على العتاد؛ سيُستخدم Banners-AIO مع اعتبار التوافق غير متحقق ميدانيًا.",
+            f"Adreno {gpu_model} مدرج في جدول Mesa مع ملاحظة TODO للاختبار على العتاد؛ سيُستخدم Banners-AIO، لكن التوافق الميداني غير مؤكد.",
         )
     if gpu_model in {702, 704}:
         return profile(

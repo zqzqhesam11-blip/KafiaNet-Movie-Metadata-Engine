@@ -171,13 +171,13 @@ def run() -> None:
     expect(adreno830.driver_variant == "banners_aio_adreno_8xx_experimental",
            f"wrong A8xx AIO variant: {adreno830}")
 
-    for model in (605, 608, 612, 613):
+    for model in (605, 608, 612):
         profile_6xx = classify_red_dead_device(
             serial=f"mesa-a6xx-{model}",
             android_api=33,
             primary_abi="arm64-v8a",
             supported_abis=("arm64-v8a",),
-            soc_model="SM4450" if model == 613 else "SM6225",
+            soc_model="SM6225",
             gpu_evidence=f"Adreno {model}",
         )
         expect(profile_6xx.eligible and profile_6xx.auto_select_driver,
@@ -186,6 +186,19 @@ def run() -> None:
                f"Mesa-listed Adreno {model} must use AIO 6xx settings: {profile_6xx}")
         expect(profile_6xx.support_level == "mesa_upstream_device_entry_unvalidated",
                f"Adreno {model} must keep the Mesa hardware-validation caveat: {profile_6xx}")
+
+    adreno613_profile = classify_red_dead_device(
+        serial="mesa-a6xx-613",
+        android_api=33,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="SM4450",
+        gpu_evidence="Adreno 613",
+    )
+    expect(adreno613_profile.eligible and adreno613_profile.auto_select_driver,
+           f"Mesa Adreno 613 must be selected: {adreno613_profile}")
+    expect(adreno613_profile.support_level == "mesa_upstream_adreno_6xx",
+           f"Adreno 613 should not inherit the TODO hardware-validation caveat: {adreno613_profile}")
 
     adreno613_soc = classify_red_dead_device(
         serial="sm4450",
