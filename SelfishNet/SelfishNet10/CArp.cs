@@ -567,6 +567,7 @@ namespace SelfishNet
             PC client = pcList.getPCFromIP(ip1.GetAddressBytes());
             PC gateway = pcList.getPCFromIP(ip2.GetAddressBytes());
             if (client == null || gateway == null ||
+                client.ip == null || gateway.ip == null ||
                 client.mac == null || gateway.mac == null ||
                 client.mac.Equals(PhysicalAddress.None) ||
                 gateway.mac.Equals(PhysicalAddress.None))
