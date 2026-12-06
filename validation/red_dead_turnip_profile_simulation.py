@@ -260,6 +260,42 @@ def run() -> None:
     expect(red_dead_install_mode(rockstar_mediatek) == "original",
            "Rockstar-supported Dimensity 9000 must install the original APK even though its GPU is Mali.")
 
+    for chipset in ("MT6983+", "MT6988+"):
+        official_plus = classify_red_dead_device(
+            serial=f"rockstar-{chipset}",
+            android_api=35,
+            primary_abi="arm64-v8a",
+            supported_abis=("arm64-v8a",),
+            soc_model=f"MediaTek {chipset}",
+            gpu_evidence="Mali-G710",
+        )
+        expect(official_plus.soc_model == chipset,
+               f"MediaTek plus suffix must be preserved by SoC normalization: {official_plus}")
+        expect(red_dead_install_mode(official_plus) == "original",
+               f"Rockstar-supported {chipset} must install the original APK.")
+
+    unsupported_api_official = classify_red_dead_device(
+        serial="official-api28",
+        android_api=28,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="SM8350",
+        gpu_evidence="Adreno 660",
+    )
+    expect(red_dead_install_mode(unsupported_api_official) == "reject",
+           "Rockstar chipset must not bypass the Android API floor.")
+
+    unsupported_abi_official = classify_red_dead_device(
+        serial="official-32bit",
+        android_api=35,
+        primary_abi="armeabi-v7a",
+        supported_abis=("armeabi-v7a",),
+        soc_model="SM8350",
+        gpu_evidence="Adreno 660",
+    )
+    expect(red_dead_install_mode(unsupported_abi_official) == "reject",
+           "Rockstar chipset must not bypass the ARM64 requirement.")
+
     unknown_mediatek = classify_red_dead_device(
         serial="unknown-mediatek",
         android_api=35,
