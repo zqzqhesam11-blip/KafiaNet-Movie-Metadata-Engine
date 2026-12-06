@@ -131,6 +131,19 @@ def run() -> None:
     expect(adreno610.driver_variant == "banners_aio_adreno_6xx",
            f"wrong Adreno 610 AIO variant: {adreno610}")
 
+    note9 = classify_red_dead_device(
+        serial="note9",
+        model="SM-N960U",
+        android_api=29,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="Qualcomm SDM845",
+        gpu_evidence="",
+    )
+    expect(note9.gpu_model == 630, f"SDM845 must resolve to Adreno 630: {note9}")
+    expect(red_dead_install_mode(note9) == "turnip",
+           "Note9 Snapdragon 845 should use the AIO 6xx recipe when Android API 29+.")
+
     adreno830 = classify_red_dead_device(
         serial="a8xx",
         android_api=35,

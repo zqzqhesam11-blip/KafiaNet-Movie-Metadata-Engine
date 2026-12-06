@@ -1,8 +1,8 @@
 """PC-only Red Dead APK patch preparation for the Turnip bootstrap.
 
 The source APK/archive is never modified. Unsupported or GLES-only builds are
-returned unchanged. This module is intentionally separate from the generic
-Android installer.
+rejected before installation. This module is intentionally separate from the
+generic Android installer.
 """
 from __future__ import annotations
 
@@ -508,6 +508,9 @@ def prepare_red_dead_turnip_install_set(
     )
     api = int(profile_value.get("android_api") or 0)
     soc = str(profile_value.get("soc_model") or "")
+    gpu_model = profile_value.get("gpu_model")
+    driver_variant = str(profile_value.get("driver_variant") or "")
+    support_level = str(profile_value.get("support_level") or "")
     eligible = bool(profile_value.get("eligible"))
     auto_select = bool(profile_value.get("auto_select_driver"))
     if api < 29:
