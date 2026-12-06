@@ -101,6 +101,7 @@ if ($serviceEngine -notmatch '_arp\.FindMac\(configuration\.GatewayIPv4\)' -or $
 if ($serviceEngine -notmatch 'NetworkKey=' -or $serviceEngine -notmatch 'LoadPreviousTrafficUsage' -or $serviceEngine -notmatch '_restoredTrafficUsage\[address\]') { throw 'Cumulative device usage is not persisted and restored for the selected network.' }
 if ($arp -notmatch 'pcapredirect\.pcapnet_sendpacket\(packet\) == 0') { throw 'Traffic totals are not restricted to successfully forwarded packets.' }
 if ($arp -notmatch 'uploadClient\.TryConsumePacket\(false' -or $arp -notmatch 'downloadClient\.TryConsumePacket\(true') { throw 'Upload/download rate limits are not mapped to their corresponding client traffic directions.' }
+if ($arp -match 'getPCFromMac\(sourceMac\)' -or $arp -match 'sourceMac, routerMAC') { throw 'Packet direction must not fall back to MAC identity when classifying downstream clients.' }
 if ($designer -notmatch 'this\.ColSpoof\}\);') { throw 'The primary device grid columns were not restored after removing Total Usage.' }
 if ($allowlistUi -notmatch 'RowStyle\(SizeType\.Absolute, 44F\)' -or $allowlistUi -notmatch 'noInternetLayoutPanel\.Controls\.Add\(noInternetDevicesGrid, 0, 1\)') { throw 'No Internet grid does not have a dedicated row below its input bar.' }
 if ($mainUi -notmatch 'EndsWith\("\.local", StringComparison\.OrdinalIgnoreCase\)') { throw 'Trailing .local hostname normalization is missing.' }
