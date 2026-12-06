@@ -58,8 +58,23 @@ assert "اسم الهاتف الأصلي لم يتغير" in APP
 assert "scale: window.compactUiScale" not in MAIN
 assert "transformOrigin: Item.BottomRight" not in MAIN
 assert "transferPanel.width < 390" in MAIN
-assert "width: Math.min(250, parent.width - 32)" in MAIN
-assert "Math.max(120, Math.min(parent.height - 32, 850))" in MAIN
+assert "transferPanelCollapsed" in MAIN
+assert "property real transferPanelWidth: 250" in MAIN
+assert "property real transferPanelHeight: 850" in MAIN
+assert "function clampTransferPanelWidth(value)" in MAIN
+assert "function clampTransferPanelHeight(value)" in MAIN
+main_compact = " ".join(MAIN.split())
+assert "width: window.clampTransferPanelWidth(window.transferPanelWidth)" in main_compact
+assert "height: window.transferPanelCollapsed ? 56 : window.clampTransferPanelHeight(window.transferPanelHeight)" in main_compact
+for resize_handle in (
+    "transferPanelLeftResizeHandle",
+    "transferPanelRightResizeHandle",
+    "transferPanelTopResizeHandle",
+    "transferPanelBottomResizeHandle",
+):
+    assert resize_handle in MAIN
+assert "cursorShape: Qt.SizeHorCursor" in MAIN
+assert "cursorShape: Qt.SizeVerCursor" in MAIN
 
 shizuku_copy_source = ADB[ADB.index("def copy_via_shizuku_bridge("):]
 assert shizuku_copy_source.index('"/destination/clear-small-saved"') < shizuku_copy_source.index(
