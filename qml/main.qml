@@ -1768,7 +1768,7 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         anchors.rightMargin: 16
         anchors.bottomMargin: 16
-        width: Math.min(460, Math.max(250, parent.width * 0.34))
+        width: Math.min(250, parent.width - 32)
         height: window.transferPanelCollapsed
                ? 56
                : Math.max(120, Math.min(parent.height - 32, 850))
