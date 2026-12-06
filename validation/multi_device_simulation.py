@@ -3473,8 +3473,9 @@ def test_paths_and_ui():
     assert "property real transferPanelWidth: 250" in qml
     assert "function clampTransferPanelWidth(value)" in qml
     assert "function clampTransferPanelHeight(value)" in qml
+    qml_compact = " ".join(qml.split())
     assert "width: window.clampTransferPanelWidth(window.transferPanelWidth)" in qml
-    assert "height: window.clampTransferPanelHeight(window.transferPanelHeight)" in qml
+    assert "height: window.transferPanelCollapsed ? 56 : window.clampTransferPanelHeight(window.transferPanelHeight)" in qml_compact
     for resize_handle in (
         "transferPanelLeftResizeHandle",
         "transferPanelRightResizeHandle",
@@ -3484,7 +3485,6 @@ def test_paths_and_ui():
         assert resize_handle in qml
     assert "cursorShape: Qt.SizeHorCursor" in qml
     assert "cursorShape: Qt.SizeVerCursor" in qml
-    qml_compact = " ".join(qml.split())
     assert 'text: window.transferPanel.width < 390 ? "↕" : window.transferPanelCollapsed ? "تكبير" : "تصغير"' in qml_compact
     assert "transferCompletedBadge" in qml
     assert "onTransferSummaryChanged(summary)" in qml
