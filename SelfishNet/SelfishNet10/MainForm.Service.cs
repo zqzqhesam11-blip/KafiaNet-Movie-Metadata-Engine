@@ -12,6 +12,135 @@ namespace SelfishNet
     public partial class MainForm
     {
         private bool _loadingServiceDeviceState;
+        private readonly Dictionary<string, long[]> _previousTrafficSnapshot =
+            new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase);
+        private DateTime _previousTrafficSnapshotUtc = DateTime.MinValue;
+
+        private string TrafficUsageSnapshotPath
+        {
+            get
+            {
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "KafiaNet", "SelfishNet", "traffic-usage.csv");
+            }
+        }
+
+        private static string FormatTrafficUsage(long bytes)
+        {
+            if (bytes < 0)
+                bytes = 0;
+
+            decimal amount = bytes;
+            const decimal megabyte = 1024m * 1024m;
+            const decimal gigabyte = 1024m * 1024m * 1024m;
+            if (amount >= gigabyte)
+                return (amount / gigabyte).ToString("0.00", CultureInfo.InvariantCulture) + " GB";
+            if (amount >= megabyte)
+                return (amount / megabyte).ToString("0.0", CultureInfo.InvariantCulture) + " MB";
+            return (amount / 1024m).ToString("0", CultureInfo.InvariantCulture) + " KB";
+        }
+
+        private void RefreshTrafficUsageGrid()
+        {
+            if (deviceGrid == null || deviceGrid.IsDisposed || !File.Exists(TrafficUsageSnapshotPath))
+                return;
+
+            try
+            {
+                string[] lines = File.ReadAllLines(TrafficUsageSnapshotPath);
+                Dictionary<string, long[]> current =
+                    new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase);
+                DateTime sampleUtc = DateTime.MinValue;
+
+                foreach (string line in lines)
+                {
+                    if (string.IsNullOrWhiteSpace(line))
+                        continue;
+
+                    int split = line.IndexOf('=');
+                    if (split <= 0)
+                        continue;
+
+                    string key = line.Substring(0, split).Trim();
+                    string value = line.Substring(split + 1).Trim();
+                    if (string.Equals(key, "UpdatedUtc", StringComparison.OrdinalIgnoreCase))
+                    {
+                        DateTime parsedUtc;
+                        if (DateTime.TryParse(value, CultureInfo.InvariantCulture,
+                            DateTimeStyles.RoundtripKind, out parsedUtc))
+                            sampleUtc = parsedUtc.ToUniversalTime();
+                        continue;
+                    }
+
+                    string normalized;
+                    if (!TryNormalizeIpv4(key, out normalized))
+                        continue;
+
+                    string[] counters = value.Split(',');
+                    long downloadBytes;
+                    long uploadBytes;
+                    if (counters.Length != 2 ||
+                        !long.TryParse(counters[0], NumberStyles.None, CultureInfo.InvariantCulture, out downloadBytes) ||
+                        !long.TryParse(counters[1], NumberStyles.None, CultureInfo.InvariantCulture, out uploadBytes))
+                        continue;
+
+                    current[normalized] = new long[] {
+                        Math.Max(0L, downloadBytes), Math.Max(0L, uploadBytes)
+                    };
+                }
+
+                if (sampleUtc == DateTime.MinValue)
+                    return;
+
+                double elapsedSeconds = _previousTrafficSnapshotUtc == DateTime.MinValue
+                    ? 0d
+                    : (sampleUtc - _previousTrafficSnapshotUtc).TotalSeconds;
+                if (elapsedSeconds < 0d || elapsedSeconds > 30d)
+                    elapsedSeconds = 0d;
+
+                foreach (DataGridViewRow row in deviceGrid.Rows)
+                {
+                    if (row.IsNewRow || row.Cells[1].Value == null)
+                        continue;
+
+                    string address = row.Cells[1].Value.ToString();
+                    long[] counters;
+                    if (!current.TryGetValue(address, out counters))
+                        counters = new long[] { 0L, 0L };
+
+                    double downloadKbps = 0d;
+                    double uploadKbps = 0d;
+                    long[] previous;
+                    if (elapsedSeconds > 0d &&
+                        _previousTrafficSnapshot.TryGetValue(address, out previous))
+                    {
+                        long downloadDelta = counters[0] >= previous[0] ? counters[0] - previous[0] : 0L;
+                        long uploadDelta = counters[1] >= previous[1] ? counters[1] - previous[1] : 0L;
+                        downloadKbps = downloadDelta / 1024d / elapsedSeconds;
+                        uploadKbps = uploadDelta / 1024d / elapsedSeconds;
+                    }
+
+                    row.Cells[3].Value = downloadKbps.ToString("0.0", CultureInfo.InvariantCulture);
+                    row.Cells[4].Value = uploadKbps.ToString("0.0", CultureInfo.InvariantCulture);
+                    if (row.Cells.Count > 9)
+                        row.Cells[9].Value = FormatTrafficUsage(counters[0] + counters[1]);
+                }
+
+                _previousTrafficSnapshot.Clear();
+                foreach (KeyValuePair<string, long[]> pair in current)
+                    _previousTrafficSnapshot[pair.Key] = new long[] { pair.Value[0], pair.Value[1] };
+                _previousTrafficSnapshotUtc = sampleUtc;
+            }
+            catch (IOException)
+            {
+                // A concurrent atomic snapshot replacement can briefly make the file unavailable.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // The engine service owns the snapshot; keep the UI responsive if access is restricted.
+            }
+        }
 
         private void LoadDeviceManagementSettings()
         {
