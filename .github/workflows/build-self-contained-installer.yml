@@ -133,7 +133,7 @@ jobs:
             throw "Apktool 3.0.3 SHA-256 mismatch: $apktoolHash"
           }
 
-          # Red Dead policy: Rockstar-supported SoCs use original APK; supported Adreno SoCs use Banners-AIO; all others are rejected.
+          # Red Dead policy: Rockstar-supported SoCs use original APK; supported Adreno SoCs use Banners-AIO; all others are rejected. Bootstrap asset parity is regression-tested.
           $turnipZip = Join-Path $redDeadSupport 'Turnip-v27.0.0-20261205-r4-Banners-AIO.zip'
           $turnipUrl = 'https://github.com/The412Banner/Banners-Turnip/releases/download/v27.0.0-20261205-r4/Turnip-v27.0.0-20261205-r4-Banners-AIO.zip'
           Invoke-WebRequest -Uri $turnipUrl -OutFile $turnipZip -TimeoutSec 180 -Headers @{ 'User-Agent' = 'CNPlayHub RedDead Builder' }
