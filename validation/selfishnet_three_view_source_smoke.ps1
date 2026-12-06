@@ -44,7 +44,10 @@ $required = @(
     @{ Text = 'deviceGrid_CellValidating'; Source = $mainUi },
     @{ Text = 'TrafficUsageSnapshotPath'; Source = $serviceUi },
     @{ Text = 'RefreshTrafficUsageGrid'; Source = $serviceUi },
-    @{ Text = 'ColTotalUsage'; Source = $designer },
+    @{ Text = 'showTotalUsageButton'; Source = $allowlistUi },
+    @{ Text = 'totalUsageGrid'; Source = $allowlistUi },
+    @{ Text = 'RefreshTotalUsageView'; Source = $serviceUi },
+    @{ Text = '_trafficUsageTotals'; Source = $serviceUi },
     @{ Text = 'totalPacketReceivedBytes'; Source = $pc },
     @{ Text = 'totalPacketSentBytes'; Source = $pc },
     @{ Text = 'Interlocked.Add(ref pCFromIP.totalPacketReceivedBytes'; Source = $arp },
@@ -58,7 +61,6 @@ $required = @(
     @{ Text = '_activeDeviceView != 2 && view == 2 && !ConfirmNoInternetPassword()'; Source = $allowlistUi },
     @{ Text = 'NormalizeNoInternetPasswordCandidate'; Source = $security },
     @{ Text = 'UnicodeCategory.Format'; Source = $security },
-    @{ Text = 'ColTotalUsage.DisplayIndex = 3'; Source = $allowlistUi },
     @{ Text = 'VerifyNoInternetPassword'; Source = $security },
     @{ Text = 'noInternetLayoutPanel'; Source = $allowlistUi },
     @{ Text = 'SelfishNetDarkColorTable'; Source = $allowlistUi }
@@ -82,13 +84,17 @@ if ($allowlistUi -notmatch 'ToolStripProfessionalRenderer' -or $allowlistUi -not
 if ($allowlistUi -match '_activeDeviceView == 2\s*&&\s*view != 2') { throw 'No Internet password must not be required when leaving its page.' }
 if ($mainUi -match 'ConfirmNoInternetPassword\(\)') { throw 'The fixed No Internet password leaked into ordinary app exit flow.' }
 if ($mainUi -notmatch 'authorizedExit = ConfirmPassword\("Enter the password to exit KafiaNet SelfishNet"\)') { throw 'Application exit must use its separate unlock credential.' }
-if ($allowlistUi -notmatch 'ColTotalUsage\.DisplayIndex = 3') { throw 'Total Usage is not displayed as the fourth column.' }
+if ($designer -match 'ColTotalUsage|HeaderText = "Total Usage"') { throw 'A Total Usage column remains in the primary device grid.' }
+if ($allowlistUi -match 'ColTotalUsage') { throw 'The Total Usage page must not be implemented as a device-grid column.' }
+if ($allowlistUi -notmatch 'navigation\.Controls\.Add\(showNoInternetButton\)[\s\S]*?navigation\.Controls\.Add\(showTotalUsageButton\)') { throw 'Total Usage is not the fourth navigation page immediately after No Internet.' }
+if ($allowlistUi -notmatch 'showTotalUsageButton = CreateNavigationButton\("Total Usage"') { throw 'The separate Total Usage navigation button is missing.' }
+if ($serviceUi -notmatch 'totalUsageGrid\.Rows\.Add' -or $serviceUi -notmatch 'All devices[\s\S]*?Total:') { throw 'The Total Usage page does not show per-device and network-wide totals.' }
 if ($serviceUi -match 'deviceGrid\.Rows\.Clear\(\)') { throw 'Routine refresh still rebuilds every device row and resets cap/usage cells.' }
 if ($serviceEngine -notmatch 'device\.redirect = true' -or $serviceEngine -notmatch 'forwarding restored') { throw 'Immediate forwarding restoration on Allow is missing.' }
 if ($serviceEngine -notmatch '_arp\.FindMac\(configuration\.GatewayIPv4\)' -or $serviceEngine -notmatch '_nextMacRefreshUtc\.Remove\(address\)') { throw 'Allow does not refresh both the gateway and client ARP mappings.' }
 if ($serviceEngine -notmatch 'NetworkKey=' -or $serviceEngine -notmatch 'LoadPreviousTrafficUsage' -or $serviceEngine -notmatch '_restoredTrafficUsage\[address\]') { throw 'Cumulative device usage is not persisted and restored for the selected network.' }
 if ($arp -notmatch 'pcapredirect\.pcapnet_sendpacket\(numArray\) == 0') { throw 'Traffic totals are not restricted to successfully forwarded packets.' }
-if ($designer -notmatch 'ColTotalUsage' -or $designer -notmatch 'HeaderText = "Total Usage"') { throw 'The Total Usage column is missing from the device table.' }
+if ($designer -notmatch 'this\.ColSpoof\}\);') { throw 'The primary device grid columns were not restored after removing Total Usage.' }
 if ($allowlistUi -notmatch 'RowStyle\(SizeType\.Absolute, 44F\)' -or $allowlistUi -notmatch 'noInternetLayoutPanel\.Controls\.Add\(noInternetDevicesGrid, 0, 1\)') { throw 'No Internet grid does not have a dedicated row below its input bar.' }
 if ($mainUi -notmatch 'EndsWith\("\.local", StringComparison\.OrdinalIgnoreCase\)') { throw 'Trailing .local hostname normalization is missing.' }
 if ($serviceUi -notmatch 'blockFromGrid[\s\S]*?blocked\.Add\(normalized\)') { throw 'Block checkbox value is not added to the Windows service policy.' }
@@ -113,6 +119,6 @@ Write-Host 'PASS: per-device upload/download caps are persisted and enforced by 
 Write-Host 'PASS: DNS and NetBIOS names are normalized without a trailing .local suffix; unknown devices retain their full IPv4 fallback.'
 Write-Host 'PASS: the compact dark UI uses readable toolbar labels and visible button styling.'
 Write-Host 'PASS: bandwidth limits validate whole numbers and are not committed mid-entry.'
-Write-Host 'PASS: cumulative download/upload bytes are written by the forwarding service and displayed as total usage.'
+Write-Host 'PASS: cumulative download/upload bytes are stored and displayed in a dedicated fourth Total Usage page, not an extra device-grid column.'
 Write-Host 'PASS: No Internet has a fixed password gate and a non-overlapping two-row layout.'
 Write-Host 'PASS: Allow clears automatic blocking, immediately restores forwarding, and refreshes ARP identity.'
