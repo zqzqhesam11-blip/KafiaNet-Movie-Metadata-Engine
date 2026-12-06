@@ -1,5 +1,6 @@
 using System;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Threading;
 using SelfishNet;
 
@@ -8,10 +9,12 @@ internal static class SelfishNetConcurrencySmokeTest
     private static void Main()
     {
         VerifyAddCallbackDoesNotHoldListLock();
+        VerifyDuplicateRefreshesHardwareIdentity();
         VerifyRemoveCallbackDoesNotHoldListLock();
         VerifyThrowingCallbackDoesNotLeakListLock();
         VerifyPerDeviceRateLimits();
         Console.WriteLine("PASS: PcList callbacks run outside SyncRoot and callback failures do not leak the lock.");
+        Console.WriteLine("PASS: rediscovery refreshes a device MAC/name without replacing its existing PC state.");
         Console.WriteLine("PASS: independent per-device upload/download token buckets enforce configured caps.");
     }
 
@@ -61,6 +64,50 @@ internal static class SelfishNetConcurrencySmokeTest
         Assert(workerError == null, "Add worker failed: " + workerError);
         callbackEntered.Dispose();
         releaseCallback.Dispose();
+        list.Dispose();
+    }
+
+    private static void VerifyDuplicateRefreshesHardwareIdentity()
+    {
+        PcList list = new PcList();
+        string ipv4 = "192.0.2.14";
+        PC original = NewDevice(ipv4);
+        original.mac = PhysicalAddress.Parse("001122334455");
+        original.name = "Phone.local";
+        Assert(list.addPcToList(original), "The initial device was not added.");
+
+        int callbacks = 0;
+        bool callbackHeldLock = true;
+        list.SetCallBackOnNewPC(delegate(PC updated)
+        {
+            callbacks++;
+            callbackHeldLock = Monitor.IsEntered(list.pclist.SyncRoot);
+            Assert(Object.ReferenceEquals(updated, original),
+                "Rediscovery replaced the existing PC object and lost its service state.");
+        });
+
+        PC rediscovered = NewDevice(ipv4);
+        rediscovered.mac = PhysicalAddress.Parse("AABBCCDDEEFF");
+        rediscovered.name = "Phone";
+        Assert(!list.addPcToList(rediscovered),
+            "A duplicate IP should update the existing record, not add a second row.");
+        Assert(list.pclist.Count == 1, "Rediscovery created a duplicate device row.");
+        Assert(original.mac.Equals(rediscovered.mac),
+            "The current hardware MAC was not refreshed for the existing IPv4 address.");
+        Assert(original.name == "Phone",
+            "The newly resolved device name was not copied to the existing record.");
+        Assert(callbacks == 1 && !callbackHeldLock,
+            "A changed identity must notify consumers once and outside SyncRoot.");
+
+        PC unchanged = NewDevice(ipv4);
+        unchanged.mac = rediscovered.mac;
+        Assert(!list.addPcToList(unchanged),
+            "An unchanged device should not be added again.");
+        Assert(callbacks == 1,
+            "An unchanged rediscovery unexpectedly re-fired the identity callback.");
+        Assert(original.name == "Phone",
+            "An empty reverse-DNS result erased the last known device name.");
+
         list.Dispose();
     }
 
