@@ -44,6 +44,7 @@ namespace SelfishNet
         private DataGridView blockedDevicesGrid;
         private DataGridView noInternetDevicesGrid;
         private TableLayoutPanel noInternetLayoutPanel;
+        private int _activeDeviceView;
 
         private sealed class SelfishNetDarkColorTable : ProfessionalColorTable
         {
@@ -509,6 +510,11 @@ namespace SelfishNet
             if (allowedDevicesPanel == null || blockedDevicesGrid == null || noInternetDevicesGrid == null)
                 return;
 
+            // The No Internet view is closed only after entering its fixed password.
+            if (_activeDeviceView == 2 && view != 2 && !ConfirmNoInternetPassword())
+                return;
+
+            _activeDeviceView = view;
             allowedDevicesPanel.Visible = view == 0;
             blockedDevicesGrid.Visible = view == 1;
             noInternetPanel.Visible = view == 2;
@@ -536,9 +542,6 @@ namespace SelfishNet
 
         private void showNoInternetButton_Click(object sender, EventArgs e)
         {
-            if (!ConfirmNoInternetPassword())
-                return;
-
             ShowDeviceView(2);
         }
 
