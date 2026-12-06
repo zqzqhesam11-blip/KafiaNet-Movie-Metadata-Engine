@@ -236,10 +236,10 @@ def classify_red_dead_device(
             True,
             True,
             "banners_aio_adreno_7xx",
-            "community_adreno_7xx",
-            f"Adreno {gpu_model}: حزمة Banners-AIO تستخدم مسار Adreno 7xx.",
+            "mesa_upstream_adreno_7xx",
+            f"Adreno {gpu_model}: حزمة Banners-AIO تستخدم مسار Mesa Turnip القياسي لعائلة 7xx.",
         )
-    if gpu_model in {810, 812, 825, 829, 830, 840, 845, 850}:
+    if gpu_model in {810, 812, 825, 829, 830, 840}:
         return profile(
             True,
             True,

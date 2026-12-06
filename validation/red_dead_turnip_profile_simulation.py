@@ -171,6 +171,17 @@ def run() -> None:
     expect(adreno830.driver_variant == "banners_aio_adreno_8xx_experimental",
            f"wrong A8xx AIO variant: {adreno830}")
 
+    unsupported_a8xx = classify_red_dead_device(
+        serial="unlisted-a8xx",
+        android_api=35,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="SM8750",
+        gpu_evidence="Adreno 850",
+    )
+    expect(not unsupported_a8xx.eligible and red_dead_install_mode(unsupported_a8xx) == "reject",
+           f"An unlisted A8xx ID must be rejected instead of guessed: {unsupported_a8xx}")
+
     for model in (605, 608, 612):
         profile_6xx = classify_red_dead_device(
             serial=f"mesa-a6xx-{model}",
