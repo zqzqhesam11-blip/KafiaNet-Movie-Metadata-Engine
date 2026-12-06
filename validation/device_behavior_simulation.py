@@ -58,8 +58,8 @@ assert "اسم الهاتف الأصلي لم يتغير" in APP
 assert "scale: window.compactUiScale" not in MAIN
 assert "transformOrigin: Item.BottomRight" not in MAIN
 assert "transferPanel.width < 390" in MAIN
-assert "width: Math.min(460, Math.max(250, parent.width * 0.34))" in MAIN
-assert "Math.min(parent.height * 0.74, 680)" in MAIN
+assert "width: Math.min(250, parent.width - 32)" in MAIN
+assert "Math.max(120, Math.min(parent.height - 32, 850))" in MAIN
 
 shizuku_copy_source = ADB[ADB.index("def copy_via_shizuku_bridge("):]
 assert shizuku_copy_source.index('"/destination/clear-small-saved"') < shizuku_copy_source.index(
