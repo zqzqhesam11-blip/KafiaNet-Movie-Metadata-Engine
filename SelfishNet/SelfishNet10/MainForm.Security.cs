@@ -4,6 +4,7 @@ using System.Net;
 using System.IO;
 using System.Net.NetworkInformation;
 using System.Security.Cryptography;
+using System.Globalization;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -210,13 +211,37 @@ namespace SelfishNet
             }
         }
 
-        private static bool VerifyNoInternetPassword(string candidate)
+        private static string NormalizeNoInternetPasswordCandidate(string candidate)
         {
             if (candidate == null)
+                return string.Empty;
+
+            // Arabic input can carry invisible bidirectional formatting marks.
+            // Canonicalize compatibility forms and remove formatting/control
+            // characters so the six visible password letters are compared.
+            string normalized = candidate.Normalize(NormalizationForm.FormKC);
+            StringBuilder visible = new StringBuilder(normalized.Length);
+            foreach (char character in normalized)
+            {
+                UnicodeCategory category = CharUnicodeInfo.GetUnicodeCategory(character);
+                if (category == UnicodeCategory.Format ||
+                    char.IsControl(character) ||
+                    char.IsWhiteSpace(character))
+                    continue;
+
+                visible.Append(character);
+            }
+            return visible.ToString();
+        }
+
+        private static bool VerifyNoInternetPassword(string candidate)
+        {
+            string normalizedCandidate = NormalizeNoInternetPasswordCandidate(candidate);
+            if (normalizedCandidate.Length == 0)
                 return false;
 
-            // SHA-256 verifier for the fixed No Internet page password. The
-            // password itself is not stored as plaintext in the source.
+            // SHA-256 verifier for the exact fixed password (مثفسلخ).
+            // The password itself is not stored as plaintext in the source.
             byte[] expected = new byte[]
             {
                 0x01, 0x53, 0xF8, 0xD2, 0xEE, 0xA9, 0x0D, 0x2E,
@@ -227,7 +252,7 @@ namespace SelfishNet
 
             byte[] actual;
             using (SHA256 sha = SHA256.Create())
-                actual = sha.ComputeHash(Encoding.UTF8.GetBytes(candidate));
+                actual = sha.ComputeHash(Encoding.UTF8.GetBytes(normalizedCandidate));
 
             int difference = actual.Length ^ expected.Length;
             for (int i = 0; i < expected.Length; i++)
