@@ -248,6 +248,7 @@ namespace SelfishNet
 
                 HashSet<string> blocked = new HashSet<string>(blockedDeviceIPv4, StringComparer.OrdinalIgnoreCase);
                 HashSet<string> permanent = new HashSet<string>(noInternetDeviceIPv4, StringComparer.OrdinalIgnoreCase);
+                HashSet<string> allowed = new HashSet<string>(allowedDeviceIPv4, StringComparer.OrdinalIgnoreCase);
                 blocked.UnionWith(permanent);
 
                 // Keep the original "do not spoof" exceptions without mixing them
@@ -273,6 +274,20 @@ namespace SelfishNet
                             string.Equals(normalized, gatewayAddress, StringComparison.Ordinal))
                             continue;
 
+                        // The real Block checkbox (column 7) is part of the
+                        // service policy, not merely a local PC.redirect flag.
+                        bool blockFromGrid = node.Cells[7].Value != null &&
+                            Convert.ToBoolean(node.Cells[7].Value);
+                        if (blockFromGrid)
+                        {
+                            blocked.Add(normalized);
+                            allowed.Remove(normalized);
+                        }
+                        else if (!permanent.Contains(normalized))
+                        {
+                            blocked.Remove(normalized);
+                        }
+
                         int downloadKbps = GetRateLimitKbps(node.Cells[5].Value);
                         int uploadKbps = GetRateLimitKbps(node.Cells[6].Value);
                         if (downloadKbps == 0 && uploadKbps == 0)
@@ -287,7 +302,6 @@ namespace SelfishNet
                     }
                 }
 
-                HashSet<string> allowed = new HashSet<string>(allowedDeviceIPv4, StringComparer.OrdinalIgnoreCase);
                 List<string> blockedSorted = new List<string>(blocked);
                 List<string> permanentSorted = new List<string>(permanent);
                 List<string> allowedSorted = new List<string>(allowed);
