@@ -81,7 +81,7 @@ def test_unsupported_device_is_rejected_before_apk_pull():
     success, message = engine.finished.values[0]
     if success:
         raise AssertionError("An unsupported phone was reported as successfully installed.")
-    if "غير مدعوم" not in message:
+    if "فحص التوافق الآمن" not in message:
         raise AssertionError(f"Unsupported-device refusal was not reported: {message}")
     if engine.calls:
         raise AssertionError(f"Unsupported device performed ADB staging/push: {engine.calls!r}")
