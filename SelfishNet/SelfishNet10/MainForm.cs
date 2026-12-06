@@ -689,6 +689,8 @@ namespace SelfishNet
             this.toolStripButton2.Checked = true;
             this.toolStripButton2.Enabled = false;
             this.timerSpoof.Stop();
+            // Stop disables the UI traffic sampler; restart it whenever enforcement is enabled.
+            this.timer1.Start();
             this.timerDiscovery.Start();
             UpdateAllowlistStatus();
         }
