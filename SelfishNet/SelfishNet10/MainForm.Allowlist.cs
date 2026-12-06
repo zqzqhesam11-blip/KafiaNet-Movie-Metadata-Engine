@@ -43,6 +43,23 @@ namespace SelfishNet
         private Button addNoInternetIpButton;
         private DataGridView blockedDevicesGrid;
         private DataGridView noInternetDevicesGrid;
+        private TableLayoutPanel noInternetLayoutPanel;
+
+        private sealed class SelfishNetDarkColorTable : ProfessionalColorTable
+        {
+            public override Color ToolStripGradientBegin { get { return Color.FromArgb(17, 27, 42); } }
+            public override Color ToolStripGradientMiddle { get { return Color.FromArgb(17, 27, 42); } }
+            public override Color ToolStripGradientEnd { get { return Color.FromArgb(17, 27, 42); } }
+            public override Color ToolStripBorder { get { return Color.FromArgb(48, 67, 89); } }
+            public override Color ButtonSelectedGradientBegin { get { return Color.FromArgb(48, 75, 101); } }
+            public override Color ButtonSelectedGradientMiddle { get { return Color.FromArgb(42, 67, 92); } }
+            public override Color ButtonSelectedGradientEnd { get { return Color.FromArgb(35, 58, 82); } }
+            public override Color ButtonPressedGradientBegin { get { return Color.FromArgb(26, 111, 157); } }
+            public override Color ButtonPressedGradientMiddle { get { return Color.FromArgb(24, 99, 143); } }
+            public override Color ButtonPressedGradientEnd { get { return Color.FromArgb(22, 87, 129); } }
+            public override Color SeparatorDark { get { return Color.FromArgb(51, 69, 90); } }
+            public override Color SeparatorLight { get { return Color.FromArgb(51, 69, 90); } }
+        }
 
         // This UI now uses explicit per-device Block actions. Legacy manual IPv4
         // allowlist controls remain hidden only to preserve old settings-file compatibility.
@@ -197,11 +214,18 @@ namespace SelfishNet
             this.deviceGrid.Columns[0].MinimumWidth = 132;
             this.deviceGrid.Columns[1].MinimumWidth = 106;
             this.deviceGrid.Columns[2].MinimumWidth = 110;
+            this.deviceGrid.Columns[3].FillWeight = 68F;
+            this.deviceGrid.Columns[4].FillWeight = 68F;
+            this.deviceGrid.Columns[5].MinimumWidth = 66;
+            this.deviceGrid.Columns[6].MinimumWidth = 66;
             this.ColBlock.Visible = true;
             this.ColBlock.HeaderText = "Block";
             this.ColBlock.MinimumWidth = 54;
             this.ColBlock.FillWeight = 48;
             this.ColBlock.FlatStyle = FlatStyle.Flat;
+            this.ColTotalUsage.Visible = true;
+            this.ColTotalUsage.DisplayIndex = 5;
+            this.ColTotalUsage.FillWeight = 66F;
             this.ColSpoof.Visible = false;
             StyleModernGrid(this.deviceGrid);
 
@@ -249,9 +273,23 @@ namespace SelfishNet
             noInternetEntry.Controls.Add(noInternetIpTextBox);
             noInternetEntry.Controls.Add(addNoInternetIpButton);
             noInternetInputPanel.Controls.Add(noInternetEntry);
-            noInternetPanel.Controls.Add(noInternetDevicesGrid);
-            noInternetPanel.Controls.Add(noInternetInputPanel);
-            noInternetInputPanel.BringToFront();
+            // Use two explicit layout rows instead of overlapping Dock=Fill and
+            // Dock=Top controls. This prevents the input strip from covering the
+            // first No Internet devices when the form is compact.
+            noInternetLayoutPanel = new TableLayoutPanel();
+            noInternetLayoutPanel.Dock = DockStyle.Fill;
+            noInternetLayoutPanel.Margin = Padding.Empty;
+            noInternetLayoutPanel.Padding = Padding.Empty;
+            noInternetLayoutPanel.ColumnCount = 1;
+            noInternetLayoutPanel.RowCount = 2;
+            noInternetLayoutPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            noInternetLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));
+            noInternetLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            noInternetInputPanel.Dock = DockStyle.Fill;
+            noInternetDevicesGrid.Dock = DockStyle.Fill;
+            noInternetLayoutPanel.Controls.Add(noInternetInputPanel, 0, 0);
+            noInternetLayoutPanel.Controls.Add(noInternetDevicesGrid, 0, 1);
+            noInternetPanel.Controls.Add(noInternetLayoutPanel);
 
             deviceViewsPanel = new Panel();
             deviceViewsPanel.Dock = DockStyle.Fill;
@@ -297,8 +335,41 @@ namespace SelfishNet
             this.toolStrip1.BackColor = Color.FromArgb(17, 27, 42);
             this.toolStrip1.ForeColor = Color.FromArgb(225, 235, 245);
             this.toolStrip1.GripStyle = ToolStripGripStyle.Hidden;
+            this.toolStrip1.Renderer = new ToolStripProfessionalRenderer(new SelfishNetDarkColorTable());
+            this.toolStrip1.ImageScalingSize = new Size(18, 18);
+            StyleToolStripButtons();
             this.StartPosition = FormStartPosition.CenterScreen;
             ShowDeviceView(0);
+        }
+
+        private void StyleToolStripButtons()
+        {
+            this.toolStrip1.BackColor = Color.FromArgb(17, 27, 42);
+            this.toolStrip1.ForeColor = Color.FromArgb(240, 247, 253);
+            foreach (ToolStripItem item in this.toolStrip1.Items)
+            {
+                ToolStripButton button = item as ToolStripButton;
+                if (button == null)
+                    continue;
+
+                button.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
+                button.TextImageRelation = TextImageRelation.ImageBeforeText;
+                button.ImageAlign = ContentAlignment.MiddleLeft;
+                button.TextAlign = ContentAlignment.MiddleCenter;
+                button.AutoSize = false;
+                button.Size = new Size(112, 35);
+                button.Margin = new Padding(3, 1, 3, 1);
+                button.Padding = new Padding(7, 2, 7, 2);
+                button.Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+                button.ForeColor = Color.FromArgb(240, 247, 253);
+                button.BackColor = Color.FromArgb(36, 56, 78);
+                button.ToolTipText = button.Text;
+            }
+
+            toolStripButton1.Text = "Scan";
+            toolStripButton2.Text = "Start";
+            toolStripButton3.Text = "Stop";
+            toolStripButton4.Text = "Help";
         }
 
         private Button CreateNavigationButton(string text, int width)
@@ -343,6 +414,19 @@ namespace SelfishNet
             grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(19, 30, 45);
             grid.AlternatingRowsDefaultCellStyle.ForeColor = Color.FromArgb(220, 231, 242);
             grid.RowTemplate.Height = 27;
+            foreach (DataGridViewColumn column in grid.Columns)
+            {
+                DataGridViewButtonColumn buttonColumn = column as DataGridViewButtonColumn;
+                if (buttonColumn == null)
+                    continue;
+
+                buttonColumn.FlatStyle = FlatStyle.Flat;
+                buttonColumn.DefaultCellStyle.BackColor = Color.FromArgb(37, 75, 103);
+                buttonColumn.DefaultCellStyle.ForeColor = Color.FromArgb(247, 251, 255);
+                buttonColumn.DefaultCellStyle.SelectionBackColor = Color.FromArgb(26, 111, 157);
+                buttonColumn.DefaultCellStyle.SelectionForeColor = Color.White;
+                buttonColumn.DefaultCellStyle.Font = new Font("Segoe UI", 8F, FontStyle.Bold);
+            }
         }
 
         private DataGridView CreateManagedDevicesGrid(bool permanentList)
@@ -431,7 +515,16 @@ namespace SelfishNet
             Control active = view == 0
                 ? (Control)allowedDevicesPanel
                 : view == 1 ? (Control)blockedDevicesGrid : (Control)noInternetPanel;
+            active.Dock = DockStyle.Fill;
+            active.Visible = true;
             active.BringToFront();
+            if (view == 2)
+            {
+                noInternetLayoutPanel.Dock = DockStyle.Fill;
+                noInternetLayoutPanel.PerformLayout();
+                noInternetDevicesGrid.PerformLayout();
+            }
+            deviceViewsPanel.PerformLayout();
             RefreshDeviceViews();
         }
 
