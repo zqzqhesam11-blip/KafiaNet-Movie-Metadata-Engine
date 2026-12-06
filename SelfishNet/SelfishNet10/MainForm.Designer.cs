@@ -34,7 +34,6 @@ namespace SelfishNet
 
 		private DataGridViewCheckBoxColumn ColSpoof;
 
-		private DataGridViewTextBoxColumn ColTotalUsage;
 
 		private System.Windows.Forms.Timer timerDiscovery;
 
@@ -120,7 +119,6 @@ namespace SelfishNet
             this.ColUploadCap = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.ColBlock = new System.Windows.Forms.DataGridViewCheckBoxColumn();
             this.ColSpoof = new System.Windows.Forms.DataGridViewCheckBoxColumn();
-            this.ColTotalUsage = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.ContextMenuViews = new System.Windows.Forms.ContextMenuStrip(this.components);
             this.ViewMenuIP = new System.Windows.Forms.ToolStripMenuItem();
             this.ViewMenuMAC = new System.Windows.Forms.ToolStripMenuItem();
@@ -228,7 +226,7 @@ namespace SelfishNet
             this.ColUploadCap,
             this.ColBlock,
             this.ColSpoof,
-            this.ColTotalUsage});
+            this.ColSpoof});
             this.deviceGrid.ContextMenuStrip = this.ContextMenuViews;
             this.deviceGrid.Dock = System.Windows.Forms.DockStyle.Fill;
             this.deviceGrid.EditMode = System.Windows.Forms.DataGridViewEditMode.EditOnEnter;
@@ -338,16 +336,6 @@ namespace SelfishNet
             this.ColSpoof.Resizable = System.Windows.Forms.DataGridViewTriState.True;
             this.ColSpoof.TrueValue = true;
             this.ColSpoof.Visible = false;
-            // 
-            // ColTotalUsage
-            // 
-            this.ColTotalUsage.AutoSizeMode = System.Windows.Forms.DataGridViewAutoSizeColumnMode.Fill;
-            this.ColTotalUsage.FillWeight = 64F;
-            this.ColTotalUsage.HeaderText = "Total Usage";
-            this.ColTotalUsage.MinimumWidth = 62;
-            this.ColTotalUsage.Name = "ColTotalUsage";
-            this.ColTotalUsage.ReadOnly = true;
-            this.ColTotalUsage.SortMode = System.Windows.Forms.DataGridViewColumnSortMode.NotSortable;
             // 
             // ContextMenuViews
             // 
