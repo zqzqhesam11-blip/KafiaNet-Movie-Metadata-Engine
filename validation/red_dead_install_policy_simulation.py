@@ -1,0 +1,134 @@
+"""Regression tests for the Red Dead install gate and no-original-fallback rule."""
+from __future__ import annotations
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from engine import red_dead_shizuku_install as installer
+from engine import red_dead_turnip_patcher as patcher
+from engine.red_dead_turnip_profile import (
+    RED_DEAD_PACKAGE,
+    TURNIP_STANDARD_RELEASE,
+    classify_red_dead_device,
+)
+
+
+class Signal:
+    def __init__(self):
+        self.values = []
+
+    def emit(self, *args):
+        self.values.append(args)
+
+
+class FakeEngine:
+    def __init__(self):
+        self._cancel_event = Event()
+        self.statusChanged = Signal()
+        self.finished = Signal()
+        self.calls = []
+        self.cleaned = []
+
+    def _run(self, *args, **kwargs):
+        self.calls.append(("run", args, kwargs))
+        raise AssertionError("Unsupported device reached ADB staging.")
+
+    def _run_install_command(self, *args, **kwargs):
+        self.calls.append(("push", args, kwargs))
+        raise AssertionError("Unsupported device reached ADB push.")
+
+    def cleanup_shizuku_bridge(self, device):
+        self.cleaned.append(device)
+
+
+def test_unsupported_device_is_rejected_before_apk_pull():
+    unsupported = classify_red_dead_device(
+        serial="note8",
+        model="SM-N950U",
+        android_api=33,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="Qualcomm MSM8998",
+        gpu_evidence="Adreno 540",
+    )
+    engine = FakeEngine()
+    with patch.object(installer, "probe_red_dead_device", return_value=unsupported), \
+         patch.object(installer, "pull_installed_red_dead_apks",
+                      side_effect=AssertionError("Unsupported device must be rejected before APK pull.")):
+        installer.run_red_dead_shizuku_install(
+            engine=engine,
+            device="NOTE8-SERIAL",
+            apk_path="@installed",
+            install_type="red_dead",
+            package_name=RED_DEAD_PACKAGE,
+            install_id="a" * 24,
+            port=1234,
+            token="test-token",
+        )
+
+    if len(engine.finished.values) != 1:
+        raise AssertionError(f"Expected one completion signal, got {engine.finished.values!r}")
+    success, message = engine.finished.values[0]
+    if success:
+        raise AssertionError("An unsupported phone was reported as successfully installed.")
+    if "غير مدعوم" not in message:
+        raise AssertionError(f"Unsupported-device refusal was not reported: {message}")
+    if engine.calls:
+        raise AssertionError(f"Unsupported device performed ADB staging/push: {engine.calls!r}")
+    if engine.cleaned != ["NOTE8-SERIAL"]:
+        raise AssertionError(f"Shizuku cleanup was not preserved: {engine.cleaned!r}")
+
+
+def test_turnip_patch_failure_never_returns_original_apk():
+    with TemporaryDirectory(prefix="red_dead_no_vulkan_test_") as raw:
+        root = Path(raw)
+        source = root / "input.apk"
+        source.write_bytes(b"synthetic")
+        workspace = root / "workspace"
+        fake_validation = SimpleNamespace(
+            release_tag=TURNIP_STANDARD_RELEASE["tag"],
+            sha256=TURNIP_STANDARD_RELEASE["sha256"],
+        )
+        fake_apk = SimpleNamespace(archive_name="base.apk", local_path=source, is_base=True)
+        supported = classify_red_dead_device(
+            serial="note10",
+            model="SM-N975U",
+            android_api=31,
+            primary_abi="arm64-v8a",
+            supported_abis=("arm64-v8a",),
+            soc_model="SM8150",
+            gpu_evidence="Adreno 640",
+        )
+
+        with patch.object(patcher, "_tools", return_value={}), \
+             patch.object(patcher, "_require_tools", return_value=None), \
+             patch.object(patcher, "validate_turnip_standard_archive", return_value=fake_validation), \
+             patch.object(patcher, "_extract_install_set", return_value=([fake_apk], [])), \
+             patch.object(patcher, "_validate_apk", return_value=None), \
+             patch.object(patcher, "_package_name", return_value=RED_DEAD_PACKAGE), \
+             patch.object(patcher, "_hash_file", return_value="b" * 64), \
+             patch.object(patcher, "_has_vulkan_linkage", return_value=(False, ())), \
+             patch.object(patcher, "_run",
+                          side_effect=AssertionError("No APK build command should run without Vulkan evidence.")):
+            try:
+                patcher.prepare_red_dead_turnip_install_set(source, workspace, supported)
+            except RuntimeError as exc:
+                if "no verified Vulkan linkage" not in str(exc):
+                    raise AssertionError(f"Unexpected patch rejection reason: {exc}") from exc
+            else:
+                raise AssertionError("Turnip patcher returned an original APK install set without Vulkan evidence.")
+
+
+def run():
+    test_unsupported_device_is_rejected_before_apk_pull()
+    test_turnip_patch_failure_never_returns_original_apk()
+    print("RED_DEAD_INSTALL_POLICY_SIMULATION: PASS")
+    print("Unsupported GPU rejected before installed-APK pull/staging: PASS")
+    print("Vulkan patch failure cannot fall back to original APK: PASS")
+
+
+if __name__ == "__main__":
+    run()

@@ -18,9 +18,8 @@ from pathlib import Path, PurePosixPath
 
 from engine.red_dead_turnip_profile import (
     RED_DEAD_PACKAGE,
-    is_rockstar_officially_supported_qualcomm_soc,
-    has_verified_qualcomm_soc,
     probe_red_dead_device,
+    red_dead_install_mode,
 )
 from engine.red_dead_turnip_patcher import prepare_red_dead_turnip_install_set
 from engine.red_dead_pc_workspace import (
@@ -264,6 +263,27 @@ def run_red_dead_shizuku_install(
         if not re.fullmatch(r"[a-fA-F0-9]{24}", str(install_id or "")):
             raise ValueError("Invalid Red Dead install session id.")
 
+        # Inspect compatibility before pulling an installed APK or staging/pushing files.
+        profile = probe_red_dead_device(engine, str(device))
+        install_mode = red_dead_install_mode(profile)
+        if install_mode == "reject":
+            raise RuntimeError(
+                "تم رفض تثبيت Red Dead: الهاتف غير مدعوم من قائمة Rockstar الرسمية "
+                "ولا من ملفات Mesa/Turnip المتاحة. "
+                + profile.reason
+            )
+
+        if install_mode == "original":
+            engine.statusChanged.emit(
+                "الشريحة مدعومة رسميًا من Rockstar؛ سيُثبت APK الأصلي فقط دون تعديل Turnip."
+            )
+        else:
+            engine.statusChanged.emit(
+                "تم تأكيد توافق Adreno مع وصفة Turnip المناسبة: "
+                + str(profile.driver_variant)
+                + "؛ سيُبنى APK المعدّل على الكمبيوتر."
+            )
+
         work_root = Path(temporary.name)
         source_path = str(apk_path or "").strip()
         if not source_path or source_path.casefold() in ("installed", "@installed"):
@@ -283,55 +303,24 @@ def run_red_dead_shizuku_install(
                 f"({pulled.total_bytes} bytes) دون لمس بيانات اللعبة."
             )
 
-        profile = probe_red_dead_device(engine, str(device))
-        officially_supported = is_rockstar_officially_supported_qualcomm_soc(
-            profile.soc_model
-        )
-        verified_soc = has_verified_qualcomm_soc(profile.soc_model)
-        should_patch = (
-            profile.eligible
-            and profile.auto_select_driver
-            and verified_soc
-            and not officially_supported
-        )
-
-        if should_patch:
-            engine.statusChanged.emit(
-                "تم تأكيد مرشح Adreno غير الموجود في قائمة Rockstar الرسمية؛ "
-                "جاري فحص Vulkan وبناء نسخة Red Dead على الكمبيوتر..."
-            )
+        if install_mode == "turnip":
             patch_set = prepare_red_dead_turnip_install_set(
                 source_path,
                 work_root / "red_dead_pc_patch",
                 profile,
             )
-            apk_paths = [Path(item) for item in patch_set.apk_paths]
-            obb_files = [(name, Path(path)) for name, path in patch_set.obb_files]
-            if patch_set.patched:
-                engine.statusChanged.emit(
-                    "اكتمل بناء Red Dead المعدّلة وتوقيع base/splits على الكمبيوتر؛ "
-                    "جاري تجهيزها للإرسال إلى الهاتف..."
-                )
-            else:
-                engine.statusChanged.emit(
-                    "لم يثبت فحص APK استخدام Vulkan؛ سيُثبت ملف Red Dead الأصلي دون تعديل Turnip. "
+            if not patch_set.patched:
+                raise RuntimeError(
+                    "فشل التحقق من تعديل Turnip؛ تم إيقاف التثبيت دون الرجوع إلى APK الأصلية. "
                     + patch_set.reason
                 )
+            apk_paths = [Path(item) for item in patch_set.apk_paths]
+            obb_files = [(name, Path(path)) for name, path in patch_set.obb_files]
+            engine.statusChanged.emit(
+                "اكتمل بناء Red Dead المعدّلة وتوقيع base/splits والتحقق منها على الكمبيوتر؛ "
+                "جاري تجهيزها للإرسال إلى الهاتف..."
+            )
         else:
-            if officially_supported:
-                engine.statusChanged.emit(
-                    "الجهاز ضمن قائمة شرائح Qualcomm المدعومة رسميًا من Rockstar؛ "
-                    "سيُثبت APK الأصلي دون أي تعديل."
-                )
-            elif profile.eligible and not verified_soc:
-                engine.statusChanged.emit(
-                    "تعذر تأكيد رقم شريحة Qualcomm SM من الهاتف؛ "
-                    "سيبقى APK الأصلي دون تعديل ولن نخمن توافق Turnip."
-                )
-            else:
-                engine.statusChanged.emit(
-                    "الجهاز لا يطابق ملف Turnip القياسي المؤهل؛ سيُثبت APK الأصلي دون تعديل."
-                )
             source_candidate = Path(source_path).expanduser()
             if source_candidate.is_dir():
                 apk_paths = [

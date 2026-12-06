@@ -13,6 +13,7 @@ on:
       - feature/app-folder-access-hardening-20261201
       - feature/legacy-adb-wifi-usb-one-time-20261202
       - feature/red-dead-turnip-pc-pipeline-20261204
+      - fix/red-dead-device-policy-turnip-aio-20261207
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -133,12 +134,12 @@ jobs:
           }
 
           # Pinned community Mesa/Turnip release; not represented as an official Mesa binary.
-          $turnipZip = Join-Path $redDeadSupport 'Turnip-v27.0.0-20261204-r2.zip'
-          $turnipUrl = 'https://github.com/The412Banner/Banners-Turnip/releases/download/v27.0.0-20261204-r2/Turnip-v27.0.0-20261204-r2.zip'
+          $turnipZip = Join-Path $redDeadSupport 'Turnip-v27.0.0-20261205-r4-Banners-AIO.zip'
+          $turnipUrl = 'https://github.com/The412Banner/Banners-Turnip/releases/download/v27.0.0-20261205-r4/Turnip-v27.0.0-20261205-r4-Banners-AIO.zip'
           Invoke-WebRequest -Uri $turnipUrl -OutFile $turnipZip -TimeoutSec 180 -Headers @{ 'User-Agent' = 'CNPlayHub RedDead Builder' }
           $turnipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $turnipZip).Hash.ToLowerInvariant()
-          if ($turnipHash -ne '1999d39d21f9ff09ebe398eb4ada8479a0ae38f73e9df2d68e54b8645d751359') {
-            throw "Pinned Turnip ZIP SHA-256 mismatch: $turnipHash"
+          if ($turnipHash -ne 'a6a500fc658b8e38187f0c258b04443e12a3d7fb15cdfb58dc5edf50b886fe85') {
+            throw "Pinned Banners-AIO ZIP SHA-256 mismatch: $turnipHash"
           }
 
           # A JDK17 jlink runtime travels with the app; no system Java install is required.
@@ -268,6 +269,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead-only Shizuku install simulation failed.' }
           python validation\red_dead_turnip_profile_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead Turnip profile / archive validation simulation failed.' }
+          python validation\red_dead_install_policy_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead unsupported-device rejection / no-fallback simulation failed.' }
           python validation\red_dead_pc_workspace_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC workspace acquisition simulation failed.' }
           python validation\red_dead_turnip_patcher_simulation.py
@@ -827,7 +830,7 @@ jobs:
             Set-Content -LiteralPath 'installer\SHA256SUMS.txt' -Encoding ascii
 
       - name: Upload Red Dead feature branch Windows installer artifact
-        if: github.ref == 'refs/heads/feature/red-dead-turnip-pc-pipeline-20261204'
+        if: github.ref == 'refs/heads/fix/red-dead-device-policy-turnip-aio-20261207'
         uses: actions/upload-artifact@v4
         with:
           name: CN-PlayHub-Windows-RedDead-${{ github.sha }}
@@ -848,7 +851,7 @@ jobs:
           # This avoids replacing same-name assets on an old release, which has
           # repeatedly triggered HTTP 500 from GitHub's release-asset API.
           $shortSha = $env:GITHUB_SHA.Substring(0, 12)
-          $isRedDeadFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/red-dead-turnip-pc-pipeline-20261204'
+          $isRedDeadFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/fix/red-dead-device-policy-turnip-aio-20261207'
           $prereleaseValue = $isRedDeadFeatureBranch.ToString().ToLowerInvariant()
           $makeLatestValue = if ($isRedDeadFeatureBranch) { 'false' } else { 'true' }
           $tag = "cn-playhub-windows-$shortSha-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"

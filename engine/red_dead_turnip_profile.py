@@ -19,27 +19,37 @@ from typing import Any
 
 RED_DEAD_PACKAGE = "com.netflix.NGP.Kamo"
 
-# Pinned, reproducible community build.  This is not an official Mesa release.
-TURNIP_STANDARD_RELEASE = {
+# One Android/AdrenoTools archive with per-family recipes. This is a community
+# Banners-Turnip build based on Mesa main, not an official Mesa release binary.
+TURNIP_ANDROID_RELEASE = {
     "repository": "The412Banner/Banners-Turnip",
-    "tag": "v27.0.0-20261204-r2",
-    "asset": "Turnip-v27.0.0-20261204-r2.zip",
-    "sha256": "1999d39d21f9ff09ebe398eb4ada8479a0ae38f73e9df2d68e54b8645d751359",
+    "tag": "v27.0.0-20261205-r4",
+    "asset": "Turnip-v27.0.0-20261205-r4-Banners-AIO.zip",
+    "sha256": "a6a500fc658b8e38187f0c258b04443e12a3d7fb15cdfb58dc5edf50b886fe85",
     "library": "libvulkan_freedreno.so",
     "vendor": "Mesa",
-    "minimum_android_api": 28,
-    "release_note": "Automated Mesa-main build; CI checked, not device tested.",
+    "minimum_android_api": 29,
+    "release_note": "Community Banners-AIO based on Mesa main; CI checked, runtime compatibility is device-dependent.",
 }
+# Backward-compatible name retained for existing validation/import sites.
+TURNIP_STANDARD_RELEASE = TURNIP_ANDROID_RELEASE
 
 # Only map SoC identifiers whose Adreno model is corroborated by the
 # referenced device-profile data.  Unknown SoCs remain unknown; no guessing.
 SOC_TO_ADRENO = {
-    "SM8150": 640,  # Snapdragon 855 family
-    "SM8250": 650,  # Snapdragon 865 family
-    "SM8350": 660,  # Snapdragon 888 family
-    "SM8450": 730,  # Snapdragon 8 Gen 1
-    "SM8475": 730,  # Snapdragon 8+ Gen 1
-    "SM8550": 740,  # Snapdragon 8 Gen 2
+    # Qualcomm SoC IDs whose Adreno mapping is known.
+    "MSM8998": 540,  # Snapdragon 835 / Note8 Snapdragon
+    "SDM845": 630,   # Snapdragon 845
+    "SM4250": 610,   # Snapdragon 460
+    "SM6115": 610,   # Snapdragon 662
+    "SM6125": 610,   # Snapdragon 665
+    "SM6225": 610,   # Snapdragon 680
+    "SM8150": 640,   # Snapdragon 855 family
+    "SM8250": 650,   # Snapdragon 865 family
+    "SM8350": 660,   # Snapdragon 888 family
+    "SM8450": 730,   # Snapdragon 8 Gen 1
+    "SM8475": 730,   # Snapdragon 8+ Gen 1
+    "SM8550": 740,   # Snapdragon 8 Gen 2
     "SM8635": 735,
     "SM8650": 750,  # Snapdragon 8 Gen 3
     "SM8735": 825,  # Snapdragon 8s Gen 4 family
@@ -48,7 +58,8 @@ SOC_TO_ADRENO = {
 }
 
 _GPU_PATTERN = re.compile(r"(?i)\badreno(?:\s*\(tm\))?[\s_-]*(\d{3})\b")
-_SOC_PATTERN = re.compile(r"(?i)\b(SM\d{4})\b")
+_QUALCOMM_SOC_PATTERN = re.compile(r"(?i)\b(SM\d{4,5}|SDM\d{3,4}|MSM\d{4,5})\b")
+_SOC_PATTERN = re.compile(r"(?i)\b(SM\d{4,5}|SDM\d{3,4}|MSM\d{4,5}|MT\d{4,5}[A-Z]?)\b")
 _NON_ADRENO_MARKERS = (
     "mali",
     "powervr",
@@ -120,7 +131,7 @@ def _parse_adreno(gpu_evidence: str, soc_model: str) -> int | None:
     match = _GPU_PATTERN.search(evidence)
     if match:
         return int(match.group(1))
-    soc_match = _SOC_PATTERN.search(_clean(soc_model))
+    soc_match = _QUALCOMM_SOC_PATTERN.search(_clean(soc_model))
     if not soc_match:
         return None
     return SOC_TO_ADRENO.get(soc_match.group(1).upper())
@@ -180,70 +191,103 @@ def classify_red_dead_device(
         )
 
     if android_api is None:
-        return profile(False, False, None, "unknown", "تعذر قراءة إصدار Android؛ لن يتم اختيار تعريف تلقائيًا.")
+        return profile(False, False, None, "unknown", "تعذر قراءة إصدار Android؛ لن يتم تثبيت اللعبة على جهاز مجهول التوافق.")
     if android_api < 29:
-        return profile(False, False, None, "unsupported_android", "Bootstrap الفعلي يستخدم instantiateClassLoader المتاح من Android 10/API 29؛ لن يتم تعديل APK على API أقدم.")
+        return profile(False, False, None, "unsupported_android", "تعديل Red Dead يحتاج Android 10/API 29 أو أحدث.")
     if "arm64-v8a" not in abi_values:
-        return profile(False, False, None, "unsupported_abi", "الجهاز لا يعلن دعم ABI arm64-v8a.")
+        return profile(False, False, None, "unsupported_abi", "الجهاز لا يعلن دعم ARM64؛ لا يمكن استخدام حزمة Turnip.")
     if gpu_model is None:
-        return profile(False, False, None, "unsupported_or_unknown_gpu", "لم يتم تأكيد GPU من Adreno؛ لن نخمن تعريفًا.")
-    if 600 <= gpu_model <= 699:
+        return profile(False, False, None, "unsupported_or_unknown_gpu", "لم يتم تأكيد معالج Adreno؛ الأجهزة ذات Mali/PowerVR أو GPU مجهول لا تحصل على تعديل Turnip.")
+    if gpu_model in {605, 608, 612}:
+        return profile(False, False, None, "mesa_gpu_not_confirmed", f"Adreno {gpu_model} مدرج كطراز يحتاج تحققًا إضافيًا؛ لن يتم تثبيته تلقائيًا.")
+    if 610 <= gpu_model <= 699:
         return profile(
             True,
             True,
-            "standard",
+            "banners_aio_adreno_6xx",
             "mesa_upstream_adreno_6xx",
-            "مرشح لتعريف Turnip القياسي لعائلة Adreno 6xx؛ يلزم اختبار Red Dead على الجهاز.",
+            f"Adreno {gpu_model}: حزمة Banners-AIO تستخدم مسار Adreno 6xx القياسي.",
         )
     if gpu_model in (710, 720, 722):
         return profile(
             True,
-            False,
-            "710-720-Test",
+            True,
+            "banners_aio_adreno_710_720_722_experimental",
             "community_experimental",
-            "يوجد بناء مجتمعي تجريبي لهذا الطراز، لكنه غير مؤهل للاختيار التلقائي.",
+            f"Adreno {gpu_model}: حزمة Banners-AIO تحتوي إعدادات المجتمع التجريبية الخاصة بهذا الطراز.",
         )
     if 700 <= gpu_model <= 799:
         return profile(
             True,
             True,
-            "standard",
+            "banners_aio_adreno_7xx",
             "community_adreno_7xx",
-            "مرشح لتعريف المجتمع القياسي لعائلة Adreno 7xx؛ هذا ليس تأكيد دعم upstream لكل طراز.",
+            f"Adreno {gpu_model}: حزمة Banners-AIO تستخدم مسار Adreno 7xx.",
         )
-    if 800 <= gpu_model <= 899:
+    if gpu_model in {810, 812, 825, 829, 830, 840, 845, 850}:
         return profile(
             True,
-            False,
-            "A8xx",
+            True,
+            "banners_aio_adreno_8xx_experimental",
             "community_experimental",
-            "تعريف A8xx تجريبي؛ لن يختاره التطبيق تلقائيًا قبل اختبار هذا الطراز.",
+            f"Adreno {gpu_model}: حزمة Banners-AIO تحتوي مسار Adreno 8xx التجريبي.",
         )
     return profile(
         False,
         False,
         None,
         "unsupported_gpu_generation",
-        f"Adreno {gpu_model} خارج عائلات Turnip المعتمدة في كتالوج هذا المسار.",
+        f"Adreno {gpu_model} غير موجود ضمن عائلات/طرازات Banners-AIO المحددة في هذا الإصدار.",
     )
 
 
-# Rockstar's published Android support list (support article last updated 2025-12-04).
-# This is only used to avoid unnecessary APK modification on listed chipsets;
-# it is not a compatibility guarantee for every device using the chipset.
+
+# Rockstar's official Android chipset list (support article last updated 2025-12-04).
 ROCKSTAR_SUPPORTED_QUALCOMM_SOCS = frozenset({
     "SM8350", "SM8450", "SM8475", "SM8550", "SM8650", "SM8750", "SM8850",
 })
+ROCKSTAR_SUPPORTED_MEDIATEK_SOCS = frozenset({
+    "MT6896", "MT6877T", "MT6896Z", "MT6899",
+    "MT6983", "MT6985", "MT6985V", "MT6988", "MT6991", "MT6995",
+})
+ROCKSTAR_SUPPORTED_SOCS = ROCKSTAR_SUPPORTED_QUALCOMM_SOCS | ROCKSTAR_SUPPORTED_MEDIATEK_SOCS
 
 
 def has_verified_qualcomm_soc(soc_model: str) -> bool:
-    """Return true only when Android exposed an explicit SMxxxx chipset id."""
-    return _SOC_PATTERN.search(_clean(soc_model)) is not None
+    """Return true only when Android exposes a recognizable Qualcomm SoC identifier."""
+    return _QUALCOMM_SOC_PATTERN.search(_clean(soc_model)) is not None
+
+
+def is_rockstar_officially_supported_soc(soc_model: str) -> bool:
+    match = _SOC_PATTERN.search(_clean(soc_model))
+    return bool(match and match.group(1).upper() in ROCKSTAR_SUPPORTED_SOCS)
 
 
 def is_rockstar_officially_supported_qualcomm_soc(soc_model: str) -> bool:
-    match = _SOC_PATTERN.search(_clean(soc_model))
+    """Backward-compatible Qualcomm-only helper."""
+    match = _QUALCOMM_SOC_PATTERN.search(_clean(soc_model))
     return bool(match and match.group(1).upper() in ROCKSTAR_SUPPORTED_QUALCOMM_SOCS)
+
+
+def red_dead_install_mode(profile: RedDeadDeviceProfile | dict[str, Any]) -> str:
+    """Return original, turnip, or reject; official Rockstar support takes precedence."""
+    if isinstance(profile, dict):
+        soc_model = _clean(profile.get("soc_model"))
+        eligible = bool(profile.get("eligible"))
+        auto_select = bool(profile.get("auto_select_driver"))
+        variant = _clean(profile.get("driver_variant"))
+    else:
+        soc_model = _clean(getattr(profile, "soc_model", ""))
+        eligible = bool(getattr(profile, "eligible", False))
+        auto_select = bool(getattr(profile, "auto_select_driver", False))
+        variant = _clean(getattr(profile, "driver_variant", ""))
+    if is_rockstar_officially_supported_soc(soc_model):
+        return "original"
+    if not has_verified_qualcomm_soc(soc_model):
+        return "reject"
+    if eligible and auto_select and variant:
+        return "turnip"
+    return "reject"
 
 
 def probe_red_dead_device(engine: Any, serial: str) -> RedDeadDeviceProfile:
@@ -255,7 +299,16 @@ def probe_red_dead_device(engine: Any, serial: str) -> RedDeadDeviceProfile:
     primary_abi = prop("ro.product.cpu.abi")
     abi_list_raw = prop("ro.product.cpu.abilist")
     model = prop("ro.product.model")
-    soc = prop("ro.soc.model") or prop("ro.board.platform")
+    soc_candidates = (
+        prop("ro.soc.model"),
+        prop("ro.vendor.qti.soc_model"),
+        prop("ro.board.platform"),
+        prop("ro.product.board"),
+    )
+    soc = next(
+        (value for value in soc_candidates if _SOC_PATTERN.search(_clean(value))),
+        next((value for value in soc_candidates if _clean(value)), ""),
+    )
 
     gpu_parts: list[str] = []
     for path in (
@@ -306,7 +359,7 @@ def validate_turnip_standard_archive(
     *,
     expected_sha256: str = TURNIP_STANDARD_RELEASE["sha256"],
 ) -> TurnipArchiveValidation:
-    """Verify the pinned Android/AdrenoTools ZIP, its metadata, and its library."""
+    """Verify the pinned Android Banners-AIO/AdrenoTools ZIP, metadata, and library."""
     path = Path(archive_path).expanduser().resolve(strict=True)
     if not path.is_file():
         raise ValueError(f"Turnip archive is not a file: {path}")
@@ -386,7 +439,7 @@ def download_turnip_standard_archive(
     *,
     timeout: int = 90,
 ) -> TurnipArchiveValidation:
-    """Download only the pinned GitHub Android Standard asset and verify it before publish."""
+    """Download the pinned GitHub Android Banners-AIO asset and verify it before publish."""
     target = Path(destination).expanduser().resolve()
     if target.name != TURNIP_STANDARD_RELEASE["asset"]:
         raise ValueError(

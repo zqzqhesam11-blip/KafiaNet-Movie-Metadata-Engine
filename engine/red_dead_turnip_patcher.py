@@ -22,15 +22,16 @@ from typing import Any
 
 from engine.red_dead_turnip_profile import (
     RED_DEAD_PACKAGE,
-    TURNIP_STANDARD_RELEASE,
-    is_rockstar_officially_supported_qualcomm_soc,
+    TURNIP_ANDROID_RELEASE,
+    is_rockstar_officially_supported_soc,
+    red_dead_install_mode,
     validate_turnip_standard_archive,
 )
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 FACTORY_CLASS = "com.kafianet.reddead.bootstrap.RedDeadTurnipAppComponentFactory"
 ORIGINAL_FACTORY_META = "com.kafianet.reddead.ORIGINAL_APP_COMPONENT_FACTORY"
-TURNIP_ASSET = "assets/kafianet_red_dead/" + TURNIP_STANDARD_RELEASE["asset"]
+TURNIP_ASSET = "assets/kafianet_red_dead/" + TURNIP_ANDROID_RELEASE["asset"]
 NOTICE_ASSET = "assets/kafianet_red_dead/THIRD_PARTY_NOTICES.txt"
 MAX_APK_COUNT = 32
 MAX_TOTAL_APK_BYTES = 12 * 1024 * 1024 * 1024
@@ -88,7 +89,7 @@ def _tools(root: Path) -> dict[str, Path]:
         "aapt": build_tools / ("aapt.exe" if os.name == "nt" else "aapt"),
         "dex": root / "bootstrap" / "classes.dex",
         "native": root / "bootstrap" / "lib" / "arm64-v8a",
-        "turnip": root / "Turnip-v27.0.0-20261204-r2.zip",
+        "turnip": root / TURNIP_ANDROID_RELEASE["asset"],
         "notices": root / "THIRD_PARTY_NOTICES.txt",
     }
 
@@ -511,10 +512,10 @@ def prepare_red_dead_turnip_install_set(
     auto_select = bool(profile_value.get("auto_select_driver"))
     if api < 29:
         raise RuntimeError("Turnip bootstrap requires Android 10/API 29 or newer.")
-    if not eligible or not auto_select:
-        raise RuntimeError("The connected GPU does not qualify for automatic Standard Turnip selection.")
-    if is_rockstar_officially_supported_qualcomm_soc(soc):
-        raise RuntimeError("The device is on Rockstar's published supported Qualcomm list; keep the original APK unchanged.")
+    if not eligible or not auto_select or red_dead_install_mode(device_profile) != "turnip":
+        raise RuntimeError("The connected phone is not eligible for a verified Red Dead Turnip install.")
+    if is_rockstar_officially_supported_soc(soc):
+        raise RuntimeError("The device is on Rockstar's official Android support list; keep the original APK unchanged.")
 
     apk_inputs, obbs = _extract_install_set(source, workspace)
     if not apk_inputs:
@@ -540,18 +541,9 @@ def prepare_red_dead_turnip_install_set(
 
     has_vulkan, evidence = _has_vulkan_linkage(apk_inputs)
     if not has_vulkan:
-        return RedDeadInstallSet(
-            package_name=RED_DEAD_PACKAGE,
-            apk_paths=tuple(str(item.local_path) for item in apk_inputs),
-            obb_files=tuple(obbs),
-            patched=False,
-            reason=(
-                "No Vulkan linkage evidence was found in the APK native libraries. "
-                "The game may use OpenGL ES; Turnip would not change an OpenGL ES-only renderer. "
-                "The original APK set will be installed unchanged."
-            ),
-            source_sha256=source_hash,
-            certificate_sha256=None,
+        raise RuntimeError(
+            "Red Dead APK has no verified Vulkan linkage in its native libraries. "
+            "Turnip cannot be applied safely; refusing to install an unmodified fallback."
         )
 
     original_base = base.local_path
@@ -570,6 +562,9 @@ def prepare_red_dead_turnip_install_set(
             "original_factory": original_factory,
             "android_api": api,
             "soc_model": soc,
+            "gpu_model": gpu_model,
+            "driver_variant": driver_variant,
+            "support_level": support_level,
             "vulkan_evidence": list(evidence),
             "turnip_release": turnip_validation.release_tag,
             "turnip_sha256": turnip_validation.sha256,

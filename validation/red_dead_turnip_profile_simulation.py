@@ -16,6 +16,7 @@ from engine.red_dead_turnip_profile import (
     TURNIP_STANDARD_RELEASE,
     classify_red_dead_device,
     download_turnip_standard_archive,
+    red_dead_install_mode,
     validate_turnip_standard_archive,
 )
 
@@ -99,8 +100,118 @@ def run() -> None:
         supported_abis=("arm64-v8a",),
         gpu_evidence="Adreno 710",
     )
-    expect(experimental.eligible and not experimental.auto_select_driver, f"A710 must remain experimental: {experimental}")
-    expect(experimental.driver_variant == "710-720-Test", f"wrong A710 variant: {experimental}")
+    expect(experimental.eligible and experimental.auto_select_driver, f"A710 AIO recipe must be selected automatically: {experimental}")
+    expect(experimental.driver_variant == "banners_aio_adreno_710_720_722_experimental", f"wrong A710 AIO variant: {experimental}")
+
+    for model in (710, 720, 722):
+        candidate = classify_red_dead_device(
+            serial=f"test{model}",
+            android_api=35,
+            primary_abi="arm64-v8a",
+            supported_abis=("arm64-v8a",),
+            soc_model="SM7435",
+            gpu_evidence=f"Adreno {model}",
+        )
+        expect(candidate.eligible and candidate.auto_select_driver,
+               f"Adreno {model} must select its AIO family recipe: {candidate}")
+        expect(candidate.driver_variant == "banners_aio_adreno_710_720_722_experimental",
+               f"wrong AIO variant for Adreno {model}: {candidate}")
+
+    adreno610 = classify_red_dead_device(
+        serial="redmi-note-11",
+        android_api=33,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="Qualcomm Technologies, Inc SM6225",
+        gpu_evidence="",
+    )
+    expect(adreno610.gpu_model == 610, f"SM6225 must resolve to Adreno 610: {adreno610}")
+    expect(adreno610.eligible and adreno610.auto_select_driver,
+           f"Adreno 610 must select the AIO 6xx recipe: {adreno610}")
+    expect(adreno610.driver_variant == "banners_aio_adreno_6xx",
+           f"wrong Adreno 610 AIO variant: {adreno610}")
+
+    adreno830 = classify_red_dead_device(
+        serial="a8xx",
+        android_api=35,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="SM8750",
+        gpu_evidence="Adreno 830",
+    )
+    expect(adreno830.eligible and adreno830.auto_select_driver,
+           f"Adreno 830 AIO experimental recipe must be selected: {adreno830}")
+    expect(adreno830.driver_variant == "banners_aio_adreno_8xx_experimental",
+           f"wrong A8xx AIO variant: {adreno830}")
+
+    adreno605 = classify_red_dead_device(
+        serial="unconfirmed605",
+        android_api=33,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="SM6125",
+        gpu_evidence="Adreno 605",
+    )
+    expect(not adreno605.eligible, f"unconfirmed Adreno 605 must be rejected: {adreno605}")
+
+    note8 = classify_red_dead_device(
+        serial="note8",
+        model="SM-N950U",
+        android_api=33,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="Qualcomm MSM8998",
+        gpu_evidence="Adreno 540",
+    )
+    expect(not note8.eligible and red_dead_install_mode(note8) == "reject",
+           f"Note8 Adreno 540 must be rejected: {note8}")
+
+    expect(red_dead_install_mode(note10) == "turnip",
+           "Note10+ Adreno 640 must be modified with the AIO 6xx recipe.")
+
+    rockstar_qualcomm = classify_red_dead_device(
+        serial="rockstar-qcom",
+        android_api=35,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="SM8350",
+        gpu_evidence="Adreno 660",
+    )
+    expect(red_dead_install_mode(rockstar_qualcomm) == "original",
+           "Rockstar-supported Snapdragon chipset must install the original APK only.")
+
+    rockstar_mediatek = classify_red_dead_device(
+        serial="rockstar-mtk",
+        android_api=35,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="MediaTek MT6983",
+        gpu_evidence="Mali-G710",
+    )
+    expect(red_dead_install_mode(rockstar_mediatek) == "original",
+           "Rockstar-supported Dimensity 9000 must install the original APK even though its GPU is Mali.")
+
+    unknown_mediatek = classify_red_dead_device(
+        serial="unknown-mediatek",
+        android_api=35,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="MediaTek MT6769",
+        gpu_evidence="Mali-G52",
+    )
+    expect(red_dead_install_mode(unknown_mediatek) == "reject",
+           "Unlisted MediaTek/Mali device must be rejected, not given the original APK.")
+
+    unknown_soc = classify_red_dead_device(
+        serial="unknown-soc",
+        android_api=35,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="kona",
+        gpu_evidence="Adreno 640",
+    )
+    expect(unknown_soc.eligible and red_dead_install_mode(unknown_soc) == "reject",
+           "Unknown Qualcomm SoC must not bypass the official-support exclusion gate.")
 
     pre_android_10 = classify_red_dead_device(
         serial="old",
@@ -151,6 +262,8 @@ def run() -> None:
         result = validate_turnip_standard_archive(valid_path, expected_sha256=valid_hash)
         expect(result.library_name == "libvulkan_freedreno.so", f"wrong library name: {result}")
         expect(result.release_tag == TURNIP_STANDARD_RELEASE["tag"], f"wrong release pin: {result}")
+        expect(TURNIP_STANDARD_RELEASE["asset"].endswith("-Banners-AIO.zip"),
+               "Windows bundle must pin the Android Banners-AIO archive, not a standard-only ZIP.")
 
         expect_value_error(
             lambda: validate_turnip_standard_archive(valid_path, expected_sha256="0" * 64),
