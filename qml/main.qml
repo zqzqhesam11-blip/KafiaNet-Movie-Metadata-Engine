@@ -1771,7 +1771,7 @@ ApplicationWindow {
         width: Math.min(460, Math.max(250, parent.width * 0.34))
         height: window.transferPanelCollapsed
                ? 56
-               : Math.max(180, Math.min(parent.height * 0.74, 680))
+               : Math.max(120, Math.min(parent.height - 32, 850))
         radius: 16
         color: "#111722"
         border.width: 1
