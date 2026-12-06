@@ -288,8 +288,8 @@ namespace SelfishNet
             this.ColBlock.Visible = true;
             this.ViewMenuBlock.Visible = true;
             this.deviceGrid.DataError += deviceGrid_DataError;
-            this.ClientSize = new Size(820, 460);
-            this.MinimumSize = new Size(760, 430);
+            this.ClientSize = new Size(703, 402);
+            this.MinimumSize = new Size(680, 390);
             this.BackColor = Color.FromArgb(11, 18, 30);
             mainLayoutPanel.BackColor = this.BackColor;
             deviceViewsPanel.BackColor = this.BackColor;
