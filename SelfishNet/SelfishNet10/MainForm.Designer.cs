@@ -225,7 +225,6 @@ namespace SelfishNet
             this.ColDownCap,
             this.ColUploadCap,
             this.ColBlock,
-            this.ColSpoof,
             this.ColSpoof});
             this.deviceGrid.ContextMenuStrip = this.ContextMenuViews;
             this.deviceGrid.Dock = System.Windows.Forms.DockStyle.Fill;
