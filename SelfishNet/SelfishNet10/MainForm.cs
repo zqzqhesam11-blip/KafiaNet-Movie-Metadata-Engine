@@ -196,9 +196,15 @@ namespace SelfishNet
                 e.CloseReason == CloseReason.WindowsShutDown ||
                 e.CloseReason == CloseReason.TaskManagerClosing;
 
-            if (!_allowExitWithoutConfiguredPassword &&
-                !operatingSystemShutdown &&
-                !ConfirmPassword("Enter the password to exit KafiaNet SelfishNet"))
+            bool authorizedExit = true;
+            if (!_allowExitWithoutConfiguredPassword && !operatingSystemShutdown)
+            {
+                authorizedExit = _activeDeviceView == 2
+                    ? ConfirmNoInternetPassword()
+                    : ConfirmPassword("Enter the password to exit KafiaNet SelfishNet");
+            }
+
+            if (!authorizedExit)
             {
                 e.Cancel = true;
                 return;
