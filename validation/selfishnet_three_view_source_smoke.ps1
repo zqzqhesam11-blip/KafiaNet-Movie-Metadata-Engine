@@ -52,8 +52,11 @@ $required = @(
     @{ Text = 'selectedNetworkKey'; Source = $serviceUi },
     @{ Text = 'totalPacketReceivedBytes'; Source = $pc },
     @{ Text = 'totalPacketSentBytes'; Source = $pc },
-    @{ Text = 'Interlocked.Add(ref pCFromIP.totalPacketReceivedBytes'; Source = $arp },
-    @{ Text = 'Interlocked.Add(ref pCFromMac.totalPacketSentBytes'; Source = $arp },
+    @{ Text = 'Interlocked.Add(ref downloadClient.totalPacketReceivedBytes'; Source = $arp },
+    @{ Text = 'PC downloadClient = pcList.getPCFromIP(destinationIp)'; Source = $arp },
+    @{ Text = 'PC uploadClient = pcList.getPCFromIP(sourceIp)'; Source = $arp },
+    @{ Text = 'Do not rely on the Ethernet source being exactly routerMAC'; Source = $arp },
+    @{ Text = 'Interlocked.Add(ref uploadClient.totalPacketSentBytes'; Source = $arp }
     @{ Text = 'WriteTrafficUsageSnapshot'; Source = $serviceEngine },
     @{ Text = 'releasedAddresses'; Source = $serviceEngine },
     @{ Text = 'LoadPreviousTrafficUsage'; Source = $serviceEngine },
@@ -97,6 +100,7 @@ if ($serviceEngine -notmatch 'device\.redirect = true' -or $serviceEngine -notma
 if ($serviceEngine -notmatch '_arp\.FindMac\(configuration\.GatewayIPv4\)' -or $serviceEngine -notmatch '_nextMacRefreshUtc\.Remove\(address\)') { throw 'Allow does not refresh both the gateway and client ARP mappings.' }
 if ($serviceEngine -notmatch 'NetworkKey=' -or $serviceEngine -notmatch 'LoadPreviousTrafficUsage' -or $serviceEngine -notmatch '_restoredTrafficUsage\[address\]') { throw 'Cumulative device usage is not persisted and restored for the selected network.' }
 if ($arp -notmatch 'pcapredirect\.pcapnet_sendpacket\(numArray\) == 0') { throw 'Traffic totals are not restricted to successfully forwarded packets.' }
+if ($arp -notmatch 'uploadClient\.TryConsumePacket\(false' -or $arp -notmatch 'downloadClient\.TryConsumePacket\(true') { throw 'Upload/download rate limits are not mapped to their corresponding client traffic directions.' }
 if ($designer -notmatch 'this\.ColSpoof\}\);') { throw 'The primary device grid columns were not restored after removing Total Usage.' }
 if ($allowlistUi -notmatch 'RowStyle\(SizeType\.Absolute, 44F\)' -or $allowlistUi -notmatch 'noInternetLayoutPanel\.Controls\.Add\(noInternetDevicesGrid, 0, 1\)') { throw 'No Internet grid does not have a dedicated row below its input bar.' }
 if ($mainUi -notmatch 'EndsWith\("\.local", StringComparison\.OrdinalIgnoreCase\)') { throw 'Trailing .local hostname normalization is missing.' }
