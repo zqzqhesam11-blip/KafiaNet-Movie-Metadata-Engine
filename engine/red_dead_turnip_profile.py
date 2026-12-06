@@ -207,6 +207,14 @@ def classify_red_dead_device(
             "mesa_upstream_device_entry_unvalidated",
             f"Adreno {gpu_model} موجود في جدول Mesa ضمن A6xx، لكن إدخال هذا الطراز معلّم بأنه يحتاج اختبارًا على العتاد؛ سيُستخدم Banners-AIO مع اعتبار التوافق غير متحقق ميدانيًا.",
         )
+    if gpu_model in {702, 704}:
+        return profile(
+            True,
+            True,
+            "banners_aio_adreno_6xx",
+            "mesa_upstream_adreno_6xx",
+            f"Adreno {gpu_model} مصنف داخل Mesa كـ A6XX رغم رقمه 7xx؛ سيُستخدم إعداد A6xx من Banners-AIO.",
+        )
     if 600 <= gpu_model <= 699:
         return profile(
             True,

@@ -144,6 +144,20 @@ def run() -> None:
     expect(red_dead_install_mode(note9) == "turnip",
            "Note9 Snapdragon 845 should use the AIO 6xx recipe when Android API 29+.")
 
+    for model in (702, 704):
+        profile_a6xx_numbered_7xx = classify_red_dead_device(
+            serial=f"mesa-a6xx-{model}",
+            android_api=33,
+            primary_abi="arm64-v8a",
+            supported_abis=("arm64-v8a",),
+            soc_model="SM6225",
+            gpu_evidence=f"Adreno {model}",
+        )
+        expect(profile_a6xx_numbered_7xx.eligible and profile_a6xx_numbered_7xx.auto_select_driver,
+               f"Adreno {model} must use the Mesa A6XX architecture recipe: {profile_a6xx_numbered_7xx}")
+        expect(profile_a6xx_numbered_7xx.driver_variant == "banners_aio_adreno_6xx",
+               f"Adreno {model} was classified by its number instead of Mesa's A6XX architecture: {profile_a6xx_numbered_7xx}")
+
     adreno830 = classify_red_dead_device(
         serial="a8xx",
         android_api=35,
