@@ -659,8 +659,8 @@ namespace SelfishNet
             }
 
             Dictionary<string, PC> known = new Dictionary<string, PC>(StringComparer.OrdinalIgnoreCase);
-            if (deviceGrid != null)
-                deviceGrid.Rows.Clear();
+            HashSet<string> visibleAllowedAddresses =
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             blockedDevicesGrid.Rows.Clear();
             noInternetDevicesGrid.Rows.Clear();
 
@@ -669,9 +669,29 @@ namespace SelfishNet
                 string ipv4 = device.ip.ToString();
                 known[ipv4] = device;
                 if (IsServiceBlockedAddress(ipv4))
+                {
                     RemoveAllowedDeviceRow(ipv4);
+                }
                 else
+                {
+                    visibleAllowedAddresses.Add(ipv4);
                     AddOrUpdateAllowedDeviceRow(device, ipv4);
+                }
+            }
+
+            // Remove stale rows without recreating every visible row. Keeping the
+            // existing row preserves bandwidth limits and live counters on routine
+            // discovery refreshes.
+            if (deviceGrid != null)
+            {
+                for (int index = deviceGrid.Rows.Count - 1; index >= 0; index--)
+                {
+                    object value = deviceGrid.Rows[index].Cells[1].Value;
+                    string address = value == null ? null : value.ToString();
+                    if (string.IsNullOrWhiteSpace(address) ||
+                        !visibleAllowedAddresses.Contains(address))
+                        deviceGrid.Rows.RemoveAt(index);
+                }
             }
 
             HashSet<string> ordinaryBlocked = new HashSet<string>(blockedDeviceIPv4, StringComparer.OrdinalIgnoreCase);
