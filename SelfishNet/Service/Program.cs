@@ -343,6 +343,11 @@ namespace KafiaNet.SelfishNetService
                 // restored at once, and a fresh ARP mapping is requested for the phone.
                 if (releasedAddresses.Count > 0)
                 {
+                    // Refresh the gateway mapping once as well; a stale router MAC
+                    // can prevent an allowed phone's packets from being forwarded.
+                    _arp.FindMac(configuration.GatewayIPv4);
+                    _nextGatewayMacRefreshUtc = DateTime.MinValue;
+
                     ArrayList snapshot;
                     lock (_devices.pclist.SyncRoot)
                         snapshot = new ArrayList(_devices.pclist);
@@ -358,6 +363,7 @@ namespace KafiaNet.SelfishNetService
                             continue;
 
                         _automaticallyBlockedAddresses.Remove(address);
+                        _nextMacRefreshUtc.Remove(address);
                         lock (device)
                             device.redirect = true;
                         _arp.FindMac(address);
