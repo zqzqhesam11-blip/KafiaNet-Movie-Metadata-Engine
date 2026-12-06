@@ -586,9 +586,10 @@ namespace SelfishNet
                 row = grid.Rows[index];
             }
 
-            string name = device == null ? null : device.name;
-            if (string.IsNullOrWhiteSpace(name) || string.Equals(name, "noname", StringComparison.OrdinalIgnoreCase))
-                name = "Device " + ipv4.Substring(ipv4.LastIndexOf('.') + 1);
+            string name = NormalizeDeviceDisplayName(device == null ? null : device.name);
+            if (string.IsNullOrWhiteSpace(name) ||
+                string.Equals(name, "noname", StringComparison.OrdinalIgnoreCase))
+                name = BuildDeviceFallbackName(ipv4);
 
             string mac = device == null || device.mac == null ||
                 device.mac.Equals(System.Net.NetworkInformation.PhysicalAddress.None)
@@ -596,6 +597,7 @@ namespace SelfishNet
                 : device.mac.ToString();
 
             row.Cells["DeviceName"].Value = name;
+            row.Cells["DeviceName"].ToolTipText = name;
             row.Cells["IPv4"].Value = ipv4;
             row.Cells["MacAddress"].Value = mac;
             row.Tag = ipv4;
@@ -626,7 +628,8 @@ namespace SelfishNet
             {
                 object value = row.Cells["IPv4"].Value;
                 if (value != null && string.Equals(value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
-                    row.Cells["DeviceName"].Value = name;
+                    row.Cells["DeviceName"].Value = NormalizeDeviceDisplayName(name);
+                    row.Cells["DeviceName"].ToolTipText = NormalizeDeviceDisplayName(name);
             }
         }
 
@@ -639,7 +642,8 @@ namespace SelfishNet
             {
                 object value = row.Cells[1].Value;
                 if (value != null && string.Equals(value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
-                    row.Cells[0].Value = name;
+                    row.Cells[0].Value = NormalizeDeviceDisplayName(name);
+                    row.Cells[0].ToolTipText = NormalizeDeviceDisplayName(name);
             }
         }
 
