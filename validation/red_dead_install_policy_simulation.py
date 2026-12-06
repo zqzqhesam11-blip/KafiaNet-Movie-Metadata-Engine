@@ -24,9 +24,11 @@ from engine.red_dead_turnip_profile import (
 class Signal:
     def __init__(self):
         self.values = []
+        self.event = Event()
 
     def emit(self, *args):
         self.values.append(args)
+        self.event.set()
 
 
 class FakeEngine:
@@ -85,6 +87,43 @@ def test_unsupported_device_is_rejected_before_apk_pull():
         raise AssertionError(f"Unsupported device performed ADB staging/push: {engine.calls!r}")
     if engine.cleaned != ["NOTE8-SERIAL"]:
         raise AssertionError(f"Shizuku cleanup was not preserved: {engine.cleaned!r}")
+
+
+def test_incompatible_device_is_rejected_before_shizuku_helper_apk_install():
+    unsupported_platform = classify_red_dead_device(
+        serial="MT6983-API28",
+        model="Dimensity 9000+",
+        android_api=28,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="MediaTek MT6983+",
+        gpu_evidence="Mali-G710",
+    )
+    engine = FakeEngine()
+    with patch.object(installer, "probe_red_dead_device", return_value=unsupported_platform):
+        installer.prepare_red_dead_shizuku_bridge(
+            engine=engine,
+            device="MT6983-SERIAL",
+            shizuku_apk="unused-shizuku.apk",
+            helper_apk="unused-helper.apk",
+            session_token="test-session",
+            package_name=RED_DEAD_PACKAGE,
+            destination="/data/local/tmp/red-dead-test",
+        )
+
+    if not engine.finished.event.wait(5):
+        raise AssertionError("Shizuku preparation did not report the incompatible-device rejection.")
+    if len(engine.finished.values) != 1:
+        raise AssertionError(f"Expected one Shizuku preparation result, got {engine.finished.values!r}")
+    success, message = engine.finished.values[0]
+    if success:
+        raise AssertionError("An incompatible phone was allowed to prepare the Shizuku helper.")
+    if "فحص التوافق الآمن" not in message:
+        raise AssertionError(f"Preflight did not explain the compatibility rejection: {message}")
+    if engine.calls:
+        raise AssertionError(
+            f"Incompatible phone received ADB operations before rejection: {engine.calls!r}"
+        )
 
 
 def test_official_chipset_with_unsupported_platform_is_rejected_before_apk_pull():
@@ -197,10 +236,12 @@ def test_bootstrap_asset_matches_driver_archive():
 def run():
     test_bootstrap_asset_matches_driver_archive()
     test_unsupported_device_is_rejected_before_apk_pull()
+    test_incompatible_device_is_rejected_before_shizuku_helper_apk_install()
     test_official_chipset_with_unsupported_platform_is_rejected_before_apk_pull()
     test_turnip_patch_failure_never_returns_original_apk()
     print("RED_DEAD_INSTALL_POLICY_SIMULATION: PASS")
     print("Unsupported GPU rejected before installed-APK pull/staging: PASS")
+    print("Incompatible device rejected before Shizuku helper APK installation: PASS")
     print("Vulkan patch failure cannot fall back to original APK: PASS")
 
 

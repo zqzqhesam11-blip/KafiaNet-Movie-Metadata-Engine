@@ -110,6 +110,23 @@ def _extract_packages(source_path: str, work_dir: Path):
     return apk_paths, obb_paths
 
 
+def _preflight_red_dead_device(engine, device: str):
+    """Read-only compatibility gate shared by helper preparation and game install."""
+    profile = probe_red_dead_device(engine, str(device))
+    install_mode = red_dead_install_mode(profile)
+    if install_mode == "reject":
+        api_label = str(profile.android_api) if profile.android_api is not None else "غير معروف"
+        abi_label = profile.primary_abi or "غير معروف"
+        soc_label = profile.soc_model or "غير معروف"
+        gpu_label = profile.gpu_evidence or "غير معروف"
+        raise RuntimeError(
+            "تم رفض تثبيت Red Dead: لم تجتز المنصة أو الشريحة أو معالج الرسوميات فحص التوافق الآمن. "
+            + f"(Android API={api_label}, ABI={abi_label}, SoC={soc_label}, GPU={gpu_label}). "
+            + profile.reason
+        )
+    return profile, install_mode
+
+
 def prepare_red_dead_shizuku_bridge(
     *,
     engine,
@@ -126,6 +143,9 @@ def prepare_red_dead_shizuku_bridge(
         try:
             if engine._cancel_event.is_set():
                 raise RuntimeError("تم إلغاء تجهيز Shizuku لتثبيت Red Dead.")
+
+            # Reject incompatible phones before installing/updating the Shizuku helper APK.
+            _preflight_red_dead_device(engine, str(device))
 
             presence = engine._run(
                 ["-s", str(device), "shell", "pm", "path", helper_package],
@@ -263,19 +283,8 @@ def run_red_dead_shizuku_install(
         if not re.fullmatch(r"[a-fA-F0-9]{24}", str(install_id or "")):
             raise ValueError("Invalid Red Dead install session id.")
 
-        # Inspect compatibility before pulling an installed APK or staging/pushing files.
-        profile = probe_red_dead_device(engine, str(device))
-        install_mode = red_dead_install_mode(profile)
-        if install_mode == "reject":
-            api_label = str(profile.android_api) if profile.android_api is not None else "غير معروف"
-            abi_label = profile.primary_abi or "غير معروف"
-            soc_label = profile.soc_model or "غير معروف"
-            gpu_label = profile.gpu_evidence or "غير معروف"
-            raise RuntimeError(
-                "تم رفض تثبيت Red Dead: لم تجتز المنصة أو الشريحة أو معالج الرسوميات فحص التوافق الآمن. "
-                + f"(Android API={api_label}, ABI={abi_label}, SoC={soc_label}, GPU={gpu_label}). "
-                + profile.reason
-            )
+        # Re-check compatibility before pulling an installed APK or staging/pushing game files.
+        profile, install_mode = _preflight_red_dead_device(engine, str(device))
 
         if install_mode == "original":
             engine.statusChanged.emit(
