@@ -495,6 +495,8 @@ namespace SelfishNet
 
                 timer2.Interval = 5000;
                 timer2.Start();
+                timer1.Interval = 1000;
+                timer1.Start();
                 SaveSelectedAdapter(nic);
                 PublishServiceConfiguration();
                 RestoreServiceButtonState();
@@ -516,40 +518,9 @@ namespace SelfishNet
 
         private void timer1_Tick(object sender, EventArgs e)
         {
-            this.timerStatCount++;
-            for (int i = 0; i < this.deviceGrid.Rows.Count; i++)
-            {
-                try
-                {
-                    IPAddress ipAddress = tools.getIpAddress(this.deviceGrid.Rows[i].Cells[1].Value.ToString());
-                    PC pCFromIP = pcs.getPCFromIP(ipAddress.GetAddressBytes());
-                    double num = (float)pCFromIP.nbPacketReceivedSinceLastReset * 0.0009765625;
-                    float interval = (float)(num / (float)(timer1.Interval / 1000) / (float)timerStatCount);
-                    string str = interval.ToString();
-                    double num1 = (float)pCFromIP.nbPacketSentSinceLastReset * 0.0009765625;
-                    float single = (float)(num1 / (float)(timer1.Interval / 1000) / (float)timerStatCount);
-                    string str1 = single.ToString();
-                    if (str.Length - str.IndexOf(".") > 1)
-                    {
-                        int num2 = -2 - str.IndexOf(".");
-                        string str2 = str;
-                        str = str2.Remove(str2.IndexOf(".") + 1, str.Length + num2);
-                    }
-                    if (str1.Length - str1.IndexOf(".") > 1)
-                    {
-                        int num3 = -2 - str1.IndexOf(".");
-                        string str3 = str1;
-                        str1 = str3.Remove(str3.IndexOf(".") + 1, str1.Length + num3);
-                    }
-                    this.deviceGrid.Rows[i].Cells[3].Value = str;
-                    this.deviceGrid.Rows[i].Cells[4].Value = str1;
-                }
-                catch (Exception)
-                {
-                }
-            }
-            this.pcs.ResetAllPacketsCount();
-            this.timerStatCount = 0;
+            // Rates and lifetime usage are published by the same background service
+            // that forwards client packets; the UI must not reset another PC list's counters.
+            RefreshTrafficUsageGrid();
         }
 
         private void timer2_Tick(object sender, EventArgs e)
@@ -706,7 +677,6 @@ namespace SelfishNet
 
             this.toolStripButton2.Checked = true;
             this.toolStripButton2.Enabled = false;
-            this.timer1.Stop();
             this.timerSpoof.Stop();
             this.timerDiscovery.Start();
             UpdateAllowlistStatus();
