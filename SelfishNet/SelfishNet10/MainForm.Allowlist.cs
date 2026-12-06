@@ -68,14 +68,14 @@ namespace SelfishNet
             titleBarPanel.Dock = DockStyle.Fill;
             titleBarPanel.Margin = Padding.Empty;
             titleBarPanel.Padding = new Padding(8, 0, 4, 0);
-            titleBarPanel.BackColor = SystemColors.ControlDark;
+            titleBarPanel.BackColor = Color.FromArgb(17, 27, 42);
 
             titleBarLabel = new Label();
             titleBarLabel.Dock = DockStyle.Fill;
             titleBarLabel.Text = "KafiaNet SelfishNet v1.3.0";
             titleBarLabel.TextAlign = ContentAlignment.MiddleLeft;
-            titleBarLabel.ForeColor = SystemColors.ControlText;
-            titleBarLabel.Font = new Font(SystemFonts.DefaultFont, FontStyle.Bold);
+            titleBarLabel.ForeColor = Color.FromArgb(235, 243, 250);
+            titleBarLabel.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
             titleBarLabel.MouseDown += titleBar_MouseDown;
 
             titleBarButtons = new FlowLayoutPanel();
@@ -91,6 +91,9 @@ namespace SelfishNet
             closeWindowButton.Size = new Size(32, 28);
             closeWindowButton.Margin = new Padding(1);
             closeWindowButton.FlatStyle = FlatStyle.Flat;
+            closeWindowButton.BackColor = Color.FromArgb(38, 52, 70);
+            closeWindowButton.ForeColor = Color.FromArgb(235, 243, 250);
+            closeWindowButton.FlatAppearance.BorderColor = Color.FromArgb(54, 73, 96);
             closeWindowButton.Click += closeWindowButton_Click;
 
             minimizeWindowButton = new Button();
@@ -98,6 +101,9 @@ namespace SelfishNet
             minimizeWindowButton.Size = new Size(32, 28);
             minimizeWindowButton.Margin = new Padding(1);
             minimizeWindowButton.FlatStyle = FlatStyle.Flat;
+            minimizeWindowButton.BackColor = Color.FromArgb(38, 52, 70);
+            minimizeWindowButton.ForeColor = Color.FromArgb(235, 243, 250);
+            minimizeWindowButton.FlatAppearance.BorderColor = Color.FromArgb(54, 73, 96);
             minimizeWindowButton.Click += minimizeWindowButton_Click;
 
             hideWindowButton = new Button();
@@ -105,6 +111,9 @@ namespace SelfishNet
             hideWindowButton.Size = new Size(48, 28);
             hideWindowButton.Margin = new Padding(1);
             hideWindowButton.FlatStyle = FlatStyle.Flat;
+            hideWindowButton.BackColor = Color.FromArgb(38, 52, 70);
+            hideWindowButton.ForeColor = Color.FromArgb(235, 243, 250);
+            hideWindowButton.FlatAppearance.BorderColor = Color.FromArgb(54, 73, 96);
             hideWindowButton.Click += hideWindowButton_Click;
             new ToolTip().SetToolTip(hideWindowButton,
                 "Hide the application. Restore with Ctrl + Alt + Shift + F9 and enter the unlock password.");
@@ -128,7 +137,7 @@ namespace SelfishNet
             allowlistPanel.Dock = DockStyle.Fill;
             allowlistPanel.Margin = Padding.Empty;
             allowlistPanel.Padding = new Padding(6, 4, 6, 4);
-            allowlistPanel.BackColor = SystemColors.Control;
+            allowlistPanel.BackColor = Color.FromArgb(19, 30, 46);
 
             showMainButton = CreateNavigationButton("Devices", 112);
             showMainButton.Click += showMainButton_Click;
@@ -147,6 +156,8 @@ namespace SelfishNet
             autoBlockNewDevicesCheckBox.Text = "Auto-block new devices";
             autoBlockNewDevicesCheckBox.Checked = true;
             autoBlockNewDevicesCheckBox.Margin = new Padding(12, 7, 4, 2);
+            autoBlockNewDevicesCheckBox.ForeColor = Color.FromArgb(217, 229, 241);
+            autoBlockNewDevicesCheckBox.BackColor = Color.Transparent;
             autoBlockNewDevicesCheckBox.CheckedChanged += autoBlockNewDevicesCheckBox_CheckedChanged;
 
             allowlistStatusLabel = new Label();
@@ -179,35 +190,38 @@ namespace SelfishNet
             this.deviceGrid.AllowUserToDeleteRows = false;
             this.deviceGrid.RowHeadersVisible = false;
             this.deviceGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-            this.deviceGrid.BackgroundColor = SystemColors.Window;
+            this.deviceGrid.BackgroundColor = Color.FromArgb(15, 23, 36);
             this.deviceGrid.BorderStyle = BorderStyle.None;
-            this.deviceGrid.ColumnHeadersHeight = 34;
-            this.deviceGrid.RowTemplate.Height = 30;
-            DataGridViewButtonColumn blockActionColumn = new DataGridViewButtonColumn();
-            blockActionColumn.Name = "BlockAction";
-            blockActionColumn.HeaderText = "";
-            blockActionColumn.Text = "Block";
-            blockActionColumn.UseColumnTextForButtonValue = true;
-            blockActionColumn.FillWeight = 52;
-            blockActionColumn.MinimumWidth = 76;
-            this.deviceGrid.Columns.Add(blockActionColumn);
-            blockActionColumn.DisplayIndex = 7;
-            this.deviceGrid.CellContentClick += AllowedDevicesGrid_CellContentClick;
+            this.deviceGrid.ColumnHeadersHeight = 32;
+            this.deviceGrid.RowTemplate.Height = 27;
+            this.deviceGrid.Columns[0].MinimumWidth = 132;
+            this.deviceGrid.Columns[1].MinimumWidth = 106;
+            this.deviceGrid.Columns[2].MinimumWidth = 110;
+            this.ColBlock.Visible = true;
+            this.ColBlock.HeaderText = "Block";
+            this.ColBlock.MinimumWidth = 54;
+            this.ColBlock.FillWeight = 48;
+            this.ColBlock.FlatStyle = FlatStyle.Flat;
+            this.ColSpoof.Visible = false;
+            StyleModernGrid(this.deviceGrid);
 
             blockedDevicesGrid = CreateManagedDevicesGrid(false);
             noInternetDevicesGrid = CreateManagedDevicesGrid(true);
+            StyleModernGrid(blockedDevicesGrid);
+            StyleModernGrid(noInternetDevicesGrid);
             blockedDevicesGrid.CellContentClick += ManagedDevicesGrid_CellContentClick;
             noInternetDevicesGrid.CellContentClick += ManagedDevicesGrid_CellContentClick;
 
             noInternetPanel = new Panel();
             noInternetPanel.Dock = DockStyle.Fill;
             noInternetPanel.Margin = Padding.Empty;
-            noInternetPanel.BackColor = SystemColors.Window;
+            noInternetPanel.BackColor = Color.FromArgb(15, 23, 36);
 
             noInternetInputPanel = new Panel();
             noInternetInputPanel.Dock = DockStyle.Top;
-            noInternetInputPanel.Height = 46;
+            noInternetInputPanel.Height = 44;
             noInternetInputPanel.Padding = new Padding(8, 7, 8, 5);
+            noInternetInputPanel.BackColor = Color.FromArgb(19, 30, 46);
 
             FlowLayoutPanel noInternetEntry = new FlowLayoutPanel();
             noInternetEntry.Dock = DockStyle.Fill;
@@ -219,10 +233,14 @@ namespace SelfishNet
             noInternetIpLabel.Text = "Device IPv4:";
             noInternetIpLabel.AutoSize = true;
             noInternetIpLabel.Margin = new Padding(2, 7, 6, 0);
+            noInternetIpLabel.ForeColor = Color.FromArgb(221, 232, 243);
 
             noInternetIpTextBox = new TextBox();
             noInternetIpTextBox.Width = 190;
             noInternetIpTextBox.Margin = new Padding(2, 1, 8, 1);
+            noInternetIpTextBox.BackColor = Color.FromArgb(11, 19, 31);
+            noInternetIpTextBox.ForeColor = Color.FromArgb(235, 243, 250);
+            noInternetIpTextBox.BorderStyle = BorderStyle.FixedSingle;
 
             addNoInternetIpButton = CreateNavigationButton("Add to No Internet", 150);
             addNoInternetIpButton.Click += addNoInternetIpButton_Click;
@@ -267,11 +285,18 @@ namespace SelfishNet
             this.Controls.Add(mainLayoutPanel);
             mainLayoutPanel.BringToFront();
 
-            this.ColBlock.Visible = false;
-            this.ViewMenuBlock.Visible = false;
+            this.ColBlock.Visible = true;
+            this.ViewMenuBlock.Visible = true;
             this.deviceGrid.DataError += deviceGrid_DataError;
-            this.ClientSize = new Size(1000, 620);
-            this.MinimumSize = new Size(860, 500);
+            this.ClientSize = new Size(820, 460);
+            this.MinimumSize = new Size(760, 430);
+            this.BackColor = Color.FromArgb(11, 18, 30);
+            mainLayoutPanel.BackColor = this.BackColor;
+            deviceViewsPanel.BackColor = this.BackColor;
+            allowedDevicesPanel.BackColor = this.BackColor;
+            this.toolStrip1.BackColor = Color.FromArgb(17, 27, 42);
+            this.toolStrip1.ForeColor = Color.FromArgb(225, 235, 245);
+            this.toolStrip1.GripStyle = ToolStripGripStyle.Hidden;
             this.StartPosition = FormStartPosition.CenterScreen;
             ShowDeviceView(0);
         }
@@ -284,8 +309,40 @@ namespace SelfishNet
             button.Margin = new Padding(2, 1, 2, 1);
             button.FlatStyle = FlatStyle.Flat;
             button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.BorderColor = Color.FromArgb(52, 76, 101);
+            button.BackColor = Color.FromArgb(31, 48, 69);
+            button.ForeColor = Color.FromArgb(225, 237, 247);
+            button.UseVisualStyleBackColor = false;
+            button.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular);
+            button.Cursor = Cursors.Hand;
             button.TabStop = true;
             return button;
+        }
+
+        private static void StyleModernGrid(DataGridView grid)
+        {
+            if (grid == null)
+                return;
+
+            grid.EnableHeadersVisualStyles = false;
+            grid.BackgroundColor = Color.FromArgb(15, 23, 36);
+            grid.GridColor = Color.FromArgb(42, 57, 76);
+            grid.BorderStyle = BorderStyle.None;
+            grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+            grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+            grid.ColumnHeadersHeight = 32;
+            grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(27, 42, 61);
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(226, 237, 247);
+            grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(27, 42, 61);
+            grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+            grid.DefaultCellStyle.BackColor = Color.FromArgb(15, 23, 36);
+            grid.DefaultCellStyle.ForeColor = Color.FromArgb(220, 231, 242);
+            grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(35, 70, 96);
+            grid.DefaultCellStyle.SelectionForeColor = Color.White;
+            grid.DefaultCellStyle.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular);
+            grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(19, 30, 45);
+            grid.AlternatingRowsDefaultCellStyle.ForeColor = Color.FromArgb(220, 231, 242);
+            grid.RowTemplate.Height = 27;
         }
 
         private DataGridView CreateManagedDevicesGrid(bool permanentList)
@@ -386,17 +443,6 @@ namespace SelfishNet
         private void showNoInternetButton_Click(object sender, EventArgs e)
         {
             ShowDeviceView(2);
-        }
-
-        private void AllowedDevicesGrid_CellContentClick(object sender, DataGridViewCellEventArgs e)
-        {
-            if (e.RowIndex < 0 || e.ColumnIndex < 0 ||
-                deviceGrid.Columns[e.ColumnIndex].Name != "BlockAction")
-                return;
-
-            object value = deviceGrid.Rows[e.RowIndex].Cells[1].Value;
-            if (value != null)
-                BlockAllowedDevice(value.ToString());
         }
 
         private void autoBlockNewDevicesCheckBox_CheckedChanged(object sender, EventArgs e)
