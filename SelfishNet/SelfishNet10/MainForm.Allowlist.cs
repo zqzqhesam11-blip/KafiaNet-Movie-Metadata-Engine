@@ -535,6 +535,9 @@ namespace SelfishNet
 
         private void showNoInternetButton_Click(object sender, EventArgs e)
         {
+            if (!ConfirmNoInternetPassword())
+                return;
+
             ShowDeviceView(2);
         }
 
@@ -721,8 +724,10 @@ namespace SelfishNet
             {
                 object value = row.Cells["IPv4"].Value;
                 if (value != null && string.Equals(value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
+                {
                     row.Cells["DeviceName"].Value = NormalizeDeviceDisplayName(name);
                     row.Cells["DeviceName"].ToolTipText = NormalizeDeviceDisplayName(name);
+                }
             }
         }
 
@@ -735,8 +740,10 @@ namespace SelfishNet
             {
                 object value = row.Cells[1].Value;
                 if (value != null && string.Equals(value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
+                {
                     row.Cells[0].Value = NormalizeDeviceDisplayName(name);
                     row.Cells[0].ToolTipText = NormalizeDeviceDisplayName(name);
+                }
             }
         }
 
