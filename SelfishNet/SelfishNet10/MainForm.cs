@@ -765,6 +765,25 @@ namespace SelfishNet
             }
         }
 
+        private void deviceGrid_CellValidating(object sender, DataGridViewCellValidatingEventArgs e)
+        {
+            if (e.RowIndex < 0 || (e.ColumnIndex != 5 && e.ColumnIndex != 6))
+                return;
+
+            string text = Convert.ToString(e.FormattedValue);
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+
+            int value;
+            if (!int.TryParse(text.Trim(), out value) || value < 0 || value > 10000)
+            {
+                e.Cancel = true;
+                MessageBox.Show(this,
+                    "Enter a whole-number bandwidth limit from 0 to 10000 KB/s. Use 0 for unlimited.",
+                    "Invalid bandwidth limit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
         private void deviceGrid_CurrentCellDirtyStateChanged(object sender, EventArgs e)
         {
             // Commit checkbox clicks immediately. Text limits must remain in edit
