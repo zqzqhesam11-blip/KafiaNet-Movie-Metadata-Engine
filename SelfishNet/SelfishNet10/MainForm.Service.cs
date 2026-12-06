@@ -59,6 +59,7 @@ namespace SelfishNet
                 Dictionary<string, long[]> current =
                     new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase);
                 DateTime sampleUtc = DateTime.MinValue;
+                string snapshotNetworkKey = null;
 
                 foreach (string line in lines)
                 {
@@ -71,6 +72,11 @@ namespace SelfishNet
 
                     string key = line.Substring(0, split).Trim();
                     string value = line.Substring(split + 1).Trim();
+                    if (string.Equals(key, "NetworkKey", StringComparison.OrdinalIgnoreCase))
+                    {
+                        snapshotNetworkKey = value;
+                        continue;
+                    }
                     if (string.Equals(key, "UpdatedUtc", StringComparison.OrdinalIgnoreCase))
                     {
                         DateTime parsedUtc;
@@ -95,6 +101,21 @@ namespace SelfishNet
                     current[normalized] = new long[] {
                         Math.Max(0L, downloadBytes), Math.Max(0L, uploadBytes)
                     };
+                }
+
+                string selectedNetworkKey = cArp != null && nicNet != null &&
+                    cArp.localIP != null && cArp.routerIP != null
+                    ? nicNet.Id + "|" + new IPAddress(cArp.localIP).ToString() + "|" +
+                        new IPAddress(cArp.routerIP).ToString()
+                    : null;
+                if (string.IsNullOrWhiteSpace(snapshotNetworkKey) ||
+                    !string.Equals(snapshotNetworkKey, selectedNetworkKey, StringComparison.Ordinal))
+                {
+                    _trafficUsageTotals.Clear();
+                    _previousTrafficSnapshot.Clear();
+                    _previousTrafficSnapshotUtc = DateTime.MinValue;
+                    RefreshTotalUsageView();
+                    return;
                 }
 
                 if (sampleUtc == DateTime.MinValue)
