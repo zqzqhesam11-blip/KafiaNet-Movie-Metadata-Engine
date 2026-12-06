@@ -416,99 +416,99 @@ namespace SelfishNet
 
         private void redirector()
         {
-            byte[] numArray = null;
+            byte[] packet = null;
             packet_headers packetHeader = null;
             isRedirecting = true;
-            byte[] numArray1 = new byte[6];
-            byte[] numArray2 = new byte[4];
-            byte[] numArray3 = new byte[4];
+            byte[] sourceMac = new byte[6];
+            byte[] sourceIp = new byte[4];
+            byte[] destinationIp = new byte[4];
             PC router = pcList.getRouter();
-            if (router != null)
+            if (router != null && router.mac != null &&
+                !router.mac.Equals(PhysicalAddress.None))
             {
                 routerMAC = router.mac.GetAddressBytes();
             }
-            if (routerMAC != null)
+
+            if (routerMAC == null || routerMAC.Length != 6)
             {
-                if (isRedirecting)
-                {
-                    do
-                    {
-                        if (pcapredirect.pcapnet_next_ex(out packetHeader, out numArray) == 0)
-                        {
-                            continue;
-                        }
-                        Array.Copy(numArray, 6, numArray1, 0, 6);
-                        if (tools.areValuesEqual(numArray1, localMAC))
-                        {
-                            Array.Copy(numArray, 26, numArray2, 0, 4);
-                            if (!tools.areValuesEqual(numArray2, localIP))
-                            {
-                                continue;
-                            }
-                            pcList.getLocalPC().nbPacketSentSinceLastReset += (int)packetHeader.caplen;
-                        }
-                        else if (!tools.areValuesEqual(numArray1, routerMAC))
-                        {
-                            Array.Copy(numArray, 30, numArray3, 0, 4);
-                            if (tools.areValuesEqual(numArray3, localIP))
-                            {
-                                continue;
-                            }
-                            PC pCFromMac = pcList.getPCFromMac(numArray1);
-                            if (pCFromMac == null)
-                            {
-                                continue;
-                            }
-                            if (!ShouldForward(pCFromMac) ||
-                                !pCFromMac.TryConsumePacket(false, (int)packetHeader.caplen))
-                            {
-                                continue;
-                            }
-                            Array.Copy(routerMAC, 0, numArray, 0, 6);
-                            Array.Copy(localMAC, 0, numArray, 6, 6);
-                            if (pcapredirect.pcapnet_sendpacket(numArray) == 0)
-                            {
-                                Interlocked.Add(ref pCFromMac.totalPacketSentBytes, (long)packetHeader.caplen);
-                                pCFromMac.nbPacketSentSinceLastReset += (int)packetHeader.caplen;
-                            }
-                        }
-                        else
-                        {
-                            Array.Copy(numArray, 30, numArray3, 0, 4);
-                            if (!tools.areValuesEqual(numArray3, localIP))
-                            {
-                                PC pCFromIP = pcList.getPCFromIP(numArray3);
-                                if (pCFromIP == null)
-                                {
-                                    continue;
-                                }
-                                if (!ShouldForward(pCFromIP) ||
-                                    !pCFromIP.TryConsumePacket(true, (int)packetHeader.caplen))
-                                {
-                                    continue;
-                                }
-                                Array.Copy(pCFromIP.mac.GetAddressBytes(), 0, numArray, 0, 6);
-                                Array.Copy(localMAC, 0, numArray, 6, 6);
-                                if (pcapredirect.pcapnet_sendpacket(numArray) == 0)
-                                {
-                                    Interlocked.Add(ref pCFromIP.totalPacketReceivedBytes, (long)packetHeader.caplen);
-                                    pCFromIP.nbPacketReceivedSinceLastReset += (int)packetHeader.caplen;
-                                }
-                            }
-                            else
-                            {
-                                pcList.getLocalPC().nbPacketReceivedSinceLastReset += (int)packetHeader.caplen;
-                            }
-                        }
-                    }
-                    while (isRedirecting);
-                }
-                //redirectorThreadTerminated.Set();
-            }
-            else
-            {
-                ReportError("No gateway was found on the selected network adapter.");
+                ReportError("No gateway MAC was found on the selected network adapter.");
                 isRedirecting = false;
+                return;
+            }
+
+            while (isRedirecting)
+            {
+                int result = pcapredirect.pcapnet_next_ex(out packetHeader, out packet);
+                if (result == 0)
+                    continue;
+                if (result < 0 || packetHeader == null || packet == null ||
+                    packetHeader.caplen < 34 || packet.Length < 34)
+                    continue;
+
+                // Classify traffic by the IPv4 endpoint belonging to a client.
+                // Do not rely on the Ethernet source being exactly routerMAC:
+                // some routers/APs use a proxy or bridged MAC for downstream
+                // frames, which previously made every download packet look
+                // like an unknown upload-side frame and dropped its counter.
+                Array.Copy(packet, 6, sourceMac, 0, 6);
+                Array.Copy(packet, 26, sourceIp, 0, 4);
+                Array.Copy(packet, 30, destinationIp, 0, 4);
+
+                if (tools.areValuesEqual(sourceMac, localMAC) ||
+                    tools.areValuesEqual(sourceIp, localIP))
+                {
+                    if (tools.areValuesEqual(sourceIp, localIP))
+                        pcList.getLocalPC().nbPacketSentSinceLastReset += (int)packetHeader.caplen;
+                    continue;
+                }
+
+                PC uploadClient = pcList.getPCFromIP(sourceIp);
+                if (uploadClient == null || uploadClient.isGateway || uploadClient.isLocalPc)
+                {
+                    // Retain MAC-based discovery as a fallback for clients whose
+                    // IP entry is being refreshed at the moment the packet arrives.
+                    uploadClient = pcList.getPCFromMac(sourceMac);
+                }
+
+                if (uploadClient != null && !uploadClient.isGateway && !uploadClient.isLocalPc)
+                {
+                    if (!ShouldForward(uploadClient) ||
+                        !uploadClient.TryConsumePacket(false, (int)packetHeader.caplen))
+                        continue;
+
+                    Array.Copy(routerMAC, 0, packet, 0, 6);
+                    Array.Copy(localMAC, 0, packet, 6, 6);
+                    if (pcapredirect.pcapnet_sendpacket(packet) == 0)
+                    {
+                        Interlocked.Add(ref uploadClient.totalPacketSentBytes, (long)packetHeader.caplen);
+                        uploadClient.nbPacketSentSinceLastReset += (int)packetHeader.caplen;
+                    }
+                    continue;
+                }
+
+                PC downloadClient = pcList.getPCFromIP(destinationIp);
+                if (downloadClient != null && !downloadClient.isGateway && !downloadClient.isLocalPc)
+                {
+                    if (!ShouldForward(downloadClient) ||
+                        !downloadClient.TryConsumePacket(true, (int)packetHeader.caplen))
+                        continue;
+
+                    if (downloadClient.mac == null ||
+                        downloadClient.mac.Equals(PhysicalAddress.None))
+                        continue;
+
+                    Array.Copy(downloadClient.mac.GetAddressBytes(), 0, packet, 0, 6);
+                    Array.Copy(localMAC, 0, packet, 6, 6);
+                    if (pcapredirect.pcapnet_sendpacket(packet) == 0)
+                    {
+                        Interlocked.Add(ref downloadClient.totalPacketReceivedBytes, (long)packetHeader.caplen);
+                        downloadClient.nbPacketReceivedSinceLastReset += (int)packetHeader.caplen;
+                    }
+                    continue;
+                }
+
+                if (tools.areValuesEqual(destinationIp, localIP))
+                    pcList.getLocalPC().nbPacketReceivedSinceLastReset += (int)packetHeader.caplen;
             }
         }
 
