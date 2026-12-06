@@ -3806,7 +3806,7 @@ def test_paths_and_ui():
     assert "function clampTransferPanelWidth(value)" in qml
     assert "Math.min(900, window.width - 32)" in qml
     assert "function clampTransferPanelHeight(value)" in qml
-    assert "Math.min(150, window.height - 32)" not in qml
+    assert "var maximum = Math.max(150, window.height - 32)" in qml
     assert "transferPanelLeftResizeHandle" in qml
     assert "transferPanelRightResizeHandle" in qml
     assert "transferPanelTopResizeHandle" in qml
