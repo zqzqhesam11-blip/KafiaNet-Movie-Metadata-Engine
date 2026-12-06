@@ -14,6 +14,8 @@ namespace SelfishNet
         private bool _loadingServiceDeviceState;
         private readonly Dictionary<string, long[]> _previousTrafficSnapshot =
             new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, long[]> _trafficUsageTotals =
+            new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase);
         private DateTime _previousTrafficSnapshotUtc = DateTime.MinValue;
 
         private string TrafficUsageSnapshotPath
@@ -43,8 +45,13 @@ namespace SelfishNet
 
         private void RefreshTrafficUsageGrid()
         {
-            if (deviceGrid == null || deviceGrid.IsDisposed || !File.Exists(TrafficUsageSnapshotPath))
+            if (deviceGrid == null || deviceGrid.IsDisposed)
                 return;
+            if (!File.Exists(TrafficUsageSnapshotPath))
+            {
+                RefreshTotalUsageView();
+                return;
+            }
 
             try
             {
@@ -123,14 +130,17 @@ namespace SelfishNet
 
                     row.Cells[3].Value = downloadKbps.ToString("0.0", CultureInfo.InvariantCulture);
                     row.Cells[4].Value = uploadKbps.ToString("0.0", CultureInfo.InvariantCulture);
-                    if (row.Cells.Count > 9)
-                        row.Cells[9].Value = FormatTrafficUsage(counters[0] + counters[1]);
                 }
 
                 _previousTrafficSnapshot.Clear();
+                _trafficUsageTotals.Clear();
                 foreach (KeyValuePair<string, long[]> pair in current)
+                {
                     _previousTrafficSnapshot[pair.Key] = new long[] { pair.Value[0], pair.Value[1] };
+                    _trafficUsageTotals[pair.Key] = new long[] { pair.Value[0], pair.Value[1] };
+                }
                 _previousTrafficSnapshotUtc = sampleUtc;
+                RefreshTotalUsageView();
             }
             catch (IOException)
             {
@@ -139,6 +149,109 @@ namespace SelfishNet
             catch (UnauthorizedAccessException)
             {
                 // The engine service owns the snapshot; keep the UI responsive if access is restricted.
+            }
+        }
+
+        private static long AddTrafficBytes(long left, long right)
+        {
+            if (left < 0L) left = 0L;
+            if (right < 0L) right = 0L;
+            return left > long.MaxValue - right ? long.MaxValue : left + right;
+        }
+
+        private void GetTrafficDeviceIdentity(string ipv4, out string deviceName, out string macAddress)
+        {
+            deviceName = BuildDeviceFallbackName(ipv4);
+            macAddress = string.Empty;
+
+            DataGridView[] grids = new DataGridView[] {
+                deviceGrid, blockedDevicesGrid, noInternetDevicesGrid
+            };
+            foreach (DataGridView grid in grids)
+            {
+                if (grid == null || grid.IsDisposed)
+                    continue;
+
+                foreach (DataGridViewRow row in grid.Rows)
+                {
+                    if (row.IsNewRow || row.Cells.Count < 3 || row.Cells[1].Value == null ||
+                        !string.Equals(row.Cells[1].Value.ToString(), ipv4, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string foundName = Convert.ToString(row.Cells[0].Value);
+                    string foundMac = Convert.ToString(row.Cells[2].Value);
+                    if (!string.IsNullOrWhiteSpace(foundName))
+                        deviceName = foundName;
+                    if (!string.IsNullOrWhiteSpace(foundMac))
+                        macAddress = foundMac;
+                    return;
+                }
+            }
+
+            if (pcs != null)
+            {
+                IPAddress parsed;
+                if (IPAddress.TryParse(ipv4, out parsed))
+                {
+                    PC device = pcs.getPCFromIP(parsed.GetAddressBytes());
+                    if (device != null)
+                    {
+                        string foundName = NormalizeDeviceDisplayName(device.name);
+                        if (!string.IsNullOrWhiteSpace(foundName) &&
+                            !string.Equals(foundName, "noname", StringComparison.OrdinalIgnoreCase))
+                            deviceName = foundName;
+                        if (device.mac != null &&
+                            !device.mac.Equals(System.Net.NetworkInformation.PhysicalAddress.None))
+                            macAddress = device.mac.ToString();
+                    }
+                }
+            }
+        }
+
+        private void RefreshTotalUsageView()
+        {
+            if (totalUsageGrid == null || totalUsageGrid.IsDisposed)
+                return;
+
+            totalUsageGrid.Rows.Clear();
+            List<KeyValuePair<string, long[]>> ordered =
+                new List<KeyValuePair<string, long[]>>(_trafficUsageTotals);
+            ordered.Sort(delegate(KeyValuePair<string, long[]> left,
+                KeyValuePair<string, long[]> right)
+            {
+                long leftTotal = AddTrafficBytes(left.Value[0], left.Value[1]);
+                long rightTotal = AddTrafficBytes(right.Value[0], right.Value[1]);
+                return rightTotal.CompareTo(leftTotal);
+            });
+
+            long networkDownload = 0L;
+            long networkUpload = 0L;
+            foreach (KeyValuePair<string, long[]> pair in ordered)
+            {
+                long download = pair.Value.Length > 0 ? Math.Max(0L, pair.Value[0]) : 0L;
+                long upload = pair.Value.Length > 1 ? Math.Max(0L, pair.Value[1]) : 0L;
+                networkDownload = AddTrafficBytes(networkDownload, download);
+                networkUpload = AddTrafficBytes(networkUpload, upload);
+
+                string deviceName;
+                string macAddress;
+                GetTrafficDeviceIdentity(pair.Key, out deviceName, out macAddress);
+                totalUsageGrid.Rows.Add(
+                    deviceName,
+                    pair.Key,
+                    macAddress,
+                    FormatTrafficUsage(download),
+                    FormatTrafficUsage(upload),
+                    FormatTrafficUsage(AddTrafficBytes(download, upload)));
+            }
+
+            long networkTotal = AddTrafficBytes(networkDownload, networkUpload);
+            if (totalUsageSummaryLabel != null)
+            {
+                totalUsageSummaryLabel.Text =
+                    "All devices  |  Download: " + FormatTrafficUsage(networkDownload) +
+                    "  |  Upload: " + FormatTrafficUsage(networkUpload) +
+                    "  |  Total: " + FormatTrafficUsage(networkTotal);
             }
         }
 
@@ -716,6 +829,7 @@ namespace SelfishNet
             }
 
             UpdateBlockedDevicesButtonText();
+            RefreshTotalUsageView();
         }
 
         private void RestoreServiceButtonState()
