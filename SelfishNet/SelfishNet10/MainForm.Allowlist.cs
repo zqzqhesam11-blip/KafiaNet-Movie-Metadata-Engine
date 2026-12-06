@@ -326,6 +326,7 @@ namespace SelfishNet
             this.ColBlock.Visible = true;
             this.ViewMenuBlock.Visible = true;
             this.deviceGrid.DataError += deviceGrid_DataError;
+            this.deviceGrid.CellValidating += deviceGrid_CellValidating;
             this.ClientSize = new Size(703, 402);
             this.MinimumSize = new Size(680, 390);
             this.BackColor = Color.FromArgb(11, 18, 30);
