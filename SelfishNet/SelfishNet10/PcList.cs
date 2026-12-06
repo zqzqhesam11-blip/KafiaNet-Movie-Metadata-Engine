@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Runtime.InteropServices;
+using System.Net.NetworkInformation;
 
 namespace SelfishNet
 {
@@ -22,28 +23,60 @@ namespace SelfishNet
             if (pc == null || pc.ip == null)
                 return false;
 
+            PC callbackDevice = pc;
+            bool added = true;
+            bool changed = false;
+
             lock (pclist.SyncRoot)
             {
                 foreach (PC item in pclist)
                 {
-                    if (item != null && item.ip != null &&
-                        string.Equals(item.ip.ToString(), pc.ip.ToString(), StringComparison.Ordinal))
+                    if (item == null || item.ip == null ||
+                        !string.Equals(item.ip.ToString(), pc.ip.ToString(), StringComparison.Ordinal))
+                        continue;
+
+                    // DHCP leases and Android randomized-MAC settings can change the
+                    // hardware address while the IPv4 address stays the same. Keep the
+                    // existing PC object (rate caps and counters live on it), but refresh
+                    // the identity used by ARP enforcement.
+                    if (pc.mac != null && !pc.mac.Equals(PhysicalAddress.None) &&
+                        (item.mac == null || !item.mac.Equals(pc.mac)))
                     {
-                        item.timeSinceLastRarp = DateTime.Now;
-                        return false;
+                        item.mac = pc.mac;
+                        changed = true;
                     }
+
+                    string incomingName = (pc.name ?? string.Empty).Trim();
+                    if (incomingName.Length > 0 &&
+                        !string.Equals(item.name, incomingName, StringComparison.Ordinal))
+                    {
+                        item.name = incomingName;
+                        changed = true;
+                    }
+
+                    if (pc.isGateway && !item.isGateway)
+                    {
+                        item.isGateway = true;
+                        changed = true;
+                    }
+
+                    item.timeSinceLastRarp = pc.timeSinceLastRarp ?? (ValueType)DateTime.Now;
+                    callbackDevice = item;
+                    added = false;
+                    break;
                 }
 
-                pclist.Add(pc);
+                if (added)
+                    pclist.Add(pc);
             }
 
-            // UI callbacks must not run while holding SyncRoot: the UI thread can
-            // be reading this list while a discovery thread is dispatching a callback.
+            // Notify consumers only after the item has been added/updated and SyncRoot
+            // released. A changed MAC must refresh the UI and the hostname lookup too.
             delegateOnNewPC callback = delOnNewPC;
-            if (callback != null)
-                callback(pc);
+            if (callback != null && (added || changed))
+                callback(callbackDevice);
 
-            return true;
+            return added;
         }
 
         public PC getLocalPC()
