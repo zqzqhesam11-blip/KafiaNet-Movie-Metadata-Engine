@@ -55,6 +55,7 @@ $required = @(
     @{ Text = 'NetworkKey='; Source = $serviceEngine },
     @{ Text = 'writtenAddresses'; Source = $serviceEngine },
     @{ Text = 'ConfirmNoInternetPassword'; Source = $allowlistUi },
+    @{ Text = '_activeDeviceView == 2 && view != 2'; Source = $allowlistUi },
     @{ Text = 'VerifyNoInternetPassword'; Source = $security },
     @{ Text = 'noInternetLayoutPanel'; Source = $allowlistUi },
     @{ Text = 'SelfishNetDarkColorTable'; Source = $allowlistUi }
@@ -75,6 +76,7 @@ if ($mainUi -match 'pC\.redirect = !Convert\.ToBoolean\(this\.deviceGrid\.Rows\[
 if ($mainUi -match 'CurrentCell\.ColumnIndex >= 5') { throw 'Bandwidth text cells are still committed on each keystroke.' }
 if ($designer -match 'DataGridViewNumericUpDownColumn|DataGridViewNumericUpDownElements') { throw 'Unstable third-party numeric-up-down columns remain.' }
 if ($allowlistUi -notmatch 'ToolStripProfessionalRenderer' -or $allowlistUi -notmatch 'DisplayStyle = ToolStripItemDisplayStyle\.ImageAndText') { throw 'Dark toolbar buttons are missing readable labels and theme rendering.' }
+if ($mainUi -notmatch 'authorizedExit = _activeDeviceView == 2[\s\S]*?ConfirmNoInternetPassword\(\)') { throw 'Exiting while No Internet is open does not use its fixed password.' }
 if ($serviceUi -match 'deviceGrid\.Rows\.Clear\(\)') { throw 'Routine refresh still rebuilds every device row and resets cap/usage cells.' }
 if ($serviceEngine -notmatch 'device\.redirect = true' -or $serviceEngine -notmatch 'forwarding restored') { throw 'Immediate forwarding restoration on Allow is missing.' }
 if ($serviceEngine -notmatch 'NetworkKey=' -or $serviceEngine -notmatch 'LoadPreviousTrafficUsage' -or $serviceEngine -notmatch '_restoredTrafficUsage\[address\]') { throw 'Cumulative device usage is not persisted and restored for the selected network.' }
