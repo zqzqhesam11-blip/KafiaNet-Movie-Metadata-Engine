@@ -51,7 +51,7 @@ if ($combined -match 'AdvancedDataGridView|TreeGridView|TreeGridNode|\.Nodes\[0\
 if ($project -match 'ExpandableGridView|AdvancedDataGridView') { throw 'Expandable-grid assembly is still referenced.' }
 if ($allowlistUi -match 'Name = "NoInternet"') { throw 'Blocked view still has a No Internet action.' }
 if ($allowlistUi -match 'BlockAction|AllowedDevicesGrid_CellContentClick|blockActionColumn') { throw 'The old row Block button remains instead of the real Block checkbox.' }
-if (-not $allowlistUi.Contains('this.ClientSize = new Size(820, 460)')) { throw 'The compact SelfishNet window size is missing.' }
+if (-not $allowlistUi.Contains('this.ClientSize = new Size(703, 402)')) { throw 'The compact SelfishNet window size is missing.' }
 if ($mainUi -match 'pC\.redirect = !Convert\.ToBoolean\(this\.deviceGrid\.Rows\[e\.RowIndex\]\.Cells\[7\]\.Value\)') { throw 'Block checkbox still only changes process-local forwarding state.' }
 if ($mainUi -notmatch 'EndsWith\("\.local", StringComparison\.OrdinalIgnoreCase\)') { throw 'Trailing .local hostname normalization is missing.' }
 if ($serviceUi -notmatch 'blockFromGrid[\s\S]*?blocked\.Add\(normalized\)') { throw 'Block checkbox value is not added to the Windows service policy.' }
