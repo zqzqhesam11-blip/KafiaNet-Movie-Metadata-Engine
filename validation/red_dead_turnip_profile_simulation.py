@@ -157,15 +157,32 @@ def run() -> None:
     expect(adreno830.driver_variant == "banners_aio_adreno_8xx_experimental",
            f"wrong A8xx AIO variant: {adreno830}")
 
-    adreno605 = classify_red_dead_device(
-        serial="unconfirmed605",
+    for model in (605, 608, 612, 613):
+        profile_6xx = classify_red_dead_device(
+            serial=f"mesa-a6xx-{model}",
+            android_api=33,
+            primary_abi="arm64-v8a",
+            supported_abis=("arm64-v8a",),
+            soc_model="SM4450" if model == 613 else "SM6225",
+            gpu_evidence=f"Adreno {model}",
+        )
+        expect(profile_6xx.eligible and profile_6xx.auto_select_driver,
+               f"Mesa-listed Adreno {model} must be selected for the matching AIO recipe: {profile_6xx}")
+        expect(profile_6xx.driver_variant == "banners_aio_adreno_6xx",
+               f"Mesa-listed Adreno {model} must use AIO 6xx settings: {profile_6xx}")
+        expect(profile_6xx.support_level == "mesa_upstream_device_entry_unvalidated",
+               f"Adreno {model} must keep the Mesa hardware-validation caveat: {profile_6xx}")
+
+    adreno613_soc = classify_red_dead_device(
+        serial="sm4450",
         android_api=33,
         primary_abi="arm64-v8a",
         supported_abis=("arm64-v8a",),
-        soc_model="SM6125",
-        gpu_evidence="Adreno 605",
+        soc_model="Qualcomm Technologies, Inc SM4450",
+        gpu_evidence="",
     )
-    expect(not adreno605.eligible, f"unconfirmed Adreno 605 must be rejected: {adreno605}")
+    expect(adreno613_soc.gpu_model == 613,
+           f"SM4450 must resolve to Adreno 613: {adreno613_soc}")
 
     note8 = classify_red_dead_device(
         serial="note8",

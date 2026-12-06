@@ -44,6 +44,7 @@ SOC_TO_ADRENO = {
     "SM6115": 610,   # Snapdragon 662
     "SM6125": 610,   # Snapdragon 665
     "SM6225": 610,   # Snapdragon 680
+    "SM4450": 613,   # Snapdragon 4 Gen 2
     "SM8150": 640,   # Snapdragon 855 family
     "SM8250": 650,   # Snapdragon 865 family
     "SM8350": 660,   # Snapdragon 888 family
@@ -198,9 +199,15 @@ def classify_red_dead_device(
         return profile(False, False, None, "unsupported_abi", "الجهاز لا يعلن دعم ARM64؛ لا يمكن استخدام حزمة Turnip.")
     if gpu_model is None:
         return profile(False, False, None, "unsupported_or_unknown_gpu", "لم يتم تأكيد معالج Adreno؛ الأجهزة ذات Mali/PowerVR أو GPU مجهول لا تحصل على تعديل Turnip.")
-    if gpu_model in {605, 608, 612}:
-        return profile(False, False, None, "mesa_gpu_not_confirmed", f"Adreno {gpu_model} مدرج كطراز يحتاج تحققًا إضافيًا؛ لن يتم تثبيته تلقائيًا.")
-    if 610 <= gpu_model <= 699:
+    if gpu_model in {605, 608, 612, 613}:
+        return profile(
+            True,
+            True,
+            "banners_aio_adreno_6xx",
+            "mesa_upstream_device_entry_unvalidated",
+            f"Adreno {gpu_model} موجود في جدول Mesa ضمن A6xx، لكن إدخال هذا الطراز معلّم بأنه يحتاج اختبارًا على العتاد؛ سيُستخدم Banners-AIO مع اعتبار التوافق غير متحقق ميدانيًا.",
+        )
+    if 600 <= gpu_model <= 699:
         return profile(
             True,
             True,
