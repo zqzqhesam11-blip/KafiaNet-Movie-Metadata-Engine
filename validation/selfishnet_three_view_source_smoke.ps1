@@ -11,6 +11,7 @@ $pc = Get-Content 'SelfishNet/SelfishNet10/PC.cs' -Raw
 $security = Get-Content 'SelfishNet/SelfishNet10/MainForm.Security.cs' -Raw
 $designer = Get-Content 'SelfishNet/SelfishNet10/MainForm.Designer.cs' -Raw
 
+if ($security.Contains('مثفسلخ')) { throw 'The fixed No Internet password must not be stored as plaintext in application source.' }
 $required = @(
     @{ Text = 'DataGridView deviceGrid'; Source = $designer },
     @{ Text = 'this.ColBlock.Visible = true'; Source = $allowlistUi },
