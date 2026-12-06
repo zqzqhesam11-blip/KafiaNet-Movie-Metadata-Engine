@@ -62,6 +62,23 @@ namespace SelfishNet
         //	}
         //}
 
+        private static string NormalizeDeviceDisplayName(string name)
+        {
+            string value = (name ?? string.Empty).Trim();
+            while (value.EndsWith(".", StringComparison.Ordinal))
+                value = value.Substring(0, value.Length - 1).TrimEnd();
+
+            while (value.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+                value = value.Substring(0, value.Length - 6).TrimEnd();
+
+            return value;
+        }
+
+        private static string BuildDeviceFallbackName(string ipv4)
+        {
+            return "Device (" + (ipv4 ?? "unknown IP") + ")";
+        }
+
         private void AddPc(PC pc)
         {
             if (pc == null || pc.ip == null)
@@ -118,10 +135,10 @@ namespace SelfishNet
                 return;
 
             DataGridViewRow node = FindAllowedDeviceRow(ipv4);
-            string deviceName = device == null || string.IsNullOrWhiteSpace(device.name) ||
-                string.Equals(device.name, "noname", StringComparison.OrdinalIgnoreCase)
-                ? "Device " + ipv4.Substring(ipv4.LastIndexOf('.') + 1)
-                : device.name;
+            string deviceName = NormalizeDeviceDisplayName(device == null ? null : device.name);
+            if (deviceName.Length == 0 ||
+                string.Equals(deviceName, "noname", StringComparison.OrdinalIgnoreCase))
+                deviceName = BuildDeviceFallbackName(ipv4);
             string macAddress = device == null || device.mac == null ||
                 device.mac.Equals(PhysicalAddress.None)
                 ? ""
@@ -147,9 +164,8 @@ namespace SelfishNet
             }
 
             RestoreServiceDeviceState(node, device);
-            _loadingServiceDeviceState = true;
-            try { node.Cells[7].Value = false; }
-            finally { _loadingServiceDeviceState = false; }
+            node.Cells[0].ToolTipText = deviceName;
+            node.Cells[2].ToolTipText = macAddress;
         }
 
         private void RemoveAllowedDeviceRow(string ipv4)
@@ -351,8 +367,10 @@ namespace SelfishNet
             if (string.IsNullOrWhiteSpace(hostName) || IPAddress.TryParse(hostName, out parsed))
                 hostName = TryResolveNetBiosName(device.ip.ToString());
 
-            if (string.IsNullOrWhiteSpace(hostName))
-                hostName = "Device " + device.ip.ToString().Substring(device.ip.ToString().LastIndexOf('.') + 1);
+            hostName = NormalizeDeviceDisplayName(hostName);
+            if (string.IsNullOrWhiteSpace(hostName) ||
+                string.Equals(hostName, "noname", StringComparison.OrdinalIgnoreCase))
+                hostName = BuildDeviceFallbackName(device.ip.ToString());
 
             device.name = hostName;
             updateTreeViewNameCallBack(device, hostName);
@@ -755,30 +773,16 @@ namespace SelfishNet
                         }
                     }
                 }
-                if (e.ColumnIndex == 7 && e.RowIndex >= 0)
-                {
-                    IPAddress ipAddress1 = tools.getIpAddress(this.deviceGrid.Rows[e.RowIndex].Cells[1].Value.ToString());
-                    if (this.deviceGrid.Rows[e.RowIndex].Cells[0].Value.ToString().CompareTo("") != 0)
-                    {
-                        PC pC = this.pcs.getPCFromIP(ipAddress1.GetAddressBytes());
-                        if (pC != null && !IsAllowlistModeEnabled)
-                        {
-                            lock (pC)
-                            {
-                                // The Block checkbox is the inverse of the engine's
-                                // packet-forwarding flag. Read its value rather than
-                                // toggling state, so repeated edits stay consistent.
-                                pC.redirect = !Convert.ToBoolean(this.deviceGrid.Rows[e.RowIndex].Cells[7].Value);
-                            }
-                        }
-                    }
-                }
                 if ((e.ColumnIndex == 5 || e.ColumnIndex == 6 ||
                     e.ColumnIndex == 7 || e.ColumnIndex == 8) &&
                     e.RowIndex >= 0 && !_loadingServiceDeviceState)
                 {
-                    // Forwarding and spoof state are applied by the background service.
+                    // Block, spoof exceptions, and rate caps are persisted for the
+                    // Windows service. Refresh the category views after a Block
+                    // checkbox change so the row immediately moves to Blocked.
                     PublishServiceConfiguration();
+                    if (e.ColumnIndex == 7)
+                        RefreshDeviceViews();
                 }
             }
             catch (Exception exception)
@@ -803,16 +807,19 @@ namespace SelfishNet
                 return;
 
             string ipv4 = pc.ip.ToString();
-            pc.name = str;
+            string normalizedName = NormalizeDeviceDisplayName(str);
+            if (normalizedName.Length == 0)
+                normalizedName = BuildDeviceFallbackName(ipv4);
+            pc.name = normalizedName;
             PostToUiThread(delegate
             {
                 DataGridViewRow node = FindAllowedDeviceRow(ipv4);
                 if (node != null)
-                    node.Cells[0].Value = str;
+                    node.Cells[0].Value = normalizedName;
 
-                UpdateAllowedDeviceName(ipv4, str);
-                UpdateManagedDeviceName(blockedDevicesGrid, ipv4, str);
-                UpdateManagedDeviceName(noInternetDevicesGrid, ipv4, str);
+                UpdateAllowedDeviceName(ipv4, normalizedName);
+                UpdateManagedDeviceName(blockedDevicesGrid, ipv4, normalizedName);
+                UpdateManagedDeviceName(noInternetDevicesGrid, ipv4, normalizedName);
             });
         }
 
