@@ -135,6 +135,7 @@ namespace SelfishNet
                 return;
 
             DataGridViewRow node = FindAllowedDeviceRow(ipv4);
+            bool isNewRow = node == null;
             string deviceName = NormalizeDeviceDisplayName(device == null ? null : device.name);
             if (deviceName.Length == 0 ||
                 string.Equals(deviceName, "noname", StringComparison.OrdinalIgnoreCase))
@@ -163,7 +164,11 @@ namespace SelfishNet
                     node.Cells[2].Value = macAddress;
             }
 
-            RestoreServiceDeviceState(node, device);
+            // Restore saved caps and Block status only when a row is first created.
+            // Rebuilding the list on each ARP refresh must not overwrite values being
+            // edited or the live usage cells with an older configuration snapshot.
+            if (isNewRow)
+                RestoreServiceDeviceState(node, device);
             node.Cells[0].ToolTipText = deviceName;
             node.Cells[2].ToolTipText = macAddress;
         }
@@ -762,9 +767,12 @@ namespace SelfishNet
 
         private void deviceGrid_CurrentCellDirtyStateChanged(object sender, EventArgs e)
         {
+            // Commit checkbox clicks immediately. Text limits must remain in edit
+            // mode until the user finishes typing (otherwise "10" commits as "1").
             if (this.deviceGrid.CurrentCell != null &&
                 this.deviceGrid.IsCurrentCellDirty &&
-                this.deviceGrid.CurrentCell.ColumnIndex >= 5)
+                (this.deviceGrid.CurrentCell.ColumnIndex == 7 ||
+                 this.deviceGrid.CurrentCell.ColumnIndex == 8))
             {
                 this.deviceGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
             }
