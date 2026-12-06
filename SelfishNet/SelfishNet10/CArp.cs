@@ -463,12 +463,6 @@ namespace SelfishNet
                 }
 
                 PC uploadClient = pcList.getPCFromIP(sourceIp);
-                if (uploadClient == null || uploadClient.isGateway || uploadClient.isLocalPc)
-                {
-                    // Retain MAC-based discovery as a fallback for clients whose
-                    // IP entry is being refreshed at the moment the packet arrives.
-                    uploadClient = pcList.getPCFromMac(sourceMac);
-                }
 
                 if (uploadClient != null && !uploadClient.isGateway && !uploadClient.isLocalPc)
                 {
