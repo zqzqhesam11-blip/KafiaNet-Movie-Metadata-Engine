@@ -60,6 +60,19 @@ namespace SelfishNet
                         changed = true;
                     }
 
+                    // Devices that only expose a generic fallback name may acquire
+                    // a hostname later (for example after Wi-Fi reconnect). Retry lookup
+                    // at a bounded interval rather than flooding DNS on every ARP packet.
+                    string knownName = (item.name ?? string.Empty).Trim();
+                    bool nameUnresolved = knownName.Length == 0 ||
+                        knownName.StartsWith("Device (", StringComparison.OrdinalIgnoreCase) ||
+                        knownName.StartsWith("Device ", StringComparison.OrdinalIgnoreCase);
+                    if (nameUnresolved && DateTime.UtcNow >= item.nextNameLookupUtc)
+                    {
+                        item.nextNameLookupUtc = DateTime.UtcNow.AddMinutes(1);
+                        changed = true;
+                    }
+
                     item.timeSinceLastRarp = pc.timeSinceLastRarp ?? (ValueType)DateTime.Now;
                     callbackDevice = item;
                     added = false;
@@ -67,7 +80,11 @@ namespace SelfishNet
                 }
 
                 if (added)
+                {
+                    if (string.IsNullOrWhiteSpace(pc.name))
+                        pc.nextNameLookupUtc = DateTime.UtcNow.AddMinutes(1);
                     pclist.Add(pc);
+                }
             }
 
             // Notify consumers only after the item has been added/updated and SyncRoot
