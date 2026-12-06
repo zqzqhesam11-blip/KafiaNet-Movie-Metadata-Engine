@@ -149,7 +149,7 @@ namespace SelfishNet
             {
                 object[] values = new object[]
                 {
-                    deviceName, ipv4, macAddress, "0.0", "0.0", 0, 0, false, true, "0 KB"
+                    deviceName, ipv4, macAddress, "0.0", "0.0", 0, 0, false, true
                 };
                 int rowIndex = deviceGrid.Rows.Add(values);
                 node = deviceGrid.Rows[rowIndex];
