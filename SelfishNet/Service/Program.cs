@@ -191,6 +191,9 @@ namespace KafiaNet.SelfishNetService
         private readonly HashSet<string> _currentlySpoofed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _automaticallyBlockedAddresses =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DateTime> _nextMacRefreshUtc =
+            new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private DateTime _nextGatewayMacRefreshUtc = DateTime.MinValue;
         private DateTime _nextSpoofUtc = DateTime.MinValue;
         private DateTime _nextNetworkValidationUtc = DateTime.MinValue;
         private DateTime _nextDiscoveryUtc;
@@ -315,7 +318,13 @@ namespace KafiaNet.SelfishNetService
                 _configuration = configuration;
                 _arp.SetAccessPolicy(configuration.AllowlistEnabled,
                     configuration.AllowedIPv4.Select(IPAddress.Parse).ToArray());
-                ServiceLog.Write("Updated auto-block, device access, and bandwidth policy.");
+
+                // A newly blocked phone should not wait for the normal 4-second
+                // sweep or the 60-second discovery interval before ARP enforcement
+                // is retried. A failed attempt below requests fresh MAC mappings.
+                _nextSpoofUtc = DateTime.MinValue;
+                _nextDiscoveryUtc = DateTime.MinValue;
+                ServiceLog.Write("Updated auto-block, device access, and bandwidth policy; immediate enforcement scheduled.");
             }
         }
 
@@ -396,12 +405,42 @@ namespace KafiaNet.SelfishNetService
 
                 if (shouldSpoof)
                 {
-                    _arp.Spoof(device.ip, gateway.ip);
-                    _currentlySpoofed.Add(address);
+                    if (_arp.TrySpoof(device.ip, gateway.ip))
+                    {
+                        _currentlySpoofed.Add(address);
+                        _nextMacRefreshUtc.Remove(address);
+                    }
+                    else
+                    {
+                        _currentlySpoofed.Remove(address);
+
+                        DateTime retryAt;
+                        if (!_nextMacRefreshUtc.TryGetValue(address, out retryAt) ||
+                            now >= retryAt)
+                        {
+                            // A phone can retain its IP while its randomized MAC
+                            // changes, and ARP may not have refreshed our cache yet.
+                            // Ask for a new mapping and retry enforcement on the
+                            // next sweep instead of silently treating this as blocked.
+                            _arp.FindMac(address);
+                            _nextMacRefreshUtc[address] = now.AddSeconds(15);
+
+                            if (now >= _nextGatewayMacRefreshUtc)
+                            {
+                                _arp.FindMac(gateway.ip.ToString());
+                                _nextGatewayMacRefreshUtc = now.AddSeconds(15);
+                            }
+
+                            ServiceLog.Write("ARP enforcement pending fresh MAC mapping for client " +
+                                address + (blocked ? " (blocked / No Internet)." : "."));
+                        }
+                    }
                 }
-                else if (_currentlySpoofed.Remove(address))
+                else
                 {
-                    _arp.UnSpoof(device.ip, gateway.ip);
+                    _nextMacRefreshUtc.Remove(address);
+                    if (_currentlySpoofed.Remove(address))
+                        _arp.UnSpoof(device.ip, gateway.ip);
                 }
             }
         }
