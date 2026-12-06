@@ -34,7 +34,7 @@ public final class RedDeadTurnipAppComponentFactory extends AppComponentFactory 
     private static final String ORIGINAL_FACTORY_META =
             "com.kafianet.reddead.ORIGINAL_APP_COMPONENT_FACTORY";
     private static final String DRIVER_ASSET =
-            "assets/kafianet_red_dead/Turnip-v27.0.0-20261204-r2.zip";
+            "assets/kafianet_red_dead/Turnip-v27.0.0-20261205-r4-Banners-AIO.zip";
     private static final String DRIVER_NAME = "libvulkan_freedreno.so";
     private static final long MAX_DRIVER_BYTES = 128L * 1024L * 1024L;
 

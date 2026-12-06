@@ -123,7 +123,35 @@ def test_turnip_patch_failure_never_returns_original_apk():
                 raise AssertionError("Turnip patcher returned an original APK install set without Vulkan evidence.")
 
 
+
+
+def test_bootstrap_asset_matches_driver_archive():
+    root = Path(__file__).resolve().parents[1]
+    java_path = (
+        root
+        / "android-helper"
+        / "reddead-bootstrap"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "kafianet"
+        / "reddead"
+        / "bootstrap"
+        / "RedDeadTurnipAppComponentFactory.java"
+    )
+    source = java_path.read_text(encoding="utf-8")
+    expected = f'assets/kafianet_red_dead/{TURNIP_STANDARD_RELEASE["asset"]}'
+    if f'"{expected}"' not in source:
+        raise AssertionError(
+            "Android bootstrap asset path does not match the pinned Banners-AIO archive."
+        )
+    if "Turnip-v27.0.0-20261204-r2.zip" in source:
+        raise AssertionError("Android bootstrap still references the obsolete Turnip archive.")
+
+
 def run():
+    test_bootstrap_asset_matches_driver_archive()
     test_unsupported_device_is_rejected_before_apk_pull()
     test_turnip_patch_failure_never_returns_original_apk()
     print("RED_DEAD_INSTALL_POLICY_SIMULATION: PASS")
