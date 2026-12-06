@@ -199,9 +199,9 @@ namespace SelfishNet
             bool authorizedExit = true;
             if (!_allowExitWithoutConfiguredPassword && !operatingSystemShutdown)
             {
-                authorizedExit = _activeDeviceView == 2
-                    ? ConfirmNoInternetPassword()
-                    : ConfirmPassword("Enter the password to exit KafiaNet SelfishNet");
+                // Application exit uses its own unlock credential. The fixed
+                // No Internet password is only for entering that protected view.
+                authorizedExit = ConfirmPassword("Enter the password to exit KafiaNet SelfishNet");
             }
 
             if (!authorizedExit)
