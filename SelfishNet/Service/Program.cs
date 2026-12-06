@@ -68,6 +68,16 @@ namespace KafiaNet.SelfishNetService
             }
         }
 
+        internal static string TrafficUsagePath
+        {
+            get
+            {
+                return Path.Combine(
+                    Path.GetDirectoryName(ConfigPath),
+                    "traffic-usage.csv");
+            }
+        }
+
         internal static EngineConfiguration Load()
         {
             EngineConfiguration result = new EngineConfiguration();
@@ -197,6 +207,7 @@ namespace KafiaNet.SelfishNetService
         private DateTime _nextSpoofUtc = DateTime.MinValue;
         private DateTime _nextNetworkValidationUtc = DateTime.MinValue;
         private DateTime _nextDiscoveryUtc;
+        private DateTime _nextUsageSnapshotUtc = DateTime.MinValue;
         private bool _disposed;
 
         private NetworkEngine(NetworkInterface adapter, EngineConfiguration configuration)
@@ -315,13 +326,43 @@ namespace KafiaNet.SelfishNetService
 
             if (!string.Equals(_configuration.PolicyKey, configuration.PolicyKey, StringComparison.Ordinal))
             {
+                HashSet<string> releasedAddresses =
+                    new HashSet<string>(_configuration.BlockedIPv4, StringComparer.OrdinalIgnoreCase);
+                releasedAddresses.ExceptWith(configuration.BlockedIPv4);
+                releasedAddresses.UnionWith(configuration.AllowedDeviceIPv4);
+
                 _configuration = configuration;
                 _arp.SetAccessPolicy(configuration.AllowlistEnabled,
                     configuration.AllowedIPv4.Select(IPAddress.Parse).ToArray());
 
-                // A newly blocked phone should not wait for the normal 4-second
-                // sweep or the 60-second discovery interval before ARP enforcement
-                // is retried. A failed attempt below requests fresh MAC mappings.
+                // Release a device immediately when it leaves Blocked / No Internet.
+                // Auto-block state is cleared before the next sweep, forwarding is
+                // restored at once, and a fresh ARP mapping is requested for the phone.
+                if (releasedAddresses.Count > 0)
+                {
+                    ArrayList snapshot;
+                    lock (_devices.pclist.SyncRoot)
+                        snapshot = new ArrayList(_devices.pclist);
+
+                    foreach (object item in snapshot)
+                    {
+                        PC device = item as PC;
+                        if (device == null || device.ip == null)
+                            continue;
+
+                        string address = device.ip.ToString();
+                        if (!releasedAddresses.Contains(address))
+                            continue;
+
+                        _automaticallyBlockedAddresses.Remove(address);
+                        lock (device)
+                            device.redirect = true;
+                        _arp.FindMac(address);
+                        ServiceLog.Write("Released client " + address +
+                            "; forwarding restored and ARP identity refresh requested.");
+                    }
+                }
+
                 _nextSpoofUtc = DateTime.MinValue;
                 _nextDiscoveryUtc = DateTime.MinValue;
                 ServiceLog.Write("Updated auto-block, device access, and bandwidth policy; immediate enforcement scheduled.");
@@ -334,6 +375,7 @@ namespace KafiaNet.SelfishNetService
                 return;
 
             DateTime now = DateTime.UtcNow;
+            WriteTrafficUsageSnapshot(now);
             if (now >= _nextNetworkValidationUtc)
             {
                 NetworkInterface adapter = NetworkInterface.GetAllNetworkInterfaces()
@@ -442,6 +484,49 @@ namespace KafiaNet.SelfishNetService
                     if (_currentlySpoofed.Remove(address))
                         _arp.UnSpoof(device.ip, gateway.ip);
                 }
+            }
+        }
+
+        private void WriteTrafficUsageSnapshot(DateTime now)
+        {
+            if (now < _nextUsageSnapshotUtc)
+                return;
+
+            _nextUsageSnapshotUtc = now.AddSeconds(1);
+            try
+            {
+                ArrayList snapshot;
+                lock (_devices.pclist.SyncRoot)
+                    snapshot = new ArrayList(_devices.pclist);
+
+                List<string> lines = new List<string>();
+                lines.Add("UpdatedUtc=" + now.ToString("o", CultureInfo.InvariantCulture));
+                foreach (object item in snapshot)
+                {
+                    PC device = item as PC;
+                    if (device == null || device.ip == null ||
+                        device.isGateway || device.isLocalPc)
+                        continue;
+
+                    long downloadBytes = Interlocked.Read(ref device.totalPacketReceivedBytes);
+                    long uploadBytes = Interlocked.Read(ref device.totalPacketSentBytes);
+                    lines.Add(device.ip.ToString() + "=" +
+                        downloadBytes.ToString(CultureInfo.InvariantCulture) + "," +
+                        uploadBytes.ToString(CultureInfo.InvariantCulture));
+                }
+
+                string directory = Path.GetDirectoryName(EngineConfiguration.TrafficUsagePath);
+                Directory.CreateDirectory(directory);
+                string temporary = EngineConfiguration.TrafficUsagePath + ".tmp";
+                File.WriteAllLines(temporary, lines.ToArray());
+                if (File.Exists(EngineConfiguration.TrafficUsagePath))
+                    File.Replace(temporary, EngineConfiguration.TrafficUsagePath, null);
+                else
+                    File.Move(temporary, EngineConfiguration.TrafficUsagePath);
+            }
+            catch (Exception ex)
+            {
+                ServiceLog.Write("Could not publish traffic usage snapshot: " + ex.Message);
             }
         }
 
