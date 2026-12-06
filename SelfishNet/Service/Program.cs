@@ -201,6 +201,10 @@ namespace KafiaNet.SelfishNetService
         private readonly HashSet<string> _currentlySpoofed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _automaticallyBlockedAddresses =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, long[]> _restoredTrafficUsage =
+            new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _restoredTrafficUsageApplied =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> _nextMacRefreshUtc =
             new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private DateTime _nextGatewayMacRefreshUtc = DateTime.MinValue;
@@ -214,6 +218,7 @@ namespace KafiaNet.SelfishNetService
         {
             _configuration = configuration;
             _nextDiscoveryUtc = DateTime.UtcNow.AddSeconds(60);
+            LoadPreviousTrafficUsage(configuration.NetworkKey);
             _arp = new CArp(adapter, _devices, ServiceLog.Write);
 
             IPAddress local = new IPAddress(_arp.localIP);
@@ -369,6 +374,80 @@ namespace KafiaNet.SelfishNetService
             }
         }
 
+        private void LoadPreviousTrafficUsage(string expectedNetworkKey)
+        {
+            try
+            {
+                if (!File.Exists(EngineConfiguration.TrafficUsagePath))
+                    return;
+
+                string savedNetworkKey = null;
+                Dictionary<string, long[]> loaded =
+                    new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (string line in File.ReadAllLines(EngineConfiguration.TrafficUsagePath))
+                {
+                    if (string.IsNullOrWhiteSpace(line))
+                        continue;
+
+                    int split = line.IndexOf('=');
+                    if (split <= 0)
+                        continue;
+
+                    string address = line.Substring(0, split).Trim();
+                    string value = line.Substring(split + 1).Trim();
+                    if (string.Equals(address, "NetworkKey", StringComparison.OrdinalIgnoreCase))
+                    {
+                        savedNetworkKey = value;
+                        continue;
+                    }
+
+                    IPAddress parsedAddress;
+                    if (!IPAddress.TryParse(address, out parsedAddress) ||
+                        parsedAddress.AddressFamily != AddressFamily.InterNetwork)
+                        continue;
+
+                    string[] counters = value.Split(',');
+                    long downloadBytes;
+                    long uploadBytes;
+                    if (counters.Length != 2 ||
+                        !long.TryParse(counters[0], NumberStyles.None, CultureInfo.InvariantCulture, out downloadBytes) ||
+                        !long.TryParse(counters[1], NumberStyles.None, CultureInfo.InvariantCulture, out uploadBytes) ||
+                        downloadBytes < 0 || uploadBytes < 0)
+                        continue;
+
+                    loaded[parsedAddress.ToString()] = new long[] { downloadBytes, uploadBytes };
+                }
+
+                if (string.Equals(savedNetworkKey, expectedNetworkKey, StringComparison.Ordinal))
+                {
+                    foreach (KeyValuePair<string, long[]> pair in loaded)
+                        _restoredTrafficUsage[pair.Key] = pair.Value;
+                    ServiceLog.Write("Restored cumulative traffic counters for " +
+                        _restoredTrafficUsage.Count + " client address(es).");
+                }
+            }
+            catch (Exception ex)
+            {
+                ServiceLog.Write("Could not restore prior traffic counters: " + ex.Message);
+            }
+        }
+
+        private void RestoreTrafficCountersIfAvailable(PC device)
+        {
+            if (device == null || device.ip == null)
+                return;
+
+            string address = device.ip.ToString();
+            long[] saved;
+            if (!_restoredTrafficUsage.TryGetValue(address, out saved) ||
+                !_restoredTrafficUsageApplied.Add(address))
+                return;
+
+            Interlocked.Exchange(ref device.totalPacketReceivedBytes, saved[0]);
+            Interlocked.Exchange(ref device.totalPacketSentBytes, saved[1]);
+        }
+
         internal void Tick()
         {
             if (_disposed)
@@ -415,6 +494,7 @@ namespace KafiaNet.SelfishNetService
                     continue;
 
                 string address = device.ip.ToString();
+                RestoreTrafficCountersIfAvailable(device);
                 bool explicitlyAllowed = _configuration.AllowedDeviceIPv4.Contains(address);
                 if (explicitlyAllowed)
                 {
@@ -500,6 +580,7 @@ namespace KafiaNet.SelfishNetService
                     snapshot = new ArrayList(_devices.pclist);
 
                 List<string> lines = new List<string>();
+                lines.Add("NetworkKey=" + _configuration.NetworkKey);
                 lines.Add("UpdatedUtc=" + now.ToString("o", CultureInfo.InvariantCulture));
                 foreach (object item in snapshot)
                 {
