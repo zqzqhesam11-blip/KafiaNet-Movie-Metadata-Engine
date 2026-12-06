@@ -78,6 +78,7 @@ if ($allowlistUi -notmatch 'ToolStripProfessionalRenderer' -or $allowlistUi -not
 if ($serviceUi -match 'deviceGrid\.Rows\.Clear\(\)') { throw 'Routine refresh still rebuilds every device row and resets cap/usage cells.' }
 if ($serviceEngine -notmatch 'device\.redirect = true' -or $serviceEngine -notmatch 'forwarding restored') { throw 'Immediate forwarding restoration on Allow is missing.' }
 if ($serviceEngine -notmatch 'NetworkKey=' -or $serviceEngine -notmatch 'LoadPreviousTrafficUsage' -or $serviceEngine -notmatch '_restoredTrafficUsage\[address\]') { throw 'Cumulative device usage is not persisted and restored for the selected network.' }
+if ($arp -notmatch 'pcapredirect\.pcapnet_sendpacket\(numArray\) == 0') { throw 'Traffic totals are not restricted to successfully forwarded packets.' }
 if ($designer -notmatch 'ColTotalUsage' -or $designer -notmatch 'HeaderText = "Total Usage"') { throw 'The Total Usage column is missing from the device table.' }
 if ($allowlistUi -notmatch 'RowStyle\(SizeType\.Absolute, 44F\)' -or $allowlistUi -notmatch 'noInternetLayoutPanel\.Controls\.Add\(noInternetDevicesGrid, 0, 1\)') { throw 'No Internet grid does not have a dedicated row below its input bar.' }
 if ($mainUi -notmatch 'EndsWith\("\.local", StringComparison\.OrdinalIgnoreCase\)') { throw 'Trailing .local hostname normalization is missing.' }
