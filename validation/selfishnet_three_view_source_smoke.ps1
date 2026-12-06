@@ -51,6 +51,9 @@ $required = @(
     @{ Text = 'Interlocked.Add(ref pCFromMac.totalPacketSentBytes'; Source = $arp },
     @{ Text = 'WriteTrafficUsageSnapshot'; Source = $serviceEngine },
     @{ Text = 'releasedAddresses'; Source = $serviceEngine },
+    @{ Text = 'LoadPreviousTrafficUsage'; Source = $serviceEngine },
+    @{ Text = 'NetworkKey='; Source = $serviceEngine },
+    @{ Text = 'writtenAddresses'; Source = $serviceEngine },
     @{ Text = 'ConfirmNoInternetPassword'; Source = $allowlistUi },
     @{ Text = 'VerifyNoInternetPassword'; Source = $security },
     @{ Text = 'noInternetLayoutPanel'; Source = $allowlistUi },
@@ -74,6 +77,9 @@ if ($designer -match 'DataGridViewNumericUpDownColumn|DataGridViewNumericUpDownE
 if ($allowlistUi -notmatch 'ToolStripProfessionalRenderer' -or $allowlistUi -notmatch 'DisplayStyle = ToolStripItemDisplayStyle\.ImageAndText') { throw 'Dark toolbar buttons are missing readable labels and theme rendering.' }
 if ($serviceUi -match 'deviceGrid\.Rows\.Clear\(\)') { throw 'Routine refresh still rebuilds every device row and resets cap/usage cells.' }
 if ($serviceEngine -notmatch 'device\.redirect = true' -or $serviceEngine -notmatch 'forwarding restored') { throw 'Immediate forwarding restoration on Allow is missing.' }
+if ($serviceEngine -notmatch 'NetworkKey=' -or $serviceEngine -notmatch 'LoadPreviousTrafficUsage' -or $serviceEngine -notmatch '_restoredTrafficUsage\[address\]') { throw 'Cumulative device usage is not persisted and restored for the selected network.' }
+if ($designer -notmatch 'ColTotalUsage' -or $designer -notmatch 'HeaderText = "Total Usage"') { throw 'The Total Usage column is missing from the device table.' }
+if ($allowlistUi -notmatch 'RowStyle\(SizeType\.Absolute, 44F\)' -or $allowlistUi -notmatch 'noInternetLayoutPanel\.Controls\.Add\(noInternetDevicesGrid, 0, 1\)') { throw 'No Internet grid does not have a dedicated row below its input bar.' }
 if ($mainUi -notmatch 'EndsWith\("\.local", StringComparison\.OrdinalIgnoreCase\)') { throw 'Trailing .local hostname normalization is missing.' }
 if ($serviceUi -notmatch 'blockFromGrid[\s\S]*?blocked\.Add\(normalized\)') { throw 'Block checkbox value is not added to the Windows service policy.' }
 if ($serviceEngine -notmatch '_arp\.TrySpoof\(device\.ip, gateway\.ip\)') { throw 'Service does not verify ARP spoof packet delivery.' }
