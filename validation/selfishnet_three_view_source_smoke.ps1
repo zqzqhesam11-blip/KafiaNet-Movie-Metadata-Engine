@@ -48,6 +48,8 @@ $required = @(
     @{ Text = 'totalUsageGrid'; Source = $allowlistUi },
     @{ Text = 'RefreshTotalUsageView'; Source = $serviceUi },
     @{ Text = '_trafficUsageTotals'; Source = $serviceUi },
+    @{ Text = 'snapshotNetworkKey'; Source = $serviceUi },
+    @{ Text = 'selectedNetworkKey'; Source = $serviceUi },
     @{ Text = 'totalPacketReceivedBytes'; Source = $pc },
     @{ Text = 'totalPacketSentBytes'; Source = $pc },
     @{ Text = 'Interlocked.Add(ref pCFromIP.totalPacketReceivedBytes'; Source = $arp },
@@ -89,6 +91,7 @@ if ($allowlistUi -match 'ColTotalUsage') { throw 'The Total Usage page must not 
 if ($allowlistUi -notmatch 'navigation\.Controls\.Add\(showNoInternetButton\)[\s\S]*?navigation\.Controls\.Add\(showTotalUsageButton\)') { throw 'Total Usage is not the fourth navigation page immediately after No Internet.' }
 if ($allowlistUi -notmatch 'showTotalUsageButton = CreateNavigationButton\("Total Usage"') { throw 'The separate Total Usage navigation button is missing.' }
 if ($serviceUi -notmatch 'totalUsageGrid\.Rows\.Add' -or $serviceUi -notmatch 'All devices[\s\S]*?Total:') { throw 'The Total Usage page does not show per-device and network-wide totals.' }
+if ($serviceUi -notmatch 'snapshotNetworkKey[\s\S]*?selectedNetworkKey[\s\S]*?StringComparison\.Ordinal') { throw 'Traffic totals are not scoped to the selected adapter, local IPv4 and gateway.' }
 if ($serviceUi -match 'deviceGrid\.Rows\.Clear\(\)') { throw 'Routine refresh still rebuilds every device row and resets cap/usage cells.' }
 if ($serviceEngine -notmatch 'device\.redirect = true' -or $serviceEngine -notmatch 'forwarding restored') { throw 'Immediate forwarding restoration on Allow is missing.' }
 if ($serviceEngine -notmatch '_arp\.FindMac\(configuration\.GatewayIPv4\)' -or $serviceEngine -notmatch '_nextMacRefreshUtc\.Remove\(address\)') { throw 'Allow does not refresh both the gateway and client ARP mappings.' }
