@@ -79,6 +79,7 @@ if ($allowlistUi -notmatch 'ToolStripProfessionalRenderer' -or $allowlistUi -not
 if ($mainUi -notmatch 'authorizedExit = _activeDeviceView == 2[\s\S]*?ConfirmNoInternetPassword\(\)') { throw 'Exiting while No Internet is open does not use its fixed password.' }
 if ($serviceUi -match 'deviceGrid\.Rows\.Clear\(\)') { throw 'Routine refresh still rebuilds every device row and resets cap/usage cells.' }
 if ($serviceEngine -notmatch 'device\.redirect = true' -or $serviceEngine -notmatch 'forwarding restored') { throw 'Immediate forwarding restoration on Allow is missing.' }
+if ($serviceEngine -notmatch '_arp\.FindMac\(configuration\.GatewayIPv4\)' -or $serviceEngine -notmatch '_nextMacRefreshUtc\.Remove\(address\)') { throw 'Allow does not refresh both the gateway and client ARP mappings.' }
 if ($serviceEngine -notmatch 'NetworkKey=' -or $serviceEngine -notmatch 'LoadPreviousTrafficUsage' -or $serviceEngine -notmatch '_restoredTrafficUsage\[address\]') { throw 'Cumulative device usage is not persisted and restored for the selected network.' }
 if ($arp -notmatch 'pcapredirect\.pcapnet_sendpacket\(numArray\) == 0') { throw 'Traffic totals are not restricted to successfully forwarded packets.' }
 if ($designer -notmatch 'ColTotalUsage' -or $designer -notmatch 'HeaderText = "Total Usage"') { throw 'The Total Usage column is missing from the device table.' }
