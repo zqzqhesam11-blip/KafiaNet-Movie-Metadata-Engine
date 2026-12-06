@@ -69,7 +69,7 @@ def run() -> None:
     )
     expect(note10.gpu_model == 640, f"wrong Note10+ GPU: {note10}")
     expect(note10.eligible and note10.auto_select_driver, f"Adreno 640 should be Standard candidate: {note10}")
-    expect(note10.driver_variant == "standard", f"wrong driver variant: {note10}")
+    expect(note10.driver_variant == "banners_aio_adreno_6xx", f"Note10+ must use the AIO 6xx recipe: {note10}")
 
     # Explicit GPU evidence wins over SoC fallback.
     explicit = classify_red_dead_device(
@@ -81,7 +81,8 @@ def run() -> None:
         gpu_evidence="OpenGL renderer: Adreno (TM) 750",
     )
     expect(explicit.gpu_model == 750, f"explicit GPU renderer was ignored: {explicit}")
-    expect(explicit.support_level == "community_adreno_7xx", f"wrong 7xx support class: {explicit}")
+    expect(explicit.driver_variant == "banners_aio_adreno_7xx", f"wrong A7xx AIO variant: {explicit}")
+    expect(explicit.support_level == "mesa_upstream_adreno_7xx", f"wrong 7xx support class: {explicit}")
 
     mali = classify_red_dead_device(
         serial="mali",
