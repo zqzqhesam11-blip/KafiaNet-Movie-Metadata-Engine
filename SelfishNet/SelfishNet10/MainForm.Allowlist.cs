@@ -27,6 +27,7 @@ namespace SelfishNet
         private Button showBlockedButton;
         private Button showMainButton;
         private Button showNoInternetButton;
+        private Button showTotalUsageButton;
         private CheckBox autoBlockNewDevicesCheckBox;
         private bool loadingAutoBlockSetting;
         private Panel titleBarPanel;
@@ -38,6 +39,10 @@ namespace SelfishNet
         private Panel allowedDevicesPanel;
         private Panel deviceViewsPanel;
         private Panel noInternetPanel;
+        private Panel totalUsagePanel;
+        private TableLayoutPanel totalUsageLayoutPanel;
+        private Label totalUsageSummaryLabel;
+        private DataGridView totalUsageGrid;
         private Panel noInternetInputPanel;
         private TextBox noInternetIpTextBox;
         private Button addNoInternetIpButton;
@@ -157,23 +162,26 @@ namespace SelfishNet
             allowlistPanel.Padding = new Padding(6, 4, 6, 4);
             allowlistPanel.BackColor = Color.FromArgb(19, 30, 46);
 
-            showMainButton = CreateNavigationButton("Devices", 112);
+            showMainButton = CreateNavigationButton("Devices", 78);
             showMainButton.Click += showMainButton_Click;
 
-            showBlockedButton = CreateNavigationButton("Blocked (0)", 132);
+            showBlockedButton = CreateNavigationButton("Blocked (0)", 95);
             showBlockedButton.Click += showBlockedButton_Click;
 
-            showNoInternetButton = CreateNavigationButton("No Internet (0)", 142);
+            showNoInternetButton = CreateNavigationButton("No Internet (0)", 105);
             showNoInternetButton.Click += showNoInternetButton_Click;
 
-            changePasswordButton = CreateNavigationButton("Change password", 122);
+            showTotalUsageButton = CreateNavigationButton("Total Usage", 105);
+            showTotalUsageButton.Click += showTotalUsageButton_Click;
+
+            changePasswordButton = CreateNavigationButton("Change password", 108);
             changePasswordButton.Click += changePasswordButton_Click;
 
             autoBlockNewDevicesCheckBox = new CheckBox();
             autoBlockNewDevicesCheckBox.AutoSize = true;
             autoBlockNewDevicesCheckBox.Text = "Auto-block new devices";
             autoBlockNewDevicesCheckBox.Checked = true;
-            autoBlockNewDevicesCheckBox.Margin = new Padding(12, 7, 4, 2);
+            autoBlockNewDevicesCheckBox.Margin = new Padding(6, 7, 2, 2);
             autoBlockNewDevicesCheckBox.ForeColor = Color.FromArgb(217, 229, 241);
             autoBlockNewDevicesCheckBox.BackColor = Color.Transparent;
             autoBlockNewDevicesCheckBox.CheckedChanged += autoBlockNewDevicesCheckBox_CheckedChanged;
@@ -192,6 +200,7 @@ namespace SelfishNet
             navigation.Controls.Add(showMainButton);
             navigation.Controls.Add(showBlockedButton);
             navigation.Controls.Add(showNoInternetButton);
+            navigation.Controls.Add(showTotalUsageButton);
             navigation.Controls.Add(changePasswordButton);
             navigation.Controls.Add(autoBlockNewDevicesCheckBox);
             allowlistPanel.Controls.Add(navigation);
@@ -224,9 +233,6 @@ namespace SelfishNet
             this.ColBlock.MinimumWidth = 54;
             this.ColBlock.FillWeight = 48;
             this.ColBlock.FlatStyle = FlatStyle.Flat;
-            this.ColTotalUsage.Visible = true;
-            this.ColTotalUsage.DisplayIndex = 3;
-            this.ColTotalUsage.FillWeight = 66F;
             this.ColSpoof.Visible = false;
             StyleModernGrid(this.deviceGrid);
 
@@ -292,12 +298,78 @@ namespace SelfishNet
             noInternetLayoutPanel.Controls.Add(noInternetDevicesGrid, 0, 1);
             noInternetPanel.Controls.Add(noInternetLayoutPanel);
 
+            // Lifetime traffic totals have their own fourth page, not an extra
+            // column in the bandwidth-control device grid.
+            totalUsagePanel = new Panel();
+            totalUsagePanel.Dock = DockStyle.Fill;
+            totalUsagePanel.Margin = Padding.Empty;
+            totalUsagePanel.BackColor = Color.FromArgb(15, 23, 36);
+
+            totalUsageSummaryLabel = new Label();
+            totalUsageSummaryLabel.Dock = DockStyle.Fill;
+            totalUsageSummaryLabel.Text = "Total network usage: 0 KB";
+            totalUsageSummaryLabel.TextAlign = ContentAlignment.MiddleLeft;
+            totalUsageSummaryLabel.Padding = new Padding(10, 0, 8, 0);
+            totalUsageSummaryLabel.BackColor = Color.FromArgb(19, 30, 46);
+            totalUsageSummaryLabel.ForeColor = Color.FromArgb(235, 243, 250);
+            totalUsageSummaryLabel.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+
+            totalUsageGrid = new DataGridView();
+            totalUsageGrid.Dock = DockStyle.Fill;
+            totalUsageGrid.ReadOnly = true;
+            totalUsageGrid.AllowUserToAddRows = false;
+            totalUsageGrid.AllowUserToDeleteRows = false;
+            totalUsageGrid.AllowUserToResizeRows = false;
+            totalUsageGrid.MultiSelect = false;
+            totalUsageGrid.RowHeadersVisible = false;
+            totalUsageGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            totalUsageGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            totalUsageGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "DeviceName", HeaderText = "Device", FillWeight = 130, MinimumWidth = 100
+            });
+            totalUsageGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "IPv4", HeaderText = "IPv4", FillWeight = 86, MinimumWidth = 90
+            });
+            totalUsageGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "MacAddress", HeaderText = "MAC", FillWeight = 105, MinimumWidth = 100
+            });
+            totalUsageGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "DownloadTotal", HeaderText = "Download Total", FillWeight = 105, MinimumWidth = 100
+            });
+            totalUsageGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "UploadTotal", HeaderText = "Upload Total", FillWeight = 105, MinimumWidth = 100
+            });
+            totalUsageGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "TotalUsage", HeaderText = "Total Usage", FillWeight = 110, MinimumWidth = 100
+            });
+            StyleModernGrid(totalUsageGrid);
+
+            totalUsageLayoutPanel = new TableLayoutPanel();
+            totalUsageLayoutPanel.Dock = DockStyle.Fill;
+            totalUsageLayoutPanel.Margin = Padding.Empty;
+            totalUsageLayoutPanel.Padding = Padding.Empty;
+            totalUsageLayoutPanel.ColumnCount = 1;
+            totalUsageLayoutPanel.RowCount = 2;
+            totalUsageLayoutPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            totalUsageLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
+            totalUsageLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            totalUsageLayoutPanel.Controls.Add(totalUsageSummaryLabel, 0, 0);
+            totalUsageLayoutPanel.Controls.Add(totalUsageGrid, 0, 1);
+            totalUsagePanel.Controls.Add(totalUsageLayoutPanel);
+
             deviceViewsPanel = new Panel();
             deviceViewsPanel.Dock = DockStyle.Fill;
             deviceViewsPanel.Margin = Padding.Empty;
             deviceViewsPanel.Controls.Add(allowedDevicesPanel);
             deviceViewsPanel.Controls.Add(blockedDevicesGrid);
             deviceViewsPanel.Controls.Add(noInternetPanel);
+            deviceViewsPanel.Controls.Add(totalUsagePanel);
 
             this.Controls.Remove(this.toolStrip1);
             this.Controls.Remove(this.deviceGrid);
@@ -507,7 +579,8 @@ namespace SelfishNet
 
         private void ShowDeviceView(int view)
         {
-            if (allowedDevicesPanel == null || blockedDevicesGrid == null || noInternetDevicesGrid == null)
+            if (allowedDevicesPanel == null || blockedDevicesGrid == null ||
+                noInternetDevicesGrid == null || totalUsagePanel == null)
                 return;
 
             // The fixed password protects entry to No Internet only.
@@ -515,14 +588,19 @@ namespace SelfishNet
             if (_activeDeviceView != 2 && view == 2 && !ConfirmNoInternetPassword())
                 return;
 
+            if (view < 0 || view > 3)
+                return;
+
             _activeDeviceView = view;
             allowedDevicesPanel.Visible = view == 0;
             blockedDevicesGrid.Visible = view == 1;
             noInternetPanel.Visible = view == 2;
+            totalUsagePanel.Visible = view == 3;
 
             Control active = view == 0
                 ? (Control)allowedDevicesPanel
-                : view == 1 ? (Control)blockedDevicesGrid : (Control)noInternetPanel;
+                : view == 1 ? (Control)blockedDevicesGrid
+                : view == 2 ? (Control)noInternetPanel : (Control)totalUsagePanel;
             active.Dock = DockStyle.Fill;
             active.Visible = true;
             active.BringToFront();
@@ -531,6 +609,13 @@ namespace SelfishNet
                 noInternetLayoutPanel.Dock = DockStyle.Fill;
                 noInternetLayoutPanel.PerformLayout();
                 noInternetDevicesGrid.PerformLayout();
+            }
+            if (view == 3)
+            {
+                totalUsageLayoutPanel.Dock = DockStyle.Fill;
+                totalUsageLayoutPanel.PerformLayout();
+                totalUsageGrid.PerformLayout();
+                RefreshTotalUsageView();
             }
             deviceViewsPanel.PerformLayout();
             RefreshDeviceViews();
@@ -544,6 +629,11 @@ namespace SelfishNet
         private void showNoInternetButton_Click(object sender, EventArgs e)
         {
             ShowDeviceView(2);
+        }
+
+        private void showTotalUsageButton_Click(object sender, EventArgs e)
+        {
+            ShowDeviceView(3);
         }
 
         private void autoBlockNewDevicesCheckBox_CheckedChanged(object sender, EventArgs e)
