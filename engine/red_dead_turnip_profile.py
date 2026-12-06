@@ -60,7 +60,7 @@ SOC_TO_ADRENO = {
 
 _GPU_PATTERN = re.compile(r"(?i)\badreno(?:\s*\(tm\))?[\s_-]*(\d{3})\b")
 _QUALCOMM_SOC_PATTERN = re.compile(r"(?i)\b(SM\d{4,5}|SDM\d{3,4}|MSM\d{4,5})\b")
-_SOC_PATTERN = re.compile(r"(?i)\b(SM\d{4,5}|SDM\d{3,4}|MSM\d{4,5}|MT\d{4,5}[A-Z]?)\b")
+_SOC_PATTERN = re.compile(r"(?i)\b(SM\d{4,5}|SDM\d{3,4}|MSM\d{4,5}|MT\d{4,5}[A-Z]?\+?)(?=\W|$)")
 _NON_ADRENO_MARKERS = (
     "mali",
     "powervr",
@@ -149,7 +149,7 @@ def classify_red_dead_device(
     gpu_evidence: str = "",
     game_installed: bool | None = None,
 ) -> RedDeadDeviceProfile:
-    """Classify support conservatively; experimental builds are never auto-selected."""
+    """Classify support conservatively using explicit SoC/GPU evidence and family-specific recipes."""
     serial = _clean(serial)
     model = _clean(model)
     primary_abi = _clean(primary_abi)
@@ -263,7 +263,7 @@ ROCKSTAR_SUPPORTED_QUALCOMM_SOCS = frozenset({
 })
 ROCKSTAR_SUPPORTED_MEDIATEK_SOCS = frozenset({
     "MT6896", "MT6877T", "MT6896Z", "MT6899",
-    "MT6983", "MT6985", "MT6985V", "MT6988", "MT6991", "MT6995",
+    "MT6983", "MT6983+", "MT6985", "MT6985V", "MT6988", "MT6988+", "MT6991", "MT6995",
 })
 ROCKSTAR_SUPPORTED_SOCS = ROCKSTAR_SUPPORTED_QUALCOMM_SOCS | ROCKSTAR_SUPPORTED_MEDIATEK_SOCS
 
@@ -285,17 +285,40 @@ def is_rockstar_officially_supported_qualcomm_soc(soc_model: str) -> bool:
 
 
 def red_dead_install_mode(profile: RedDeadDeviceProfile | dict[str, Any]) -> str:
-    """Return original, turnip, or reject; official Rockstar support takes precedence."""
+    """Return original, turnip, or reject after enforcing the Android runtime floor."""
     if isinstance(profile, dict):
         soc_model = _clean(profile.get("soc_model"))
+        raw_api = profile.get("android_api")
+        primary_abi = _clean(profile.get("primary_abi"))
+        supported_abis = profile.get("supported_abis") or ()
         eligible = bool(profile.get("eligible"))
         auto_select = bool(profile.get("auto_select_driver"))
         variant = _clean(profile.get("driver_variant"))
     else:
         soc_model = _clean(getattr(profile, "soc_model", ""))
+        raw_api = getattr(profile, "android_api", None)
+        primary_abi = _clean(getattr(profile, "primary_abi", ""))
+        supported_abis = getattr(profile, "supported_abis", ()) or ()
         eligible = bool(getattr(profile, "eligible", False))
         auto_select = bool(getattr(profile, "auto_select_driver", False))
         variant = _clean(getattr(profile, "driver_variant", ""))
+
+    try:
+        android_api = int(raw_api)
+    except (TypeError, ValueError):
+        return "reject"
+    abi_values = {primary_abi}
+    try:
+        abi_values.update(_clean(item) for item in supported_abis)
+    except TypeError:
+        return "reject"
+    if android_api < TURNIP_ANDROID_RELEASE["minimum_android_api"]:
+        return "reject"
+    if "arm64-v8a" not in abi_values:
+        return "reject"
+
+    # Rockstar's original APK is selected only after the same platform and ABI
+    # checks used by the custom-driver path.
     if is_rockstar_officially_supported_soc(soc_model):
         return "original"
     if not has_verified_qualcomm_soc(soc_model):
