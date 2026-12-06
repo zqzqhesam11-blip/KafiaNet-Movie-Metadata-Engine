@@ -177,7 +177,7 @@ def run() -> None:
         android_api=35,
         primary_abi="arm64-v8a",
         supported_abis=("arm64-v8a",),
-        soc_model="SM8750",
+        soc_model="SM6225",
         gpu_evidence="Adreno 850",
     )
     expect(not unsupported_a8xx.eligible and red_dead_install_mode(unsupported_a8xx) == "reject",
