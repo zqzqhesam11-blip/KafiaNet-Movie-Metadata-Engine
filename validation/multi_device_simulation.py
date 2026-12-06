@@ -3470,7 +3470,20 @@ def test_paths_and_ui():
     assert '" • " + root.completedCount + " نسخ مكتملة"' in history_qml
     assert "root.entries, root.periodEntries" in history_qml
     assert "transferPanelCollapsed" in qml
-    assert "width: Math.min(250, parent.width - 32)" in qml
+    assert "property real transferPanelWidth: 250" in qml
+    assert "function clampTransferPanelWidth(value)" in qml
+    assert "function clampTransferPanelHeight(value)" in qml
+    assert "width: window.clampTransferPanelWidth(window.transferPanelWidth)" in qml
+    assert "height: window.clampTransferPanelHeight(window.transferPanelHeight)" in qml
+    for resize_handle in (
+        "transferPanelLeftResizeHandle",
+        "transferPanelRightResizeHandle",
+        "transferPanelTopResizeHandle",
+        "transferPanelBottomResizeHandle",
+    ):
+        assert resize_handle in qml
+    assert "cursorShape: Qt.SizeHorCursor" in qml
+    assert "cursorShape: Qt.SizeVerCursor" in qml
     qml_compact = " ".join(qml.split())
     assert 'text: window.transferPanel.width < 390 ? "↕" : window.transferPanelCollapsed ? "تكبير" : "تصغير"' in qml_compact
     assert "transferCompletedBadge" in qml
@@ -3788,10 +3801,16 @@ def test_paths_and_ui():
     assert 'deviceSelectionCheckBox.checked' in qml
     assert "enabled: !Boolean(modelData.busy) || checked" in qml
     assert "window.visibility !== Window.Minimized" not in qml
-    # The transfer panel now resizes from the available client area instead
-    # of applying a second visual scale that could make its controls too small.
-    assert "width: Math.min(250, parent.width - 32)" in qml
-    assert "Math.max(120, Math.min(parent.height - 32, 850))" in qml
+    # The floating transfer panel is user-resizable from all four edges.
+    # Keep bounds checks and avoid restoring the old hard-coded dimensions.
+    assert "function clampTransferPanelWidth(value)" in qml
+    assert "Math.min(900, window.width - 32)" in qml
+    assert "function clampTransferPanelHeight(value)" in qml
+    assert "Math.min(150, window.height - 32)" not in qml
+    assert "transferPanelLeftResizeHandle" in qml
+    assert "transferPanelRightResizeHandle" in qml
+    assert "transferPanelTopResizeHandle" in qml
+    assert "transferPanelBottomResizeHandle" in qml
     assert "scale: window.compactUiScale" not in qml
     assert "transformOrigin: Item.BottomRight" not in qml
     assert "delegate: ItemDelegate" in qml
