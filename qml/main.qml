@@ -136,6 +136,22 @@ ApplicationWindow {
     property bool transferPanelCollapsed: false
     property bool transferCompletedCountVisible: true
 
+    // User-resizable floating transfer panel; dimensions stay within the main window.
+    property real transferPanelWidth: 250
+    property real transferPanelHeight: 850
+    property real transferPanelRightMargin: 16
+    property real transferPanelBottomMargin: 16
+
+    function clampTransferPanelWidth(value) {
+        var maximum = Math.max(250, Math.min(900, window.width - 32))
+        return Math.max(250, Math.min(maximum, Number(value) || 250))
+    }
+
+    function clampTransferPanelHeight(value) {
+        var maximum = Math.max(150, window.height - 32)
+        return Math.max(150, Math.min(maximum, Number(value) || 850))
+    }
+
     // Full-screen guard is an application-level kiosk-style lock.
     property bool fullscreenLocked: false
     property bool fullscreenGuardEnabled: false
@@ -1766,12 +1782,12 @@ ApplicationWindow {
         visible: window.transferDevices.length > 0 && !window.transferPanelDismissed
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.rightMargin: 16
-        anchors.bottomMargin: 16
-        width: Math.min(250, parent.width - 32)
+        anchors.rightMargin: window.transferPanelRightMargin
+        anchors.bottomMargin: window.transferPanelBottomMargin
+        width: window.clampTransferPanelWidth(window.transferPanelWidth)
         height: window.transferPanelCollapsed
                ? 56
-               : Math.max(120, Math.min(parent.height - 32, 850))
+               : window.clampTransferPanelHeight(window.transferPanelHeight)
         radius: 16
         color: "#111722"
         border.width: 1
@@ -2154,6 +2170,141 @@ ApplicationWindow {
 
                     }
                 }
+            }
+        }
+        // Drag the left/right edges to resize the panel width.
+        MouseArea {
+            id: transferPanelLeftResizeHandle
+            objectName: "transferPanelLeftResizeHandle"
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 12
+            anchors.bottomMargin: 12
+            width: 9
+            z: 100
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton
+            preventStealing: true
+            cursorShape: Qt.SizeHorCursor
+            property real pressX: 0
+            property real initialWidth: 250
+            onPressed: {
+                pressX = mapToItem(parent.parent, mouse.x, mouse.y).x
+                initialWidth = window.transferPanelWidth
+            }
+            onPositionChanged: {
+                if (!pressed)
+                    return
+                var pointer = mapToItem(parent.parent, mouse.x, mouse.y)
+                window.transferPanelWidth = window.clampTransferPanelWidth(
+                    initialWidth - (pointer.x - pressX)
+                )
+            }
+        }
+
+        MouseArea {
+            id: transferPanelRightResizeHandle
+            objectName: "transferPanelRightResizeHandle"
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 12
+            anchors.bottomMargin: 12
+            width: 9
+            z: 100
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton
+            preventStealing: true
+            cursorShape: Qt.SizeHorCursor
+            property real pressX: 0
+            property real initialWidth: 250
+            property real initialRightMargin: 16
+            onPressed: {
+                pressX = mapToItem(parent.parent, mouse.x, mouse.y).x
+                initialWidth = window.transferPanelWidth
+                initialRightMargin = window.transferPanelRightMargin
+            }
+            onPositionChanged: {
+                if (!pressed)
+                    return
+                var pointer = mapToItem(parent.parent, mouse.x, mouse.y)
+                var nextWidth = window.clampTransferPanelWidth(
+                    initialWidth + (pointer.x - pressX)
+                )
+                window.transferPanelWidth = nextWidth
+                window.transferPanelRightMargin = Math.max(
+                    0, initialRightMargin - (nextWidth - initialWidth)
+                )
+            }
+        }
+
+        // Drag the top/bottom edges to resize height. Vertical resizing is disabled while collapsed.
+        MouseArea {
+            id: transferPanelTopResizeHandle
+            objectName: "transferPanelTopResizeHandle"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            height: 9
+            z: 101
+            visible: !window.transferPanelCollapsed
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton
+            preventStealing: true
+            cursorShape: Qt.SizeVerCursor
+            property real pressY: 0
+            property real initialHeight: 850
+            onPressed: {
+                pressY = mapToItem(parent.parent, mouse.x, mouse.y).y
+                initialHeight = window.transferPanelHeight
+            }
+            onPositionChanged: {
+                if (!pressed)
+                    return
+                var pointer = mapToItem(parent.parent, mouse.x, mouse.y)
+                window.transferPanelHeight = window.clampTransferPanelHeight(
+                    initialHeight - (pointer.y - pressY)
+                )
+            }
+        }
+
+        MouseArea {
+            id: transferPanelBottomResizeHandle
+            objectName: "transferPanelBottomResizeHandle"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            height: 9
+            z: 101
+            visible: !window.transferPanelCollapsed
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton
+            preventStealing: true
+            cursorShape: Qt.SizeVerCursor
+            property real pressY: 0
+            property real initialHeight: 850
+            property real initialBottomMargin: 16
+            onPressed: {
+                pressY = mapToItem(parent.parent, mouse.x, mouse.y).y
+                initialHeight = window.transferPanelHeight
+                initialBottomMargin = window.transferPanelBottomMargin
+            }
+            onPositionChanged: {
+                if (!pressed)
+                    return
+                var pointer = mapToItem(parent.parent, mouse.x, mouse.y)
+                var nextHeight = window.clampTransferPanelHeight(
+                    initialHeight + (pointer.y - pressY)
+                )
+                window.transferPanelHeight = nextHeight
+                window.transferPanelBottomMargin = Math.max(
+                    0, initialBottomMargin - (nextHeight - initialHeight)
+                )
             }
         }
     }
