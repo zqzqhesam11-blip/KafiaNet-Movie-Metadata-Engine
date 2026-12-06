@@ -225,7 +225,7 @@ namespace SelfishNet
             this.ColBlock.FillWeight = 48;
             this.ColBlock.FlatStyle = FlatStyle.Flat;
             this.ColTotalUsage.Visible = true;
-            this.ColTotalUsage.DisplayIndex = 5;
+            this.ColTotalUsage.DisplayIndex = 3;
             this.ColTotalUsage.FillWeight = 66F;
             this.ColSpoof.Visible = false;
             StyleModernGrid(this.deviceGrid);
@@ -510,8 +510,9 @@ namespace SelfishNet
             if (allowedDevicesPanel == null || blockedDevicesGrid == null || noInternetDevicesGrid == null)
                 return;
 
-            // The No Internet view is closed only after entering its fixed password.
-            if (_activeDeviceView == 2 && view != 2 && !ConfirmNoInternetPassword())
+            // The fixed password protects entry to No Internet only.
+            // Leaving that view and switching between ordinary views does not prompt.
+            if (_activeDeviceView != 2 && view == 2 && !ConfirmNoInternetPassword())
                 return;
 
             _activeDeviceView = view;
