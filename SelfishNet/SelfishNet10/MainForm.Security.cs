@@ -219,14 +219,12 @@ namespace SelfishNet
             // Arabic input can carry invisible bidirectional formatting marks.
             // Canonicalize compatibility forms and remove formatting/control
             // characters so the six visible password letters are compared.
-            string normalized = candidate.Normalize(NormalizationForm.FormKC);
+            string normalized = candidate.Trim().Normalize(NormalizationForm.FormKC);
             StringBuilder visible = new StringBuilder(normalized.Length);
             foreach (char character in normalized)
             {
                 UnicodeCategory category = CharUnicodeInfo.GetUnicodeCategory(character);
-                if (category == UnicodeCategory.Format ||
-                    char.IsControl(character) ||
-                    char.IsWhiteSpace(character))
+                if (category == UnicodeCategory.Format || char.IsControl(character))
                     continue;
 
                 visible.Append(character);
