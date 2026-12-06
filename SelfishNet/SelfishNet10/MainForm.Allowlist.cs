@@ -354,6 +354,7 @@ namespace SelfishNet
             totalUsageLayoutPanel.Dock = DockStyle.Fill;
             totalUsageLayoutPanel.Margin = Padding.Empty;
             totalUsageLayoutPanel.Padding = Padding.Empty;
+            totalUsageLayoutPanel.BackColor = Color.FromArgb(15, 23, 36);
             totalUsageLayoutPanel.ColumnCount = 1;
             totalUsageLayoutPanel.RowCount = 2;
             totalUsageLayoutPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
