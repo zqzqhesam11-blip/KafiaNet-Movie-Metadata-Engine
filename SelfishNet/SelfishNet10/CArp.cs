@@ -467,6 +467,7 @@ namespace SelfishNet
                             Array.Copy(routerMAC, 0, numArray, 0, 6);
                             Array.Copy(localMAC, 0, numArray, 6, 6);
                             pcapredirect.pcapnet_sendpacket(numArray);
+                            Interlocked.Add(ref pCFromMac.totalPacketSentBytes, (long)packetHeader.caplen);
                             pCFromMac.nbPacketSentSinceLastReset += (int)packetHeader.caplen;
                         }
                         else
@@ -487,6 +488,7 @@ namespace SelfishNet
                                 Array.Copy(pCFromIP.mac.GetAddressBytes(), 0, numArray, 0, 6);
                                 Array.Copy(localMAC, 0, numArray, 6, 6);
                                 pcapredirect.pcapnet_sendpacket(numArray);
+                                Interlocked.Add(ref pCFromIP.totalPacketReceivedBytes, (long)packetHeader.caplen);
                                 pCFromIP.nbPacketReceivedSinceLastReset += (int)packetHeader.caplen;
                             }
                             else
