@@ -59,7 +59,7 @@ def run() -> None:
     # Note10+ / Snapdragon 855 profile: SoC fallback identifies Adreno 640.
     note10 = classify_red_dead_device(
         serial="R58N",
-        model="SM-N975F",
+        model="SM-N975U",
         android_api=31,
         primary_abi="arm64-v8a",
         supported_abis=("arm64-v8a", "armeabi-v7a"),
@@ -67,6 +67,7 @@ def run() -> None:
         gpu_evidence="",
         game_installed=True,
     )
+    expect(note10.model == "SM-N975U", f"Note10+ Snapdragon test model is inconsistent: {note10}")
     expect(note10.gpu_model == 640, f"wrong Note10+ GPU: {note10}")
     expect(note10.eligible and note10.auto_select_driver, f"Adreno 640 should be Standard candidate: {note10}")
     expect(note10.driver_variant == "banners_aio_adreno_6xx", f"Note10+ must use the AIO 6xx recipe: {note10}")

@@ -87,6 +87,45 @@ def test_unsupported_device_is_rejected_before_apk_pull():
         raise AssertionError(f"Shizuku cleanup was not preserved: {engine.cleaned!r}")
 
 
+def test_official_chipset_with_unsupported_platform_is_rejected_before_apk_pull():
+    # A Rockstar-listed chipset must not bypass Android API/ARM64 requirements.
+    unsupported_platform = classify_red_dead_device(
+        serial="MT6983-API28",
+        model="Dimensity 9000",
+        android_api=28,
+        primary_abi="arm64-v8a",
+        supported_abis=("arm64-v8a",),
+        soc_model="MediaTek MT6983+",
+        gpu_evidence="Mali-G710",
+    )
+    engine = FakeEngine()
+    with patch.object(installer, "probe_red_dead_device", return_value=unsupported_platform), \
+         patch.object(installer, "pull_installed_red_dead_apks",
+                      side_effect=AssertionError("Unsupported Android platform must be rejected before APK pull.")):
+        installer.run_red_dead_shizuku_install(
+            engine=engine,
+            device="MT6983-SERIAL",
+            apk_path="@installed",
+            install_type="red_dead",
+            package_name=RED_DEAD_PACKAGE,
+            install_id="b" * 24,
+            port=1234,
+            token="test-token",
+        )
+
+    if len(engine.finished.values) != 1:
+        raise AssertionError(f"Expected one completion signal, got {engine.finished.values!r}")
+    success, message = engine.finished.values[0]
+    if success:
+        raise AssertionError("An official chipset below the Android API floor was reported as installed.")
+    if "فحص التوافق الآمن" not in message:
+        raise AssertionError(f"Platform rejection did not explain the compatibility gate: {message}")
+    if engine.calls:
+        raise AssertionError(f"Unsupported platform performed ADB staging/push: {engine.calls!r}")
+    if engine.cleaned != ["MT6983-SERIAL"]:
+        raise AssertionError(f"Shizuku cleanup was not preserved: {engine.cleaned!r}")
+
+
 def test_turnip_patch_failure_never_returns_original_apk():
     with TemporaryDirectory(prefix="red_dead_no_vulkan_test_") as raw:
         root = Path(raw)
@@ -158,6 +197,7 @@ def test_bootstrap_asset_matches_driver_archive():
 def run():
     test_bootstrap_asset_matches_driver_archive()
     test_unsupported_device_is_rejected_before_apk_pull()
+    test_official_chipset_with_unsupported_platform_is_rejected_before_apk_pull()
     test_turnip_patch_failure_never_returns_original_apk()
     print("RED_DEAD_INSTALL_POLICY_SIMULATION: PASS")
     print("Unsupported GPU rejected before installed-APK pull/staging: PASS")

@@ -267,21 +267,38 @@ def run_red_dead_shizuku_install(
         profile = probe_red_dead_device(engine, str(device))
         install_mode = red_dead_install_mode(profile)
         if install_mode == "reject":
+            api_label = str(profile.android_api) if profile.android_api is not None else "غير معروف"
+            abi_label = profile.primary_abi or "غير معروف"
+            soc_label = profile.soc_model or "غير معروف"
+            gpu_label = profile.gpu_evidence or "غير معروف"
             raise RuntimeError(
-                "تم رفض تثبيت Red Dead: الهاتف غير مدعوم من قائمة Rockstar الرسمية "
-                "ولا من ملفات Mesa/Turnip المتاحة. "
+                "تم رفض تثبيت Red Dead: لم تجتز المنصة أو الشريحة أو معالج الرسوميات فحص التوافق الآمن. "
+                + f"(Android API={api_label}, ABI={abi_label}, SoC={soc_label}, GPU={gpu_label}). "
                 + profile.reason
             )
 
         if install_mode == "original":
             engine.statusChanged.emit(
-                "الشريحة مدعومة رسميًا من Rockstar؛ سيُثبت APK الأصلي فقط دون تعديل Turnip."
+                "الشريحة مدرجة رسميًا لدى Rockstar والمنصة ARM64/API مؤهلة؛ "
+                "سيُثبت APK الأصلي فقط دون تعديل Turnip."
             )
         else:
+            support_labels = {
+                "mesa_upstream_device_entry_unvalidated": "Mesa A6xx؛ إدخال يحتاج اختبارًا عتاديًا",
+                "mesa_upstream_adreno_6xx": "Mesa Turnip A6xx",
+                "mesa_upstream_adreno_7xx": "Mesa Turnip A7xx",
+                "community_experimental": "مسار تجريبي من Banners-Turnip",
+            }
+            support_label = support_labels.get(
+                profile.support_level,
+                "مستوى دعم غير محدد",
+            )
             engine.statusChanged.emit(
-                "تم تأكيد توافق Adreno مع وصفة Turnip المناسبة: "
+                "تم التعرف على GPU واختيار مسار Turnip: "
                 + str(profile.driver_variant)
-                + "؛ سيُبنى APK المعدّل على الكمبيوتر."
+                + " ("
+                + support_label
+                + "). فحص CI لا يضمن تشغيل اللعبة على هذا الهاتف؛ يلزم اختبار فعلي."
             )
 
         work_root = Path(temporary.name)
