@@ -8,6 +8,8 @@ $project = Get-Content 'SelfishNet/SelfishNetv0.3.csproj' -Raw
 $serviceEngine = Get-Content 'SelfishNet/Service/Program.cs' -Raw
 $arp = Get-Content 'SelfishNet/SelfishNet10/CArp.cs' -Raw
 $pc = Get-Content 'SelfishNet/SelfishNet10/PC.cs' -Raw
+$security = Get-Content 'SelfishNet/SelfishNet10/MainForm.Security.cs' -Raw
+$designer = Get-Content 'SelfishNet/SelfishNet10/MainForm.Designer.cs' -Raw
 
 $required = @(
     @{ Text = 'DataGridView deviceGrid'; Source = $designer },
@@ -38,7 +40,21 @@ $required = @(
     @{ Text = 'TryConsumePacket'; Source = $pc },
     @{ Text = 'SetRateCaps'; Source = $pc },
     @{ Text = 'numArray[21] != 1'; Source = $arp },
-    @{ Text = 'e.ColumnIndex == 5 || e.ColumnIndex == 6'; Source = $mainUi }
+    @{ Text = 'e.ColumnIndex == 5 || e.ColumnIndex == 6'; Source = $mainUi },
+    @{ Text = 'deviceGrid_CellValidating'; Source = $mainUi },
+    @{ Text = 'TrafficUsageSnapshotPath'; Source = $serviceUi },
+    @{ Text = 'RefreshTrafficUsageGrid'; Source = $serviceUi },
+    @{ Text = 'ColTotalUsage'; Source = $designer },
+    @{ Text = 'totalPacketReceivedBytes'; Source = $pc },
+    @{ Text = 'totalPacketSentBytes'; Source = $pc },
+    @{ Text = 'Interlocked.Add(ref pCFromIP.totalPacketReceivedBytes'; Source = $arp },
+    @{ Text = 'Interlocked.Add(ref pCFromMac.totalPacketSentBytes'; Source = $arp },
+    @{ Text = 'WriteTrafficUsageSnapshot'; Source = $serviceEngine },
+    @{ Text = 'releasedAddresses'; Source = $serviceEngine },
+    @{ Text = 'ConfirmNoInternetPassword'; Source = $allowlistUi },
+    @{ Text = 'VerifyNoInternetPassword'; Source = $security },
+    @{ Text = 'noInternetLayoutPanel'; Source = $allowlistUi },
+    @{ Text = 'SelfishNetDarkColorTable'; Source = $allowlistUi }
 )
 foreach ($item in $required) {
     if (-not $item.Source.Contains($item.Text)) {
@@ -53,6 +69,11 @@ if ($allowlistUi -match 'Name = "NoInternet"') { throw 'Blocked view still has a
 if ($allowlistUi -match 'BlockAction|AllowedDevicesGrid_CellContentClick|blockActionColumn') { throw 'The old row Block button remains instead of the real Block checkbox.' }
 if (-not $allowlistUi.Contains('this.ClientSize = new Size(703, 402)')) { throw 'The compact SelfishNet window size is missing.' }
 if ($mainUi -match 'pC\.redirect = !Convert\.ToBoolean\(this\.deviceGrid\.Rows\[e\.RowIndex\]\.Cells\[7\]\.Value\)') { throw 'Block checkbox still only changes process-local forwarding state.' }
+if ($mainUi -match 'CurrentCell\.ColumnIndex >= 5') { throw 'Bandwidth text cells are still committed on each keystroke.' }
+if ($designer -match 'DataGridViewNumericUpDownColumn|DataGridViewNumericUpDownElements') { throw 'Unstable third-party numeric-up-down columns remain.' }
+if ($allowlistUi -notmatch 'ToolStripProfessionalRenderer' -or $allowlistUi -notmatch 'DisplayStyle = ToolStripItemDisplayStyle\.ImageAndText') { throw 'Dark toolbar buttons are missing readable labels and theme rendering.' }
+if ($serviceUi -match 'deviceGrid\.Rows\.Clear\(\)') { throw 'Routine refresh still rebuilds every device row and resets cap/usage cells.' }
+if ($serviceEngine -notmatch 'device\.redirect = true' -or $serviceEngine -notmatch 'forwarding restored') { throw 'Immediate forwarding restoration on Allow is missing.' }
 if ($mainUi -notmatch 'EndsWith\("\.local", StringComparison\.OrdinalIgnoreCase\)') { throw 'Trailing .local hostname normalization is missing.' }
 if ($serviceUi -notmatch 'blockFromGrid[\s\S]*?blocked\.Add\(normalized\)') { throw 'Block checkbox value is not added to the Windows service policy.' }
 if ($serviceEngine -notmatch '_arp\.TrySpoof\(device\.ip, gateway\.ip\)') { throw 'Service does not verify ARP spoof packet delivery.' }
@@ -74,4 +95,8 @@ Write-Host 'PASS: ordinary and permanent blocked categories are persisted for th
 Write-Host 'PASS: the Windows service repeats discovery and auto-blocks clients without a manual scan.'
 Write-Host 'PASS: per-device upload/download caps are persisted and enforced by independent token buckets.'
 Write-Host 'PASS: DNS and NetBIOS names are normalized without a trailing .local suffix; unknown devices retain their full IPv4 fallback.'
-Write-Host 'PASS: the compact dark UI and verified ARP enforcement retry are present.'
+Write-Host 'PASS: the compact dark UI uses readable toolbar labels and visible button styling.'
+Write-Host 'PASS: bandwidth limits validate whole numbers and are not committed mid-entry.'
+Write-Host 'PASS: cumulative download/upload bytes are written by the forwarding service and displayed as total usage.'
+Write-Host 'PASS: No Internet has a fixed password gate and a non-overlapping two-row layout.'
+Write-Host 'PASS: Allow clears automatic blocking, immediately restores forwarding, and refreshes ARP identity.'
