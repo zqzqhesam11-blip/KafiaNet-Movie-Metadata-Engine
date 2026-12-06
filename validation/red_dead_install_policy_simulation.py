@@ -88,6 +88,7 @@ def test_turnip_patch_failure_never_returns_original_apk():
         source = root / "input.apk"
         source.write_bytes(b"synthetic")
         workspace = root / "workspace"
+        fake_paths = {"turnip": root / TURNIP_STANDARD_RELEASE["asset"]}
         fake_validation = SimpleNamespace(
             release_tag=TURNIP_STANDARD_RELEASE["tag"],
             sha256=TURNIP_STANDARD_RELEASE["sha256"],
@@ -103,7 +104,7 @@ def test_turnip_patch_failure_never_returns_original_apk():
             gpu_evidence="Adreno 640",
         )
 
-        with patch.object(patcher, "_tools", return_value={}), \
+        with patch.object(patcher, "_tools", return_value=fake_paths), \
              patch.object(patcher, "_require_tools", return_value=None), \
              patch.object(patcher, "validate_turnip_standard_archive", return_value=fake_validation), \
              patch.object(patcher, "_extract_install_set", return_value=([fake_apk], [])), \
