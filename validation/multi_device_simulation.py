@@ -3470,6 +3470,7 @@ def test_paths_and_ui():
     assert '" • " + root.completedCount + " نسخ مكتملة"' in history_qml
     assert "root.entries, root.periodEntries" in history_qml
     assert "transferPanelCollapsed" in qml
+    assert "width: Math.min(250, parent.width - 32)" in qml
     qml_compact = " ".join(qml.split())
     assert 'text: window.transferPanel.width < 390 ? "↕" : window.transferPanelCollapsed ? "تكبير" : "تصغير"' in qml_compact
     assert "transferCompletedBadge" in qml
