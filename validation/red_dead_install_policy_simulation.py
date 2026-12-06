@@ -1,11 +1,16 @@
 """Regression tests for the Red Dead install gate and no-original-fallback rule."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from engine import red_dead_shizuku_install as installer
 from engine import red_dead_turnip_patcher as patcher
