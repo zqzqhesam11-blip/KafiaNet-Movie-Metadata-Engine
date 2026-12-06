@@ -101,6 +101,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & 'validation/selfishnet_arp_spoof_smoke.ps1'
 
+      - name: Validate Stop and Start traffic counter refresh
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & 'validation/selfishnet_stop_start_traffic_timer_smoke.ps1'
+
       - name: Download and verify NSIS 3.13 toolchain
         shell: pwsh
         run: |
