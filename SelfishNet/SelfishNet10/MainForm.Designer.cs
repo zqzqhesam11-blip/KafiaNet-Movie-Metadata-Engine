@@ -27,13 +27,15 @@ namespace SelfishNet
 
 		private DataGridViewTextBoxColumn ColUpload;
 
-		private DataGridViewNumericUpDownColumn ColDownCap;
+		private DataGridViewTextBoxColumn ColDownCap;
 
-		private DataGridViewNumericUpDownColumn ColUploadCap;
+		private DataGridViewTextBoxColumn ColUploadCap;
 
 		private DataGridViewCheckBoxColumn ColBlock;
 
 		private DataGridViewCheckBoxColumn ColSpoof;
+
+		private DataGridViewTextBoxColumn ColTotalUsage;
 
 		private System.Windows.Forms.Timer timerDiscovery;
 
@@ -115,10 +117,11 @@ namespace SelfishNet
             this.ColPCMac = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.ColDownload = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.ColUpload = new System.Windows.Forms.DataGridViewTextBoxColumn();
-            this.ColDownCap = new DataGridViewNumericUpDownElements.DataGridViewNumericUpDownColumn();
-            this.ColUploadCap = new DataGridViewNumericUpDownElements.DataGridViewNumericUpDownColumn();
+            this.ColDownCap = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.ColUploadCap = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.ColBlock = new System.Windows.Forms.DataGridViewCheckBoxColumn();
             this.ColSpoof = new System.Windows.Forms.DataGridViewCheckBoxColumn();
+            this.ColTotalUsage = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.ContextMenuViews = new System.Windows.Forms.ContextMenuStrip(this.components);
             this.ViewMenuIP = new System.Windows.Forms.ToolStripMenuItem();
             this.ViewMenuMAC = new System.Windows.Forms.ToolStripMenuItem();
@@ -225,7 +228,8 @@ namespace SelfishNet
             this.ColDownCap,
             this.ColUploadCap,
             this.ColBlock,
-            this.ColSpoof});
+            this.ColSpoof,
+            this.ColTotalUsage});
             this.deviceGrid.ContextMenuStrip = this.ContextMenuViews;
             this.deviceGrid.Dock = System.Windows.Forms.DockStyle.Fill;
             this.deviceGrid.EditMode = System.Windows.Forms.DataGridViewEditMode.EditOnEnter;
@@ -294,27 +298,25 @@ namespace SelfishNet
             // 
             // ColDownCap
             // 
-            this.ColDownCap.HeaderText = "Download Cap";
-            this.ColDownCap.Maximum = new decimal(new int[] {
-            10000,
-            0,
-            0,
-            0});
+            this.ColDownCap.AutoSizeMode = System.Windows.Forms.DataGridViewAutoSizeColumnMode.Fill;
+            this.ColDownCap.FillWeight = 62F;
+            this.ColDownCap.HeaderText = "Download Limit";
+            this.ColDownCap.MinimumWidth = 66;
             this.ColDownCap.Name = "ColDownCap";
-            this.ColDownCap.ValueType = typeof(decimal);
-            this.ColDownCap.ThousandsSeparator = true;
+            this.ColDownCap.ValueType = typeof(int);
+            this.ColDownCap.DefaultCellStyle.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleCenter;
+            this.ColDownCap.DefaultCellStyle.NullValue = 0;
             // 
             // ColUploadCap
             // 
-            this.ColUploadCap.HeaderText = "Upload Cap";
-            this.ColUploadCap.Maximum = new decimal(new int[] {
-            10000,
-            0,
-            0,
-            0});
+            this.ColUploadCap.AutoSizeMode = System.Windows.Forms.DataGridViewAutoSizeColumnMode.Fill;
+            this.ColUploadCap.FillWeight = 62F;
+            this.ColUploadCap.HeaderText = "Upload Limit";
+            this.ColUploadCap.MinimumWidth = 66;
             this.ColUploadCap.Name = "ColUploadCap";
-            this.ColUploadCap.ValueType = typeof(decimal);
-            this.ColUploadCap.ThousandsSeparator = true;
+            this.ColUploadCap.ValueType = typeof(int);
+            this.ColUploadCap.DefaultCellStyle.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleCenter;
+            this.ColUploadCap.DefaultCellStyle.NullValue = 0;
             // 
             // ColBlock
             // 
@@ -337,6 +339,16 @@ namespace SelfishNet
             this.ColSpoof.Resizable = System.Windows.Forms.DataGridViewTriState.True;
             this.ColSpoof.TrueValue = true;
             this.ColSpoof.Visible = false;
+            // 
+            // ColTotalUsage
+            // 
+            this.ColTotalUsage.AutoSizeMode = System.Windows.Forms.DataGridViewAutoSizeColumnMode.Fill;
+            this.ColTotalUsage.FillWeight = 64F;
+            this.ColTotalUsage.HeaderText = "Total Usage";
+            this.ColTotalUsage.MinimumWidth = 62;
+            this.ColTotalUsage.Name = "ColTotalUsage";
+            this.ColTotalUsage.ReadOnly = true;
+            this.ColTotalUsage.SortMode = System.Windows.Forms.DataGridViewColumnSortMode.NotSortable;
             // 
             // ContextMenuViews
             // 
