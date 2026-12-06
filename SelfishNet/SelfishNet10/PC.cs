@@ -21,6 +21,10 @@ namespace SelfishNet
         public int nbPacketReceivedSinceLastReset;
         public /* modopt(System.Runtime.CompilerServices.IsBoxed), modopt(System.DateTime) */ ValueType timeSinceLastRarp;
 
+        // Throttle repeat DNS/NetBIOS lookups for clients that do not answer the
+        // first reverse-name query. The UI schedules another attempt on rediscovery.
+        public DateTime nextNameLookupUtc = DateTime.MinValue;
+
         private double downloadTokensBytes = double.NaN;
         private double uploadTokensBytes = double.NaN;
         private long lastDownloadRefillTimestamp;
