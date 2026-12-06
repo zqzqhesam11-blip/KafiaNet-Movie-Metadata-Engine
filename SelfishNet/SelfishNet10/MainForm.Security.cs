@@ -240,7 +240,7 @@ namespace SelfishNet
             if (normalizedCandidate.Length == 0)
                 return false;
 
-            // SHA-256 verifier for the exact fixed password (مثفسلخ).
+            // SHA-256 verifier for the fixed No Internet password.
             // The password itself is not stored as plaintext in the source.
             byte[] expected = new byte[]
             {
