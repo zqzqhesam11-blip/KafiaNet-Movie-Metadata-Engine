@@ -203,8 +203,6 @@ namespace KafiaNet.SelfishNetService
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, long[]> _restoredTrafficUsage =
             new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> _restoredTrafficUsageApplied =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> _nextMacRefreshUtc =
             new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private DateTime _nextGatewayMacRefreshUtc = DateTime.MinValue;
@@ -440,12 +438,15 @@ namespace KafiaNet.SelfishNetService
 
             string address = device.ip.ToString();
             long[] saved;
-            if (!_restoredTrafficUsage.TryGetValue(address, out saved) ||
-                !_restoredTrafficUsageApplied.Add(address))
+            if (!_restoredTrafficUsage.TryGetValue(address, out saved))
                 return;
 
-            Interlocked.Exchange(ref device.totalPacketReceivedBytes, saved[0]);
-            Interlocked.Exchange(ref device.totalPacketSentBytes, saved[1]);
+            long currentDownload = Interlocked.Read(ref device.totalPacketReceivedBytes);
+            long currentUpload = Interlocked.Read(ref device.totalPacketSentBytes);
+            if (currentDownload < saved[0])
+                Interlocked.Exchange(ref device.totalPacketReceivedBytes, saved[0]);
+            if (currentUpload < saved[1])
+                Interlocked.Exchange(ref device.totalPacketSentBytes, saved[1]);
         }
 
         internal void Tick()
@@ -580,6 +581,8 @@ namespace KafiaNet.SelfishNetService
                     snapshot = new ArrayList(_devices.pclist);
 
                 List<string> lines = new List<string>();
+                HashSet<string> writtenAddresses =
+                    new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 lines.Add("NetworkKey=" + _configuration.NetworkKey);
                 lines.Add("UpdatedUtc=" + now.ToString("o", CultureInfo.InvariantCulture));
                 foreach (object item in snapshot)
@@ -589,11 +592,27 @@ namespace KafiaNet.SelfishNetService
                         device.isGateway || device.isLocalPc)
                         continue;
 
+                    string address = device.ip.ToString();
+                    RestoreTrafficCountersIfAvailable(device);
                     long downloadBytes = Interlocked.Read(ref device.totalPacketReceivedBytes);
                     long uploadBytes = Interlocked.Read(ref device.totalPacketSentBytes);
-                    lines.Add(device.ip.ToString() + "=" +
+                    _restoredTrafficUsage[address] = new long[] { downloadBytes, uploadBytes };
+                    writtenAddresses.Add(address);
+                    lines.Add(address + "=" +
                         downloadBytes.ToString(CultureInfo.InvariantCulture) + "," +
                         uploadBytes.ToString(CultureInfo.InvariantCulture));
+                }
+
+                // Keep totals for devices that are temporarily offline so their
+                // lifetime usage is not lost when the service rewrites the snapshot.
+                foreach (KeyValuePair<string, long[]> pair in _restoredTrafficUsage)
+                {
+                    if (writtenAddresses.Contains(pair.Key))
+                        continue;
+
+                    lines.Add(pair.Key + "=" +
+                        pair.Value[0].ToString(CultureInfo.InvariantCulture) + "," +
+                        pair.Value[1].ToString(CultureInfo.InvariantCulture));
                 }
 
                 string directory = Path.GetDirectoryName(EngineConfiguration.TrafficUsagePath);
