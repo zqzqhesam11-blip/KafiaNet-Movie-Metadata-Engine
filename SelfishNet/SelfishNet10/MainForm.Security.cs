@@ -210,6 +210,43 @@ namespace SelfishNet
             }
         }
 
+        private static bool VerifyNoInternetPassword(string candidate)
+        {
+            if (candidate == null)
+                return false;
+
+            // SHA-256 verifier for the fixed No Internet page password. The
+            // password itself is not stored as plaintext in the source.
+            byte[] expected = new byte[]
+            {
+                0x01, 0x53, 0xF8, 0xD2, 0xEE, 0xA9, 0x0D, 0x2E,
+                0x3F, 0x15, 0x47, 0x82, 0x99, 0x6F, 0x63, 0x76,
+                0xD0, 0x8C, 0xC0, 0xD4, 0x1E, 0x9F, 0x33, 0x9E,
+                0x98, 0xF4, 0xFF, 0xF5, 0x0D, 0x92, 0x2C, 0x1D
+            };
+
+            byte[] actual;
+            using (SHA256 sha = SHA256.Create())
+                actual = sha.ComputeHash(Encoding.UTF8.GetBytes(candidate));
+
+            int difference = actual.Length ^ expected.Length;
+            for (int i = 0; i < expected.Length; i++)
+                difference |= actual[i] ^ expected[i];
+
+            Array.Clear(actual, 0, actual.Length);
+            return difference == 0;
+        }
+
+        private bool ConfirmNoInternetPassword()
+        {
+            using (PasswordEntryDialog dialog = new PasswordEntryDialog(
+                "Enter the fixed password to open No Internet",
+                candidate => Task.FromResult(VerifyNoInternetPassword(candidate))))
+            {
+                return dialog.ShowDialog(this) == DialogResult.OK;
+            }
+        }
+
         private bool ConfirmPassword(string title)
         {
             if (IsPasswordTemporarilyBlocked())
