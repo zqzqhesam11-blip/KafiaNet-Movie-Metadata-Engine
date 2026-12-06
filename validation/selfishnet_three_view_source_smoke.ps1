@@ -55,7 +55,10 @@ $required = @(
     @{ Text = 'NetworkKey='; Source = $serviceEngine },
     @{ Text = 'writtenAddresses'; Source = $serviceEngine },
     @{ Text = 'ConfirmNoInternetPassword'; Source = $allowlistUi },
-    @{ Text = '_activeDeviceView == 2 && view != 2'; Source = $allowlistUi },
+    @{ Text = '_activeDeviceView != 2 && view == 2 && !ConfirmNoInternetPassword()'; Source = $allowlistUi },
+    @{ Text = 'NormalizeNoInternetPasswordCandidate'; Source = $security },
+    @{ Text = 'UnicodeCategory.Format'; Source = $security },
+    @{ Text = 'ColTotalUsage.DisplayIndex = 3'; Source = $allowlistUi },
     @{ Text = 'VerifyNoInternetPassword'; Source = $security },
     @{ Text = 'noInternetLayoutPanel'; Source = $allowlistUi },
     @{ Text = 'SelfishNetDarkColorTable'; Source = $allowlistUi }
@@ -76,7 +79,10 @@ if ($mainUi -match 'pC\.redirect = !Convert\.ToBoolean\(this\.deviceGrid\.Rows\[
 if ($mainUi -match 'CurrentCell\.ColumnIndex >= 5') { throw 'Bandwidth text cells are still committed on each keystroke.' }
 if ($designer -match 'DataGridViewNumericUpDownColumn|DataGridViewNumericUpDownElements') { throw 'Unstable third-party numeric-up-down columns remain.' }
 if ($allowlistUi -notmatch 'ToolStripProfessionalRenderer' -or $allowlistUi -notmatch 'DisplayStyle = ToolStripItemDisplayStyle\.ImageAndText') { throw 'Dark toolbar buttons are missing readable labels and theme rendering.' }
-if ($mainUi -notmatch 'authorizedExit = _activeDeviceView == 2[\s\S]*?ConfirmNoInternetPassword\(\)') { throw 'Exiting while No Internet is open does not use its fixed password.' }
+if ($allowlistUi -match '_activeDeviceView == 2\s*&&\s*view != 2') { throw 'No Internet password must not be required when leaving its page.' }
+if ($mainUi -match 'ConfirmNoInternetPassword\(\)') { throw 'The fixed No Internet password leaked into ordinary app exit flow.' }
+if ($mainUi -notmatch 'authorizedExit = ConfirmPassword\("Enter the password to exit KafiaNet SelfishNet"\)') { throw 'Application exit must use its separate unlock credential.' }
+if ($allowlistUi -notmatch 'ColTotalUsage\.DisplayIndex = 3') { throw 'Total Usage is not displayed as the fourth column.' }
 if ($serviceUi -match 'deviceGrid\.Rows\.Clear\(\)') { throw 'Routine refresh still rebuilds every device row and resets cap/usage cells.' }
 if ($serviceEngine -notmatch 'device\.redirect = true' -or $serviceEngine -notmatch 'forwarding restored') { throw 'Immediate forwarding restoration on Allow is missing.' }
 if ($serviceEngine -notmatch '_arp\.FindMac\(configuration\.GatewayIPv4\)' -or $serviceEngine -notmatch '_nextMacRefreshUtc\.Remove\(address\)') { throw 'Allow does not refresh both the gateway and client ARP mappings.' }
