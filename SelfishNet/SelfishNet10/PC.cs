@@ -17,6 +17,10 @@ namespace SelfishNet
         public bool redirect;
         public /* modopt(System.Runtime.CompilerServices.IsLong) */ int totalPacketSent;
         public /* modopt(System.Runtime.CompilerServices.IsLong) */ int totalPacketReceived;
+        // 64-bit cumulative traffic counters are owned by the packet-forwarding
+        // service. They are exported to the UI through the shared usage snapshot.
+        public long totalPacketSentBytes;
+        public long totalPacketReceivedBytes;
         public int nbPacketSentSinceLastReset;
         public int nbPacketReceivedSinceLastReset;
         public /* modopt(System.Runtime.CompilerServices.IsBoxed), modopt(System.DateTime) */ ValueType timeSinceLastRarp;
