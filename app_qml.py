@@ -359,6 +359,7 @@ from engine.wireless_pairing import (
     parse_adb_mdns_services,
     save_adb_pairing_qr,
 )
+from engine.iphone_transfer import IPhoneTransferService
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -670,6 +671,7 @@ class AppController(QObject):
     destinationChanged = Signal(str)
     adbDevicesChanged = Signal(list)
     wirelessPairingChanged = Signal(dict)
+    iphoneTransferChanged = Signal(dict)
     legacyAdbWifiChanged = Signal(dict)
     adbDiscoveryCompleted = Signal(list)
     transferHistoryChanged = Signal(list)
@@ -789,6 +791,16 @@ class AppController(QObject):
 
         # ???? ADB: ????? ???????? ??? ??????
         self.adb_engine = ADBEngine()
+
+        # iPhone transfer is deliberately separate from the Android ADB engines.
+        self._iphone_selected_paths = []
+        self.iphone_transfer_service = IPhoneTransferService(self)
+        self.iphone_transfer_service.stateChanged.connect(
+            self.iphoneTransferChanged.emit
+        )
+        application = QGuiApplication.instance()
+        if application is not None:
+            application.aboutToQuit.connect(self.iphone_transfer_service.stop)
 
         # Native taskbar/shortcut protection is active only during the
         # password-protected fullscreen lock.
@@ -4390,6 +4402,68 @@ class AppController(QObject):
         self.messageChanged.emit(message)
         if operation.get("engine") is not None:
             operation["engine"] = None
+
+    @Slot(result="QVariantMap")
+    def getIPhoneTransferState(self):
+        return self.iphone_transfer_service.state()
+
+    @Slot(result=bool)
+    def chooseIPhoneTransferFiles(self):
+        selected, _ = QFileDialog.getOpenFileNames(
+            None,
+            "اختيار ملفات لإرسالها إلى iPhone",
+            str(Path.home()),
+            "All files (*.*)",
+        )
+        if not selected:
+            return False
+        self._iphone_selected_paths = list(selected)
+        self.iphone_transfer_service.set_selection(self._iphone_selected_paths)
+        return True
+
+    @Slot(result=bool)
+    def chooseIPhoneTransferFolder(self):
+        selected = QFileDialog.getExistingDirectory(
+            None,
+            "اختيار مجلد لإرساله إلى iPhone",
+            str(Path.home()),
+            QFileDialog.Option.ShowDirsOnly,
+        )
+        if not selected:
+            return False
+        self._iphone_selected_paths = [selected]
+        self.iphone_transfer_service.set_selection(self._iphone_selected_paths)
+        return True
+
+    @Slot(str, str, str, result="QVariantMap")
+    def startIPhoneTransfer(self, target, receiver_url="", passcode=""):
+        target = str(target or "").strip().lower()
+        try:
+            if target == "vlc":
+                self.iphone_transfer_service.start_vlc_upload(
+                    receiver_url,
+                    self._iphone_selected_paths,
+                    passcode,
+                )
+            elif target == "nplayer":
+                self.iphone_transfer_service.start_nplayer_share(
+                    self._iphone_selected_paths
+                )
+            else:
+                raise ValueError("اختر VLC أو nPlayer كوجهة نقل.")
+        except Exception as exc:
+            self.iphone_transfer_service.report_error(str(exc))
+        return self.iphone_transfer_service.state()
+
+    @Slot()
+    def stopIPhoneTransfer(self):
+        self.iphone_transfer_service.stop()
+
+    @Slot()
+    def copyIPhoneTransferUrl(self):
+        value = self.iphone_transfer_service.share_url
+        if value:
+            QGuiApplication.clipboard().setText(value)
 
     def _get_legacy_adb_wifi_state(self):
         with self._legacy_adb_wifi_lock:
