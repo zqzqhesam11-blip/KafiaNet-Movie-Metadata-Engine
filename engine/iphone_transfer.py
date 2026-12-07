@@ -582,6 +582,7 @@ class IPhoneTransferService(QObject):
 
     def start_nplayer_share(self, selected_paths):
         self._ensure_idle()
+        self._cancel_event.clear()
         share = _WebDAVShare(selected_paths)
         local_ip, local_network = _private_ipv4_network()
         token = secrets.token_urlsafe(28)
@@ -798,6 +799,9 @@ class IPhoneTransferService(QObject):
                     with path.open("rb") as source:
                         source.seek(start)
                         while remaining > 0:
+                            if service._cancel_event.is_set():
+                                self.close_connection = True
+                                return
                             chunk = source.read(min(_CHUNK_SIZE, remaining))
                             if not chunk:
                                 break
