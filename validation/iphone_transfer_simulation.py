@@ -78,11 +78,14 @@ def test_vlc_receiver_validation_requires_private_http_same_subnet():
 
 
 def test_vlc_multipart_uses_official_file_field_and_relative_filename():
-    header = _multipart_part_header("cnph-test-boundary", "Season/Arabic Movie.mkv")
+    # .mp4 has a stable built-in MIME mapping across Windows/Python runners.
+    # .mkv can be overridden by the Windows MIME registry and is not a
+    # portable expectation for this protocol-formatting test.
+    header = _multipart_part_header("cnph-test-boundary", "Season/Arabic Movie.mp4")
     decoded = header.decode("utf-8")
     assert 'name="files[]"' in decoded
-    assert 'filename="Season/Arabic Movie.mkv"' in decoded
-    assert "Content-Type: video/x-matroska" in decoded or "application/octet-stream" in decoded
+    assert 'filename="Season/Arabic Movie.mp4"' in decoded
+    assert "Content-Type: video/mp4" in decoded
 
 
 def test_vlc_upload_streams_multiple_files_to_official_upload_route():
