@@ -495,13 +495,17 @@ class IPhoneTransferService(QObject):
                     raise IPhoneTransferCancelled("ألغى المستخدم نقل VLC.")
                 connection.send(part_header)
                 with path.open("rb") as source:
-                    while True:
+                    remaining_in_file = expected_size
+                    while remaining_in_file > 0:
                         if self._cancel_event.is_set():
                             raise IPhoneTransferCancelled("ألغى المستخدم نقل VLC.")
-                        chunk = source.read(_CHUNK_SIZE)
+                        chunk = source.read(min(_CHUNK_SIZE, remaining_in_file))
                         if not chunk:
-                            break
+                            raise IPhoneTransferError(
+                                f"تغير حجم الملف أثناء النقل: {path.name}. أُوقف الإرسال لحماية بقية الملفات."
+                            )
                         connection.send(chunk)
+                        remaining_in_file -= len(chunk)
                         sent += len(chunk)
                         elapsed = max(time.monotonic() - started, 0.001)
                         speed = sent / elapsed
@@ -517,8 +521,14 @@ class IPhoneTransferService(QObject):
                             speed=self._format_size(speed) + "/s",
                             eta=self._format_eta(eta),
                         )
+                    if source.read(1):
+                        raise IPhoneTransferError(
+                            f"زاد حجم الملف أثناء النقل: {path.name}. أُوقف الإرسال."
+                        )
                 connection.send(b"\r\n")
 
+            if self._cancel_event.is_set():
+                raise IPhoneTransferCancelled("ألغى المستخدم نقل VLC.")
             connection.send(closing)
             response = connection.getresponse()
             response_body = response.read(64 * 1024)
