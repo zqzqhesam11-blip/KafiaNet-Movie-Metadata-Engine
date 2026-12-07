@@ -492,14 +492,105 @@ namespace SelfishNet
                 return;
             }
 
+            // These counters are local to the single redirector loop. They observe
+            // each decision without changing the packet forwarding policy.
+            DateTime nextTrafficDiagnosticUtc = DateTime.UtcNow.AddSeconds(15);
+            long capturedPackets = 0;
+            long capturedBytes = 0;
+            long captureReadErrors = 0;
+            long malformedPackets = 0;
+            long localPackets = 0;
+            long sourceMatches = 0;
+            long sourceNoMap = 0;
+            long sourcePolicyDrops = 0;
+            long sourceRateDrops = 0;
+            long sourceSendFailures = 0;
+            long sourceForwardedPackets = 0;
+            long sourceForwardedBytes = 0;
+            long destinationMatches = 0;
+            long destinationNoMap = 0;
+            long destinationPolicyDrops = 0;
+            long destinationRateDrops = 0;
+            long destinationMissingMac = 0;
+            long destinationSendFailures = 0;
+            long destinationForwardedPackets = 0;
+            long destinationForwardedBytes = 0;
+
             while (isRedirecting)
             {
+                DateTime now = DateTime.UtcNow;
+                if (now >= nextTrafficDiagnosticUtc)
+                {
+                    if (errorReporter != null)
+                    {
+                        string summary =
+                            "Traffic redirector 15s: captured=" + capturedPackets +
+                            " packets/" + capturedBytes + " bytes; readErrors=" + captureReadErrors +
+                            "; malformed=" + malformedPackets +
+                            "; local=" + localPackets +
+                            "; srcMatch=" + sourceMatches +
+                            "; srcNoMap=" + sourceNoMap +
+                            "; srcPolicyDrop=" + sourcePolicyDrops +
+                            "; srcRateDrop=" + sourceRateDrops +
+                            "; srcSendFail=" + sourceSendFailures +
+                            "; srcSent=" + sourceForwardedPackets + "/" + sourceForwardedBytes + " bytes" +
+                            "; dstMatch=" + destinationMatches +
+                            "; dstNoMap=" + destinationNoMap +
+                            "; dstPolicyDrop=" + destinationPolicyDrops +
+                            "; dstRateDrop=" + destinationRateDrops +
+                            "; dstNoMac=" + destinationMissingMac +
+                            "; dstSendFail=" + destinationSendFailures +
+                            "; dstSent=" + destinationForwardedPackets + "/" + destinationForwardedBytes + " bytes.";
+                        try
+                        {
+                            errorReporter(summary);
+                        }
+                        catch
+                        {
+                            // A diagnostic sink must never stop packet forwarding.
+                        }
+                    }
+
+                    capturedPackets = 0;
+                    capturedBytes = 0;
+                    captureReadErrors = 0;
+                    malformedPackets = 0;
+                    localPackets = 0;
+                    sourceMatches = 0;
+                    sourceNoMap = 0;
+                    sourcePolicyDrops = 0;
+                    sourceRateDrops = 0;
+                    sourceSendFailures = 0;
+                    sourceForwardedPackets = 0;
+                    sourceForwardedBytes = 0;
+                    destinationMatches = 0;
+                    destinationNoMap = 0;
+                    destinationPolicyDrops = 0;
+                    destinationRateDrops = 0;
+                    destinationMissingMac = 0;
+                    destinationSendFailures = 0;
+                    destinationForwardedPackets = 0;
+                    destinationForwardedBytes = 0;
+                    nextTrafficDiagnosticUtc = now.AddSeconds(15);
+                }
+
                 int result = pcapredirect.pcapnet_next_ex(out packetHeader, out packet);
                 if (result == 0)
                     continue;
-                if (result < 0 || packetHeader == null || packet == null ||
-                    packetHeader.caplen < 34 || packet.Length < 34)
+                if (result < 0)
+                {
+                    captureReadErrors++;
                     continue;
+                }
+                if (packetHeader == null || packet == null ||
+                    packetHeader.caplen < 34 || packet.Length < 34)
+                {
+                    malformedPackets++;
+                    continue;
+                }
+
+                capturedPackets++;
+                capturedBytes += packetHeader.caplen;
 
                 // Classify traffic by the IPv4 endpoint belonging to a client.
                 // Do not rely on the Ethernet source being exactly routerMAC:
@@ -513,52 +604,91 @@ namespace SelfishNet
                 if (tools.areValuesEqual(sourceMac, localMAC) ||
                     tools.areValuesEqual(sourceIp, localIP))
                 {
+                    localPackets++;
                     if (tools.areValuesEqual(sourceIp, localIP))
                         pcList.getLocalPC().nbPacketSentSinceLastReset += (int)packetHeader.caplen;
                     continue;
                 }
 
                 PC uploadClient = pcList.getPCFromIP(sourceIp);
-
                 if (uploadClient != null && !uploadClient.isGateway && !uploadClient.isLocalPc)
                 {
-                    if (!ShouldForward(uploadClient) ||
-                        !uploadClient.TryConsumePacket(false, (int)packetHeader.caplen))
+                    sourceMatches++;
+                    if (!ShouldForward(uploadClient))
+                    {
+                        sourcePolicyDrops++;
                         continue;
+                    }
+                    if (!uploadClient.TryConsumePacket(false, (int)packetHeader.caplen))
+                    {
+                        sourceRateDrops++;
+                        continue;
+                    }
 
                     Array.Copy(routerMAC, 0, packet, 0, 6);
                     Array.Copy(localMAC, 0, packet, 6, 6);
-                    if (pcapredirect.pcapnet_sendpacket(packet) == 0)
+                    int sendResult = pcapredirect.pcapnet_sendpacket(packet);
+                    if (sendResult == 0)
                     {
                         Interlocked.Add(ref uploadClient.totalPacketSentBytes, (long)packetHeader.caplen);
                         uploadClient.nbPacketSentSinceLastReset += (int)packetHeader.caplen;
+                        sourceForwardedPackets++;
+                        sourceForwardedBytes += packetHeader.caplen;
+                    }
+                    else
+                    {
+                        sourceSendFailures++;
                     }
                     continue;
                 }
+                sourceNoMap++;
 
+                // Destination-IP matches are the download direction.
                 PC downloadClient = pcList.getPCFromIP(destinationIp);
                 if (downloadClient != null && !downloadClient.isGateway && !downloadClient.isLocalPc)
                 {
-                    if (!ShouldForward(downloadClient) ||
-                        !downloadClient.TryConsumePacket(true, (int)packetHeader.caplen))
+                    destinationMatches++;
+                    if (!ShouldForward(downloadClient))
+                    {
+                        destinationPolicyDrops++;
                         continue;
+                    }
+                    if (!downloadClient.TryConsumePacket(true, (int)packetHeader.caplen))
+                    {
+                        destinationRateDrops++;
+                        continue;
+                    }
 
                     if (downloadClient.mac == null ||
                         downloadClient.mac.Equals(PhysicalAddress.None))
+                    {
+                        destinationMissingMac++;
                         continue;
+                    }
 
                     Array.Copy(downloadClient.mac.GetAddressBytes(), 0, packet, 0, 6);
                     Array.Copy(localMAC, 0, packet, 6, 6);
-                    if (pcapredirect.pcapnet_sendpacket(packet) == 0)
+                    int sendResult = pcapredirect.pcapnet_sendpacket(packet);
+                    if (sendResult == 0)
                     {
                         Interlocked.Add(ref downloadClient.totalPacketReceivedBytes, (long)packetHeader.caplen);
                         downloadClient.nbPacketReceivedSinceLastReset += (int)packetHeader.caplen;
+                        destinationForwardedPackets++;
+                        destinationForwardedBytes += packetHeader.caplen;
+                    }
+                    else
+                    {
+                        destinationSendFailures++;
                     }
                     continue;
                 }
+                destinationNoMap++;
 
                 if (tools.areValuesEqual(destinationIp, localIP))
+                {
+                    localPackets++;
                     pcList.getLocalPC().nbPacketReceivedSinceLastReset += (int)packetHeader.caplen;
+                }
             }
         }
 
