@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
+import traceback
 import urllib.error
 import urllib.request
 import zipfile
@@ -26,6 +28,110 @@ from engine.red_dead_pc_workspace import (
     list_verified_installed_red_dead_apks,
     pull_installed_red_dead_apks,
 )
+
+
+class _RedDeadAdbFacade:
+    """Use explicit Windows child streams for Red Dead's background ADB work.
+
+    The regular ADB engine is shared by the transfer UI and its workers.
+    Red Dead runs additional probes from its own Python thread, so this narrow
+    facade avoids reusing GUI STARTUPINFO/standard handles without changing
+    the generic ADB engine or its transfer behaviour.
+    """
+
+    def __init__(self, engine):
+        self._engine = engine
+
+    def __getattr__(self, name):
+        return getattr(self._engine, name)
+
+    def _command(self, args):
+        return [str(self._engine.adb), *(str(item) for item in args)]
+
+    @staticmethod
+    def _creation_flags():
+        return int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def _run(self, args, timeout=None):
+        command = self._command(args)
+        try:
+            return subprocess.run(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                creationflags=self._creation_flags(),
+                close_fds=True,
+                shell=False,
+                check=False,
+            )
+        except OSError as exc:
+            raise RuntimeError(
+                "Red Dead ADB command could not start safely "
+                f"({type(exc).__name__}: {exc}); command={command!r}"
+            ) from exc
+
+    def _run_install_command(self, args, timeout):
+        command = self._command(args)
+        process = None
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=self._creation_flags(),
+                close_fds=True,
+                shell=False,
+            )
+        except OSError as exc:
+            raise RuntimeError(
+                "Red Dead ADB install/push process could not start safely "
+                f"({type(exc).__name__}: {exc}); command={command!r}"
+            ) from exc
+
+        with self._engine._process_lock:
+            self._engine._current_process = process
+            cancelled = self._engine._cancel_event.is_set()
+
+        if cancelled:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+
+        try:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+                stdout, stderr = process.communicate()
+                process.returncode = process.returncode or 1
+            return subprocess.CompletedProcess(
+                command,
+                process.returncode,
+                stdout,
+                stderr,
+            )
+        except OSError as exc:
+            raise RuntimeError(
+                "Red Dead ADB install/push pipe failed "
+                f"({type(exc).__name__}: {exc}); command={command!r}"
+            ) from exc
+        finally:
+            with self._engine._process_lock:
+                if self._engine._current_process is process:
+                    self._engine._current_process = None
 
 
 def _safe_member(raw: str) -> PurePosixPath | None:
@@ -145,9 +251,10 @@ def prepare_red_dead_shizuku_bridge(
                 raise RuntimeError("تم إلغاء تجهيز Shizuku لتثبيت Red Dead.")
 
             # Reject incompatible phones before installing/updating the Shizuku helper APK.
-            _preflight_red_dead_device(engine, str(device))
+            adb = _RedDeadAdbFacade(engine)
+            _preflight_red_dead_device(adb, str(device))
 
-            presence = engine._run(
+            presence = adb._run(
                 ["-s", str(device), "shell", "pm", "path", helper_package],
                 timeout=25,
             )
@@ -159,7 +266,7 @@ def prepare_red_dead_shizuku_bridge(
             )
             installed_code = 0
             if installed:
-                version = engine._run(
+                version = adb._run(
                     ["-s", str(device), "shell", "dumpsys", "package", helper_package],
                     timeout=25,
                 )
@@ -175,7 +282,7 @@ def prepare_red_dead_shizuku_bridge(
                     )
 
                 def install_helper():
-                    result = engine._run_install_command(
+                    result = adb._run_install_command(
                         ["-s", str(device), "install", "-r", str(bundled_helper)],
                         timeout=3600,
                     )
@@ -202,7 +309,7 @@ def prepare_red_dead_shizuku_bridge(
                     engine.statusChanged.emit(
                         "جاري استبدال إصدار مساعد Shizuku القديم لإضافة Red Dead فقط..."
                     )
-                    removed = engine._run(
+                    removed = adb._run(
                         ["-s", str(device), "uninstall", helper_package],
                         timeout=120,
                     )
@@ -224,7 +331,7 @@ def prepare_red_dead_shizuku_bridge(
                         + (output or "install failed")
                     )
 
-                verify = engine._run(
+                verify = adb._run(
                     ["-s", str(device), "shell", "dumpsys", "package", helper_package],
                     timeout=25,
                 )
@@ -241,7 +348,7 @@ def prepare_red_dead_shizuku_bridge(
 
             # Existing ADBEngine Shizuku setup is reused unchanged.
             # Its generic package-presence gate sees v1.7.5 already installed.
-            engine.prepare_shizuku_bridge(
+            adb.prepare_shizuku_bridge(
                 device,
                 str(shizuku_apk),
                 str(helper_apk),
@@ -251,6 +358,7 @@ def prepare_red_dead_shizuku_bridge(
             )
         except Exception as exc:
             print("RED DEAD SHIZUKU PREPARATION FAILED:", device, exc)
+            print("RED DEAD SHIZUKU PREPARATION TRACEBACK:", traceback.format_exc())
             engine.finished.emit(False, str(exc))
 
     threading.Thread(
@@ -272,6 +380,7 @@ def run_red_dead_shizuku_install(
     token: str,
 ) -> None:
     """Install Red Dead through the existing helper's Shizuku package-manager RPC."""
+    adb = _RedDeadAdbFacade(engine)
     stage_root = "/data/local/tmp/cnplayhub_install/" + str(install_id)
     stage_created = False
     success = False
@@ -284,7 +393,7 @@ def run_red_dead_shizuku_install(
             raise ValueError("Invalid Red Dead install session id.")
 
         # Re-check compatibility before pulling an installed APK or staging/pushing game files.
-        profile, install_mode = _preflight_red_dead_device(engine, str(device))
+        profile, install_mode = _preflight_red_dead_device(adb, str(device))
 
         if install_mode == "original":
             engine.statusChanged.emit(
@@ -318,7 +427,7 @@ def run_red_dead_shizuku_install(
                 "لن تُسحب ملفات اللعبة أو بياناتها..."
             )
             pulled = pull_installed_red_dead_apks(
-                engine,
+                adb,
                 str(device),
                 work_root / "red_dead_installed_source",
                 package_name=RED_DEAD_PACKAGE,
@@ -360,7 +469,7 @@ def run_red_dead_shizuku_install(
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت Red Dead.")
 
-        mkdir = engine._run(
+        mkdir = adb._run(
             ["-s", str(device), "shell", "mkdir", "-p", stage_root],
             timeout=30,
         )
@@ -384,7 +493,7 @@ def run_red_dead_shizuku_install(
             engine.statusChanged.emit(
                 f"جاري إرسال ملفات Red Dead إلى الهاتف ({index}/{len(apk_paths)})..."
             )
-            pushed = engine._run_install_command(
+            pushed = adb._run_install_command(
                 ["-s", str(device), "push", str(local), remote],
                 timeout=3600,
             )
@@ -433,7 +542,7 @@ def run_red_dead_shizuku_install(
             if not package_name:
                 raise RuntimeError("تعذر تحديد Package ID الخاص بملفات OBB في Red Dead.")
             obb_root = f"/sdcard/Android/obb/{package_name}"
-            mkdir_obb = engine._run(
+            mkdir_obb = adb._run(
                 ["-s", str(device), "shell", "mkdir", "-p", obb_root],
                 timeout=30,
             )
@@ -444,7 +553,7 @@ def run_red_dead_shizuku_install(
                 if engine._cancel_event.is_set():
                     raise RuntimeError("تم إلغاء نسخ ملفات OBB الخاصة بـ Red Dead.")
                 remote_obb = f"{obb_root}/{original_name}"
-                pushed = engine._run_install_command(
+                pushed = adb._run_install_command(
                     ["-s", str(device), "push", str(local), remote_obb],
                     timeout=3600,
                 )
@@ -476,11 +585,12 @@ def run_red_dead_shizuku_install(
     except Exception as exc:
         message = str(exc)
         print("RED DEAD SHIZUKU INSTALL FAILED:", device, message)
+        print("RED DEAD SHIZUKU INSTALL TRACEBACK:", traceback.format_exc())
     finally:
         temporary.cleanup()
         if stage_created:
             try:
-                engine._run(
+                adb._run(
                     ["-s", str(device), "shell", "rm", "-rf", stage_root],
                     timeout=30,
                 )

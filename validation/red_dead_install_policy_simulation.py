@@ -1,10 +1,11 @@
 """Regression tests for the Red Dead install gate and no-original-fallback rule."""
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Lock
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -49,6 +50,58 @@ class FakeEngine:
 
     def cleanup_shizuku_bridge(self, device):
         self.cleaned.append(device)
+
+
+
+def test_red_dead_adb_runner_uses_explicit_noninherited_handles():
+    class RunnerEngine:
+        adb = "adb.exe"
+        _process_lock = Lock()
+        _cancel_event = Event()
+        _current_process = None
+
+    runner = installer._RedDeadAdbFacade(RunnerEngine())
+    completed = subprocess.CompletedProcess(
+        ["adb.exe", "devices"], 0, "List of devices attached\\n", ""
+    )
+    with patch.object(installer.subprocess, "run", return_value=completed) as run:
+        result = runner._run(["devices"], timeout=5)
+    if result.returncode != 0:
+        raise AssertionError("Red Dead ADB facade did not return the process result.")
+    kwargs = run.call_args.kwargs
+    if kwargs.get("stdin") is not subprocess.DEVNULL:
+        raise AssertionError("Red Dead ADB stdin must not inherit a GUI standard handle.")
+    if kwargs.get("stdout") is not subprocess.PIPE or kwargs.get("stderr") is not subprocess.PIPE:
+        raise AssertionError("Red Dead ADB stdout/stderr must be explicit pipes.")
+    if kwargs.get("close_fds") is not True:
+        raise AssertionError("Red Dead ADB must close unrelated inherited handles.")
+    if "startupinfo" in kwargs:
+        raise AssertionError("Red Dead ADB must not reuse GUI STARTUPINFO handles.")
+    if kwargs.get("creationflags") != int(getattr(subprocess, "CREATE_NO_WINDOW", 0)):
+        raise AssertionError("Red Dead ADB must use CREATE_NO_WINDOW without STARTUPINFO.")
+
+
+def test_red_dead_adb_runner_explains_winerror_6():
+    class RunnerEngine:
+        adb = "adb.exe"
+
+    runner = installer._RedDeadAdbFacade(RunnerEngine())
+    with patch.object(
+        installer.subprocess,
+        "run",
+        side_effect=OSError(6, "The handle is invalid"),
+    ):
+        try:
+            runner._run(
+                ["-s", "NOTE9", "shell", "getprop", "ro.product.model"],
+                timeout=5,
+            )
+        except RuntimeError as exc:
+            message = str(exc)
+            if "Red Dead ADB command could not start safely" not in message or "The handle is invalid" not in message:
+                raise AssertionError(f"WinError 6 was not annotated: {message}") from exc
+        else:
+            raise AssertionError("WinError 6 was swallowed by the Red Dead ADB facade.")
 
 
 def test_unsupported_device_is_rejected_before_apk_pull():
@@ -234,6 +287,8 @@ def test_bootstrap_asset_matches_driver_archive():
 
 
 def run():
+    test_red_dead_adb_runner_uses_explicit_noninherited_handles()
+    test_red_dead_adb_runner_explains_winerror_6()
     test_bootstrap_asset_matches_driver_archive()
     test_unsupported_device_is_rejected_before_apk_pull()
     test_incompatible_device_is_rejected_before_shizuku_helper_apk_install()
