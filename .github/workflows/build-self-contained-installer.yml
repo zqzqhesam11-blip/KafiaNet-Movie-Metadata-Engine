@@ -14,6 +14,7 @@ on:
       - feature/legacy-adb-wifi-usb-one-time-20261202
       - feature/red-dead-turnip-pc-pipeline-20261204
       - fix/red-dead-device-policy-turnip-aio-20261207
+      - feature/ios-vlc-nplayer-transfer-20261207
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -285,6 +286,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Break Window media-copy simulation failed." }
           python validation\wireless_pairing_simulation.py
           if ($LASTEXITCODE -ne 0) { throw "Wireless QR pairing protocol and device de-duplication simulation failed." }
+          python validation\iphone_transfer_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "iPhone VLC multipart / nPlayer WebDAV transport simulation failed." }
           python validation\android_transfer_background_simulation.py
           if ($LASTEXITCODE -ne 0) { throw "Android transfer background lifecycle simulation failed." }
 
@@ -315,7 +318,9 @@ jobs:
             'engine\path_manager.py',
             'engine\game_config.py',
             'engine\wireless_pairing.py',
+            'engine\iphone_transfer.py',
             'engine\windows_elevated_drop.py',
+            'validation\iphone_transfer_simulation.py',
             'validation\elevated_drop_simulation.py',
             'android-helper\app\src\main\AndroidManifest.xml',
             'android-helper\app\build.gradle',
@@ -345,6 +350,7 @@ jobs:
           from engine.red_dead_turnip_patcher import prepare_red_dead_turnip_install_set
           from engine.red_dead_pc_workspace import pull_installed_red_dead_apks
           from engine.wireless_pairing import build_adb_pairing_qr_payload, parse_adb_mdns_services
+          from engine.iphone_transfer import IPhoneTransferService
           from engine.windows_elevated_drop import WindowsElevatedDropFilter, is_process_elevated
           from engine.transfer_engine import TransferEngine
           from engine.path_manager import PathManager
@@ -837,6 +843,15 @@ jobs:
           path: |
             installer/CN_PLAYHUB_Setup.exe
             installer/SHA256SUMS.txt
+
+      - name: Upload iPhone transfer feature branch Windows installer artifact
+        if: github.ref == 'refs/heads/feature/ios-vlc-nplayer-transfer-20261207'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CN-PlayHub-Windows-iPhone-Transfer-${{ github.sha }}
+          path: |
+            installer/CN_PLAYHUB_Setup.exe
+            installer/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
       - name: Publish Windows downloads to GitHub Release
@@ -852,11 +867,15 @@ jobs:
           # repeatedly triggered HTTP 500 from GitHub's release-asset API.
           $shortSha = $env:GITHUB_SHA.Substring(0, 12)
           $isRedDeadFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/fix/red-dead-device-policy-turnip-aio-20261207'
-          $prereleaseValue = $isRedDeadFeatureBranch.ToString().ToLowerInvariant()
-          $makeLatestValue = if ($isRedDeadFeatureBranch) { 'false' } else { 'true' }
+          $isIPhoneFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/ios-vlc-nplayer-transfer-20261207'
+          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch
+          $prereleaseValue = $isExperimentalFeatureBranch.ToString().ToLowerInvariant()
+          $makeLatestValue = if ($isExperimentalFeatureBranch) { 'false' } else { 'true' }
           $tag = "cn-playhub-windows-$shortSha-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if ($isRedDeadFeatureBranch) {
             $releaseTitle = "CN PlayHub - Red Dead Turnip Experimental $shortSha"
+          } elseif ($isIPhoneFeatureBranch) {
+            $releaseTitle = "CN PlayHub - iPhone VLC and nPlayer Experimental $shortSha"
           } else {
             $releaseTitle = "CN PlayHub - Windows $shortSha"
           }
@@ -880,6 +899,8 @@ jobs:
           # when this commit also changes the workflow definition.
           if ($isRedDeadFeatureBranch) {
             $releaseNotes = 'Experimental Red Dead Turnip PC patch pipeline build for CN PlayHub. This is a feature-branch pre-release, not a stable release. Built and smoke-tested by GitHub Actions; actual Red Dead runtime compatibility still requires device testing.'
+          } elseif ($isIPhoneFeatureBranch) {
+            $releaseNotes = 'Experimental iPhone transfer build for VLC Wi-Fi multipart upload and nPlayer read-only WebDAV download. This is a feature-branch pre-release, not a stable release. Built and simulated by GitHub Actions; actual iPhone app interoperability still requires on-device testing.'
           } else {
             $releaseNotes = 'CN PlayHub self-contained Windows installer and portable package. Android Shizuku helper APK is bundled in the Windows package. Built and smoke-tested by GitHub Actions.'
           }
@@ -1000,11 +1021,15 @@ jobs:
             throw 'Windows release assets were uploaded but draft status was not cleared.'
           }
 
-          if ($isRedDeadFeatureBranch) {
+          if ($isExperimentalFeatureBranch) {
             if (-not [bool]$published.prerelease) {
-              throw 'Red Dead feature build was not published as a pre-release.'
+              throw 'Experimental feature build was not published as a pre-release.'
             }
-            Write-Host 'RED DEAD FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
+            if ($isIPhoneFeatureBranch) {
+              Write-Host 'IPHONE TRANSFER FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
+            } else {
+              Write-Host 'RED DEAD FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
+            }
           } else {
             if ([bool]$published.prerelease) {
               throw 'Stable Windows release was unexpectedly published as a pre-release.'
