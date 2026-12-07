@@ -94,6 +94,9 @@ def _validate_vlc_url(raw_url):
             raise ValueError("ipv4")
         if not host_ip.is_private or host_ip.is_loopback or host_ip.is_link_local:
             raise ValueError("private")
+        _, local_network = _private_ipv4_network()
+        if host_ip not in local_network:
+            raise ValueError("subnet")
         port = parsed.port or 80
         if not 1 <= port <= 65535:
             raise ValueError("port")
@@ -103,7 +106,7 @@ def _validate_vlc_url(raw_url):
         return parsed, port, path
     except (ValueError, TypeError) as exc:
         raise IPhoneTransferError(
-            "أدخل عنوان HTTP المحلي الظاهر داخل VLC، مثل http://192.168.1.20:8080. لا تستخدم عنوانًا عامًا أو رابط HTTPS."
+            "أدخل عنوان HTTP الظاهر داخل VLC على الشبكة المحلية نفسها، مثل http://192.168.1.20:8080. لا تستخدم عنوانًا عامًا أو رابط HTTPS."
         ) from exc
 
 
