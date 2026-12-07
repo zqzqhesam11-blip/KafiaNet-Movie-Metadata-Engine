@@ -219,12 +219,12 @@ class _WebDAVShare:
 
         resolved = []
         for path in raw_paths:
+            if path.is_symlink():
+                raise IPhoneTransferError("لا يُسمح بمشاركة رابط رمزي.")
             try:
                 path = path.resolve(strict=True)
             except OSError as exc:
                 raise IPhoneTransferError(f"تعذر قراءة المصدر: {path}") from exc
-            if path.is_symlink():
-                raise IPhoneTransferError("لا يُسمح بمشاركة رابط رمزي.")
             if not (path.is_file() or path.is_dir()):
                 raise IPhoneTransferError("المصدر المحدد ليس ملفًا أو مجلدًا.")
             resolved.append(path)
@@ -264,7 +264,10 @@ class _WebDAVShare:
                 return "directory", None
             raise FileNotFoundError(relative)
 
-        candidate = (self.root_path / Path(*PurePosixPath(relative).parts)).resolve()
+        unresolved = self.root_path / Path(*PurePosixPath(relative).parts)
+        if unresolved.is_symlink():
+            raise FileNotFoundError(relative)
+        candidate = unresolved.resolve()
         try:
             candidate.relative_to(self.root_path)
         except ValueError as exc:
