@@ -107,7 +107,21 @@ if ($serviceUi -match 'deviceGrid\.Rows\.Clear\(\)') { throw 'Routine refresh st
 if ($serviceEngine -notmatch 'device\.redirect = true' -or $serviceEngine -notmatch 'forwarding restored') { throw 'Immediate forwarding restoration on Allow is missing.' }
 if ($serviceEngine -notmatch '_arp\.FindMac\(configuration\.GatewayIPv4\)' -or $serviceEngine -notmatch '_nextMacRefreshUtc\.Remove\(address\)') { throw 'Allow does not refresh both the gateway and client ARP mappings.' }
 if ($serviceEngine -notmatch 'NetworkKey=' -or $serviceEngine -notmatch 'LoadPreviousTrafficUsage' -or $serviceEngine -notmatch '_restoredTrafficUsage\[address\]') { throw 'Cumulative device usage is not persisted and restored for the selected network.' }
-if ($arp -notmatch 'pcapredirect\.pcapnet_sendpacket\(packet\) == 0') { throw 'Traffic totals are not restricted to successfully forwarded packets.' }
+$redirectorStart = $arp.IndexOf('private void redirector()', [StringComparison]::Ordinal)
+$redirectorEnd = $arp.IndexOf('private static void WaitForLoop(Task task)', $redirectorStart, [StringComparison]::Ordinal)
+if ($redirectorStart -lt 0 -or $redirectorEnd -le $redirectorStart) {
+    throw 'Could not isolate the packet redirector for traffic-accounting checks.'
+}
+$redirector = $arp.Substring($redirectorStart, $redirectorEnd - $redirectorStart)
+$sendCallCount = [regex]::Matches($redirector, 'int sendResult = pcapredirect\.pcapnet_sendpacket\(packet\);').Count
+$successBranchCount = [regex]::Matches($redirector, 'if \(sendResult == 0\)').Count
+if ($sendCallCount -ne 2 -or $successBranchCount -ne 2) {
+    throw 'Upload and download counters must distinguish successful sends from send failures.'
+}
+if ($redirector -notmatch 'if \(sendResult == 0\)\s*\{[\s\S]*?Interlocked\.Add\(ref uploadClient\.totalPacketSentBytes' -or
+    $redirector -notmatch 'if \(sendResult == 0\)\s*\{[\s\S]*?Interlocked\.Add\(ref downloadClient\.totalPacketReceivedBytes') {
+    throw 'Traffic totals must only increase inside the corresponding successful-send branches.'
+}
 if ($arp -notmatch 'uploadClient\.TryConsumePacket\(false' -or $arp -notmatch 'downloadClient\.TryConsumePacket\(true') { throw 'Upload/download rate limits are not mapped to their corresponding client traffic directions.' }
 if ($arp -match 'getPCFromMac\(sourceMac\)' -or $arp -match 'sourceMac, routerMAC') { throw 'Packet direction must not fall back to MAC identity when classifying downstream clients.' }
 if ($designer -notmatch 'this\.ColSpoof\}\);') { throw 'The primary device grid columns were not restored after removing Total Usage.' }
