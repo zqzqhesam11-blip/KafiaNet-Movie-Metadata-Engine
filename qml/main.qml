@@ -51,6 +51,20 @@ ApplicationWindow {
     property string wirelessPairingMessage: "جاهز لإضافة هاتف Android عبر QR."
     property string wirelessPairingStatus: "idle"
     property string legacyAdbWifiMessage: "حدد هاتف Android ثم اضغط تفعيل الاتصال للأجهزة القديمة."
+    property var iphoneTransferState: ({
+        status: "idle",
+        message: "اختر VLC أو nPlayer لبدء نقل iPhone.",
+        selected_count: 0,
+        selected_summary: "لم يتم اختيار ملفات",
+        url: "",
+        percent: 0,
+        sent_bytes: 0,
+        total_bytes: 0,
+        target: ""
+    })
+    property string iphoneTransferTarget: "vlc"
+    property string iphoneReceiverUrl: ""
+    property string iphoneVlcPasscode: ""
     property string legacyAdbWifiStatus: "idle"
 
     function updateLegacyAdbWifiState(state) {
@@ -69,6 +83,11 @@ ApplicationWindow {
         )
         window.wirelessPairingStatus = String(value.status || "idle")
     }
+    function updateIPhoneTransferState(state) {
+        var value = state || {}
+        window.iphoneTransferState = value
+    }
+
     function deviceUnitsForSerials(serials) {
         var total = 0
         var selected = serials || []
@@ -1717,6 +1736,10 @@ ApplicationWindow {
             window.updateLegacyAdbWifiState(state)
         }
 
+        function onIphoneTransferChanged(state) {
+            window.updateIPhoneTransferState(state)
+        }
+
     }
 
     Component {
@@ -2579,6 +2602,222 @@ ApplicationWindow {
         }
     }
 
+    Dialog {
+        id: iphoneTransferDialog
+        objectName: "iphoneTransferDialog"
+        modal: true
+        focus: true
+        title: "نقل الملفات إلى iPhone عبر Wi-Fi"
+        width: Math.min(640, window.width - 36)
+        height: Math.min(650, window.height - 36)
+        x: Math.max(18, (window.width - width) / 2)
+        y: Math.max(18, (window.height - height) / 2)
+        standardButtons: Dialog.NoButton
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        background: Rectangle {
+            color: "#111722"
+            radius: 14
+            border.width: 1
+            border.color: "#26768A"
+        }
+
+        contentItem: ScrollView {
+            clip: true
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+            ColumnLayout {
+                width: parent.width
+                spacing: 10
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "يشترط أن يكون الكمبيوتر والآيفون على الشبكة المحلية نفسها. لا يستخدم هذا المسار ADB أو Shizuku."
+                    color: "#DCE4F0"
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 14
+
+                    RadioButton {
+                        text: "VLC — إرسال مباشر"
+                        checked: window.iphoneTransferTarget === "vlc"
+                        onToggled: if (checked) window.iphoneTransferTarget = "vlc"
+                    }
+
+                    RadioButton {
+                        text: "nPlayer — WebDAV احتياطي"
+                        checked: window.iphoneTransferTarget === "nplayer"
+                        onToggled: if (checked) window.iphoneTransferTarget = "nplayer"
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: window.iphoneTransferTarget === "vlc"
+                    text: "في الآيفون افتح VLC ← Network ← Sharing via WiFi، ثم أدخل عنوان HTTP الذي يعرضه VLC أدناه. إذا فعّلت كلمة مرور Wi-Fi في VLC فأدخلها أيضًا."
+                    color: "#AAB6C8"
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                }
+
+                TextField {
+                    id: iphoneVlcUrlField
+                    objectName: "iphoneVlcUrlField"
+                    Layout.fillWidth: true
+                    visible: window.iphoneTransferTarget === "vlc"
+                    text: window.iphoneReceiverUrl
+                    placeholderText: "http://192.168.1.20:8080"
+                    selectByMouse: true
+                    onTextEdited: window.iphoneReceiverUrl = text
+                }
+
+                TextField {
+                    id: iphoneVlcPasscodeField
+                    objectName: "iphoneVlcPasscodeField"
+                    Layout.fillWidth: true
+                    visible: window.iphoneTransferTarget === "vlc"
+                    text: window.iphoneVlcPasscode
+                    placeholderText: "كلمة مرور VLC (اتركها فارغة إذا لم تُفعّلها)"
+                    echoMode: TextInput.Password
+                    onTextEdited: window.iphoneVlcPasscode = text
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: window.iphoneTransferTarget === "nplayer"
+                    text: "nPlayer يستخدم خادم WebDAV مؤقتًا من الكمبيوتر. بعد تشغيله افتح nPlayer ← Network ← + ← WebDAV، وأضف العنوان الذي سيظهر. افتح المجلد واضغط مطولًا على الملف أو المجلد ثم Download. لا يمكن للتطبيق نقل الملفات بصمت إلى مساحة nPlayer."
+                    color: "#AAB6C8"
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Button {
+                        Layout.fillWidth: true
+                        text: "اختيار ملفات"
+                        onClicked: appController.chooseIPhoneTransferFiles()
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        text: "اختيار مجلد"
+                        onClicked: appController.chooseIPhoneTransferFolder()
+                    }
+                }
+
+                Text {
+                    objectName: "iphoneTransferSelectionSummary"
+                    Layout.fillWidth: true
+                    text: String(window.iphoneTransferState.selected_summary || "لم يتم اختيار ملفات")
+                    color: "#C6D8E8"
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Button {
+                        objectName: "iphoneTransferStartVlcButton"
+                        Layout.fillWidth: true
+                        visible: window.iphoneTransferTarget === "vlc"
+                        enabled: Number(window.iphoneTransferState.selected_count || 0) > 0
+                                 && window.iphoneReceiverUrl.trim().length > 0
+                                 && !["starting", "sending", "share_ready", "serving"].includes(
+                                     String(window.iphoneTransferState.status || "")
+                                 )
+                        text: "إرسال إلى VLC"
+                        onClicked: window.updateIPhoneTransferState(
+                            appController.startIPhoneTransfer(
+                                "vlc", window.iphoneReceiverUrl, window.iphoneVlcPasscode
+                            )
+                        )
+                    }
+
+                    Button {
+                        objectName: "iphoneTransferStartNPlayerButton"
+                        Layout.fillWidth: true
+                        visible: window.iphoneTransferTarget === "nplayer"
+                        enabled: Number(window.iphoneTransferState.selected_count || 0) > 0
+                                 && !["starting", "sending", "share_ready", "serving"].includes(
+                                     String(window.iphoneTransferState.status || "")
+                                 )
+                        text: "تشغيل WebDAV لـ nPlayer"
+                        onClicked: window.updateIPhoneTransferState(
+                            appController.startIPhoneTransfer("nplayer", "", "")
+                        )
+                    }
+
+                    Button {
+                        objectName: "iphoneTransferStopButton"
+                        visible: ["starting", "sending", "share_ready", "serving"].includes(
+                            String(window.iphoneTransferState.status || "")
+                        )
+                        text: "إيقاف"
+                        onClicked: appController.stopIPhoneTransfer()
+                    }
+                }
+
+                TextField {
+                    objectName: "iphoneNPlayerWebDavUrl"
+                    Layout.fillWidth: true
+                    visible: window.iphoneTransferTarget === "nplayer"
+                             && String(window.iphoneTransferState.url || "").length > 0
+                    readOnly: true
+                    text: String(window.iphoneTransferState.url || "")
+                    selectByMouse: true
+                }
+
+                Button {
+                    Layout.fillWidth: true
+                    visible: window.iphoneTransferTarget === "nplayer"
+                             && String(window.iphoneTransferState.url || "").length > 0
+                    text: "نسخ عنوان WebDAV"
+                    onClicked: appController.copyIPhoneTransferUrl()
+                }
+
+                ProgressBar {
+                    Layout.fillWidth: true
+                    visible: ["sending", "serving"].includes(
+                        String(window.iphoneTransferState.status || "")
+                    )
+                    indeterminate: Number(window.iphoneTransferState.percent) < 0
+                    value: Math.max(0, Math.min(100, Number(window.iphoneTransferState.percent || 0))) / 100
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: String(window.iphoneTransferState.message || "")
+                         + (Number(window.iphoneTransferState.sent_bytes || 0) > 0
+                            ? "  •  " + Number(window.iphoneTransferState.sent_bytes).toLocaleString()
+                              + " بايت مُرسلة" : "")
+                    color: window.iphoneTransferState.status === "completed"
+                           ? "#42D995"
+                           : window.iphoneTransferState.status === "error"
+                             ? "#FF8A8A" : "#B9C3D2"
+                    font.pixelSize: 12
+                    font.bold: true
+                    wrapMode: Text.Wrap
+                }
+
+                Button {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 110
+                    text: "إغلاق"
+                    onClicked: iphoneTransferDialog.close()
+                }
+            }
+        }
+    }
+
     Popup {
         id: adbDevicePopup
         objectName: "adbDevicePopup"
@@ -2706,6 +2945,34 @@ ApplicationWindow {
                         )
                         legacyAdbWifiDialog.open()
                     }
+                }
+            }
+
+            Button {
+                id: iphoneTransferOpenButton
+                objectName: "iphoneTransferOpenButton"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 42
+                text: "نقل إلى iPhone عبر Wi-Fi  •  VLC / nPlayer"
+                onClicked: {
+                    if (appController && appController.getIPhoneTransferState)
+                        window.updateIPhoneTransferState(appController.getIPhoneTransferState())
+                    iphoneTransferDialog.open()
+                }
+                contentItem: Text {
+                    text: iphoneTransferOpenButton.text
+                    color: "#EAFBFF"
+                    font.pixelSize: 12
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Rectangle {
+                    radius: 11
+                    color: iphoneTransferOpenButton.down ? "#0D4857"
+                           : iphoneTransferOpenButton.hovered ? "#174454" : "#123543"
+                    border.width: 1
+                    border.color: "#00BBD8"
                 }
             }
 
