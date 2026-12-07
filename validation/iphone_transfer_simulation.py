@@ -86,7 +86,7 @@ def test_vlc_multipart_uses_official_file_field_and_relative_filename():
 
 
 def test_vlc_upload_streams_multiple_files_to_official_upload_route():
-    received = {}
+    received = []
 
     class Receiver(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -102,10 +102,14 @@ def test_vlc_upload_streams_multiple_files_to_official_upload_route():
             self.wfile.write(body)
 
         def do_POST(self):
-            received["path"] = self.path
-            received["content_type"] = self.headers.get("Content-Type", "")
+            content_type = self.headers.get("Content-Type", "")
             length = int(self.headers.get("Content-Length", "0"))
-            received["body"] = self.rfile.read(length)
+            body = self.rfile.read(length)
+            received.append({
+                "path": self.path,
+                "content_type": content_type,
+                "body": body,
+            })
             self.send_response(200)
             body = b'"OK"'
             self.send_header("Content-Length", str(len(body)))
@@ -138,13 +142,23 @@ def test_vlc_upload_streams_multiple_files_to_official_upload_route():
 
             assert state["status"] == "completed", state
             assert state["percent"] == 100
-            assert received["path"] == "/upload.json"
-            assert "multipart/form-data; boundary=" in received["content_type"]
-            body = received["body"]
-            assert b'name="files[]"; filename="Movie/movie.mkv"' in body
-            assert b'name="files[]"; filename="Movie/movie.srt"' in body
-            assert b"movie-payload" in body
-            assert b"subtitle-payload" in body
+            assert len(received) == 2, received
+            assert all(item["path"] == "/upload.json" for item in received)
+            assert all(
+                "multipart/form-data; boundary=" in item["content_type"]
+                for item in received
+            )
+            bodies = [item["body"] for item in received]
+            assert any(
+                b'name="files[]"; filename="Movie/movie.mkv"' in body
+                and b"movie-payload" in body
+                for body in bodies
+            ), bodies
+            assert any(
+                b'name="files[]"; filename="Movie/movie.srt"' in body
+                and b"subtitle-payload" in body
+                for body in bodies
+            ), bodies
     finally:
         server.shutdown()
         server.server_close()
