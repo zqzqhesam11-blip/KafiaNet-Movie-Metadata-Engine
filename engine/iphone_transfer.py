@@ -436,7 +436,7 @@ class IPhoneTransferService(QObject):
                 auth_path = "/public/auth.html?" + auth_query
                 connection.request("GET", auth_path, headers={"Accept": "application/json"})
                 auth_response = connection.getresponse()
-                auth_body = auth_response.read(64 * 1024)
+                auth_body = auth_response.read()
                 if auth_response.status != 200:
                     raise IPhoneTransferError(
                         f"رفض VLC التحقق من كلمة المرور (HTTP {auth_response.status})."
@@ -454,7 +454,7 @@ class IPhoneTransferService(QObject):
             else:
                 connection.request("GET", probe_path, headers={"Accept": "text/html"})
                 probe_response = connection.getresponse()
-                probe_body = probe_response.read(64 * 1024)
+                probe_body = probe_response.read()
                 if probe_response.status == 401:
                     raise IPhoneTransferError(
                         "VLC محمي بكلمة مرور Wi-Fi. أدخل رمز VLC في خانة كلمة المرور ثم أعد الإرسال."
@@ -842,6 +842,13 @@ class IPhoneTransferService(QObject):
             message="nPlayer ينزّل الملفات من الكمبيوتر.",
             sent_bytes=sent,
             percent=-1,
+        )
+
+    def report_error(self, message):
+        return self._emit_state(
+            status="error",
+            target="",
+            message=str(message or "تعذر بدء نقل iPhone."),
         )
 
     def stop(self):
