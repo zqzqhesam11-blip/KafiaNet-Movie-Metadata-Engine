@@ -426,117 +426,130 @@ class IPhoneTransferService(QObject):
         return self.state()
 
     def _vlc_upload_worker(self, parsed, port, base_path, manifest, passcode, total_bytes):
-        connection = None
         sent = 0
         started = time.monotonic()
         try:
-            connection = http.client.HTTPConnection(
-                parsed.hostname, port, timeout=45
-            )
-            probe_path = (base_path or "") + "/"
-            if passcode:
-                auth_query = urllib.parse.urlencode({"code": passcode})
-                auth_path = "/public/auth.html?" + auth_query
-                connection.request("GET", auth_path, headers={"Accept": "application/json"})
-                auth_response = connection.getresponse()
-                auth_body = auth_response.read()
-                if auth_response.status != 200:
-                    raise IPhoneTransferError(
-                        f"رفض VLC التحقق من كلمة المرور (HTTP {auth_response.status})."
+            # VLC keeps its Wi-Fi Sharing listener open while the app is active.
+            # Authenticate once from the same PC address before starting uploads.
+            probe = http.client.HTTPConnection(parsed.hostname, port, timeout=45)
+            try:
+                probe_path = (base_path or "") + "/"
+                if passcode:
+                    auth_query = urllib.parse.urlencode({"code": passcode})
+                    auth_path = "/public/auth.html?" + auth_query
+                    probe.request(
+                        "GET", auth_path,
+                        headers={"Accept": "application/json", "Connection": "close"},
                     )
-                try:
-                    auth_result = json.loads(auth_body.decode("utf-8", errors="replace"))
-                except (ValueError, UnicodeDecodeError) as exc:
-                    raise IPhoneTransferError(
-                        "لم يُرجع VLC نتيجة تحقق مفهومة لكلمة المرور."
-                    ) from exc
-                if auth_result.get("result") != "ok":
-                    raise IPhoneTransferError(
-                        "كلمة مرور Wi-Fi في VLC غير صحيحة أو تم حظر المحاولة."
+                    auth_response = probe.getresponse()
+                    auth_body = auth_response.read()
+                    if auth_response.status != 200:
+                        raise IPhoneTransferError(
+                            f"رفض VLC التحقق من كلمة المرور (HTTP {auth_response.status})."
+                        )
+                    try:
+                        auth_result = json.loads(auth_body.decode("utf-8", errors="replace"))
+                    except (ValueError, UnicodeDecodeError) as exc:
+                        raise IPhoneTransferError(
+                            "لم يُرجع VLC نتيجة تحقق مفهومة لكلمة المرور."
+                        ) from exc
+                    if auth_result.get("result") != "ok":
+                        raise IPhoneTransferError(
+                            "كلمة مرور Wi-Fi في VLC غير صحيحة أو تم حظر المحاولة."
+                        )
+                else:
+                    probe.request(
+                        "GET", probe_path,
+                        headers={"Accept": "text/html", "Connection": "close"},
                     )
-            else:
-                connection.request("GET", probe_path, headers={"Accept": "text/html"})
-                probe_response = connection.getresponse()
-                probe_body = probe_response.read()
-                if probe_response.status == 401:
-                    raise IPhoneTransferError(
-                        "VLC محمي بكلمة مرور Wi-Fi. أدخل رمز VLC في خانة كلمة المرور ثم أعد الإرسال."
-                    )
-                if probe_response.status >= 500:
-                    raise IPhoneTransferError(
-                        f"خادم VLC غير جاهز (HTTP {probe_response.status})."
-                    )
+                    probe_response = probe.getresponse()
+                    probe_response.read()
+                    if probe_response.status == 401:
+                        raise IPhoneTransferError(
+                            "VLC محمي بكلمة مرور Wi-Fi. أدخل رمز VLC في خانة كلمة المرور ثم أعد الإرسال."
+                        )
+                    if probe_response.status >= 500:
+                        raise IPhoneTransferError(
+                            f"خادم VLC غير جاهز (HTTP {probe_response.status})."
+                        )
+            finally:
+                probe.close()
 
-            boundary = "----CNPlayHub" + secrets.token_hex(18)
             upload_path = (base_path or "") + "/upload.json"
             if not upload_path.startswith("/"):
                 upload_path = "/" + upload_path
 
-            closing = f"--{boundary}--\r\n".encode("ascii")
-            content_length = len(closing)
-            headers = []
+            # VLC's own uploader uses one HTTP request per selected file.
+            # Its iOS handler finalizes/moves the current file when that request
+            # ends, so never put an entire folder into one multi-part request.
             for path, archive_name in manifest:
-                part_header = _multipart_part_header(boundary, archive_name)
-                file_size = path.stat().st_size
-                headers.append((path, part_header, file_size))
-                content_length += len(part_header) + file_size + 2
-
-            connection.putrequest("POST", upload_path)
-            connection.putheader(
-                "Content-Type", f"multipart/form-data; boundary={boundary}"
-            )
-            connection.putheader("Content-Length", str(content_length))
-            connection.putheader("Accept", "application/json")
-            connection.putheader("Connection", "close")
-            connection.endheaders()
-
-            for path, part_header, expected_size in headers:
                 if self._cancel_event.is_set():
                     raise IPhoneTransferCancelled("ألغى المستخدم نقل VLC.")
-                connection.send(part_header)
-                with path.open("rb") as source:
-                    remaining_in_file = expected_size
-                    while remaining_in_file > 0:
-                        if self._cancel_event.is_set():
-                            raise IPhoneTransferCancelled("ألغى المستخدم نقل VLC.")
-                        chunk = source.read(min(_CHUNK_SIZE, remaining_in_file))
-                        if not chunk:
-                            raise IPhoneTransferError(
-                                f"تغير حجم الملف أثناء النقل: {path.name}. أُوقف الإرسال لحماية بقية الملفات."
-                            )
-                        connection.send(chunk)
-                        remaining_in_file -= len(chunk)
-                        sent += len(chunk)
-                        elapsed = max(time.monotonic() - started, 0.001)
-                        speed = sent / elapsed
-                        remaining = max(0, total_bytes - sent)
-                        eta = int(remaining / speed) if speed > 0 else 0
-                        percent = int(min(100, sent * 100 / max(total_bytes, 1)))
-                        self._emit_state(
-                            status="sending",
-                            message=f"يرسل VLC: {path.name}",
-                            percent=percent,
-                            sent_bytes=sent,
-                            total_bytes=total_bytes,
-                            speed=self._format_size(speed) + "/s",
-                            eta=self._format_eta(eta),
-                        )
-                    if source.read(1):
-                        raise IPhoneTransferError(
-                            f"زاد حجم الملف أثناء النقل: {path.name}. أُوقف الإرسال."
-                        )
-                connection.send(b"\r\n")
 
-            if self._cancel_event.is_set():
-                raise IPhoneTransferCancelled("ألغى المستخدم نقل VLC.")
-            connection.send(closing)
-            response = connection.getresponse()
-            response_body = response.read(64 * 1024)
-            if response.status < 200 or response.status >= 300:
-                detail = response_body.decode("utf-8", errors="replace").strip()
-                raise IPhoneTransferError(
-                    f"رفض VLC استقبال الملفات (HTTP {response.status}). {detail[:240]}"
+                boundary = "----CNPlayHub" + secrets.token_hex(18)
+                part_header = _multipart_part_header(boundary, archive_name)
+                closing = f"\r\n--{boundary}--\r\n".encode("ascii")
+                expected_size = path.stat().st_size
+                content_length = len(part_header) + expected_size + len(closing)
+
+                connection = http.client.HTTPConnection(
+                    parsed.hostname, port, timeout=45
                 )
+                try:
+                    connection.putrequest("POST", upload_path)
+                    connection.putheader(
+                        "Content-Type", f"multipart/form-data; boundary={boundary}"
+                    )
+                    connection.putheader("Content-Length", str(content_length))
+                    connection.putheader("Accept", "application/json")
+                    connection.putheader("Connection", "close")
+                    connection.endheaders()
+                    connection.send(part_header)
+
+                    with path.open("rb") as source:
+                        remaining_in_file = expected_size
+                        while remaining_in_file > 0:
+                            if self._cancel_event.is_set():
+                                raise IPhoneTransferCancelled("ألغى المستخدم نقل VLC.")
+                            chunk = source.read(min(_CHUNK_SIZE, remaining_in_file))
+                            if not chunk:
+                                raise IPhoneTransferError(
+                                    f"تغير حجم الملف أثناء النقل: {path.name}. أُوقف الإرسال لحماية بقية الملفات."
+                                )
+                            connection.send(chunk)
+                            remaining_in_file -= len(chunk)
+                            sent += len(chunk)
+                            elapsed = max(time.monotonic() - started, 0.001)
+                            speed = sent / elapsed
+                            remaining = max(0, total_bytes - sent)
+                            eta = int(remaining / speed) if speed > 0 else 0
+                            percent = int(min(100, sent * 100 / max(total_bytes, 1)))
+                            self._emit_state(
+                                status="sending",
+                                message=f"يرسل VLC: {archive_name}",
+                                percent=percent,
+                                sent_bytes=sent,
+                                total_bytes=total_bytes,
+                                speed=self._format_size(speed) + "/s",
+                                eta=self._format_eta(eta),
+                            )
+                        if source.read(1):
+                            raise IPhoneTransferError(
+                                f"زاد حجم الملف أثناء النقل: {path.name}. أُوقف الإرسال."
+                            )
+
+                    if self._cancel_event.is_set():
+                        raise IPhoneTransferCancelled("ألغى المستخدم نقل VLC.")
+                    connection.send(closing)
+                    response = connection.getresponse()
+                    response_body = response.read(64 * 1024)
+                    if response.status < 200 or response.status >= 300:
+                        detail = response_body.decode("utf-8", errors="replace").strip()
+                        raise IPhoneTransferError(
+                            f"رفض VLC استقبال الملف {archive_name} (HTTP {response.status}). {detail[:240]}"
+                        )
+                finally:
+                    connection.close()
 
             self._emit_state(
                 status="completed",
@@ -563,11 +576,6 @@ class IPhoneTransferService(QObject):
                 total_bytes=total_bytes,
             )
         finally:
-            if connection is not None:
-                try:
-                    connection.close()
-                except OSError:
-                    pass
             with self._lock:
                 if self._worker is threading.current_thread():
                     self._worker = None
