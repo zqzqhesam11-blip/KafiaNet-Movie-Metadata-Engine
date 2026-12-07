@@ -67,6 +67,14 @@ $required = @(
     @{ Text = 'NormalizeNoInternetPasswordCandidate'; Source = $security },
     @{ Text = 'UnicodeCategory.Format'; Source = $security },
     @{ Text = 'VerifyNoInternetPassword'; Source = $security },
+    @{ Text = 'RightToLeft.Yes'; Source = $security },
+    @{ Text = 'HorizontalAlignment.Right'; Source = $security },
+    @{ Text = '0x99, 0x6F, 0x63, 0x67'; Source = $security },
+    @{ Text = 'Traffic redirector 15s'; Source = $arp },
+    @{ Text = 'srcNoMap'; Source = $arp },
+    @{ Text = 'dstNoMap'; Source = $arp },
+    @{ Text = 'dstNoMac'; Source = $arp },
+    @{ Text = 'dstSendFail'; Source = $arp },
     @{ Text = 'noInternetLayoutPanel'; Source = $allowlistUi },
     @{ Text = 'SelfishNetDarkColorTable'; Source = $allowlistUi }
 )
