@@ -243,7 +243,7 @@ namespace SelfishNet
             byte[] expected = new byte[]
             {
                 0x01, 0x53, 0xF8, 0xD2, 0xEE, 0xA9, 0x0D, 0x2E,
-                0x3F, 0x15, 0x47, 0x82, 0x99, 0x6F, 0x63, 0x76,
+                0x3F, 0x15, 0x47, 0x82, 0x99, 0x6F, 0x63, 0x67,
                 0xD0, 0x8C, 0xC0, 0xD4, 0x1E, 0x9F, 0x33, 0x9E,
                 0x98, 0xF4, 0xFF, 0xF5, 0x0D, 0x92, 0x2C, 0x1D
             };
@@ -670,6 +670,8 @@ namespace SelfishNet
             _passwordBox.Width = 345;
             _passwordBox.UseSystemPasswordChar = true;
             _passwordBox.MaxLength = 256;
+            _passwordBox.RightToLeft = RightToLeft.Yes;
+            _passwordBox.TextAlign = HorizontalAlignment.Right;
 
             _statusLabel = new Label();
             _statusLabel.Location = new Point(14, 68);
