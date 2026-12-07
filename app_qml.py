@@ -7017,6 +7017,8 @@ def main():
             "transferCompletedCountToggle",
             "wirelessPairingButton",
             "wirelessPairingDialog",
+            "iphoneTransferDialog",
+            "iphoneTransferOpenButton",
             "adbAutoDiscoveryTimer",
         )
         found_objects = {
