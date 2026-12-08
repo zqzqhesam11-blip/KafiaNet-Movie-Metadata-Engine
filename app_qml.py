@@ -3181,11 +3181,12 @@ class AppController(QObject):
             serial for serial, item in self._device_info.items()
             if item.get("type") != "usb_storage"
         }
-        if self.selected_device not in android_serials:
-            self.selected_device = next(
-                (serial for serial in self.selected_devices if serial in android_serials),
-                ""
-            )
+        selected_android = [
+            serial for serial in self.selected_devices
+            if serial in android_serials
+        ]
+        if self.selected_device not in selected_android:
+            self.selected_device = selected_android[0] if selected_android else ""
 
         qml_devices = []
         for serial, item in self._device_info.items():
@@ -5081,29 +5082,20 @@ class AppController(QObject):
             ):
                 remapped_selection.append(candidate_serial)
 
-        old_selected_device = self.selected_device
-        old_selected_info = previous_info.get(old_selected_device, {})
-        selected_physical_id = str(
-            old_selected_info.get("physical_id") or ""
-        ).strip().casefold()
-        selected_candidates = (
-            incoming_by_physical_id.get(selected_physical_id, [])
-            if selected_physical_id else []
-        )
-        forced_selected = pending_serial_remap.get(old_selected_device, "")
-        if forced_selected in incoming_serials:
-            self.selected_device = forced_selected
-        elif selected_candidates:
-            self.selected_device = next(
-                (candidate for candidate in selected_candidates if candidate),
-                old_selected_device,
-            )
-        elif any(
-            str(item.get("serial") or "") == old_selected_device
-            for item in android_devices
-        ):
-            self.selected_device = old_selected_device
+        # The singular primary target must always be derived from the actual
+        # multi-selection. Preserving old selected_device independently lets an
+        # unchecked-but-still-connected busy phone become an implicit fallback.
         self.selected_devices = remapped_selection
+        self.selected_device = next(
+            (
+                serial for serial in remapped_selection
+                if (
+                    incoming_info_by_serial.get(serial)
+                    or previous_info.get(serial, {})
+                ).get("type") != "usb_storage"
+            ),
+            "",
+        )
 
         remapped_continue_devices = set()
         for old_serial in self._continue_devices:
@@ -5203,7 +5195,7 @@ class AppController(QObject):
             serial for serial in self.selected_devices
             if serial in android_serials
         ]
-        if self.selected_device not in android_serials:
+        if self.selected_device not in selected_android:
             self.selected_device = (
                 selected_android[0] if selected_android else ""
             )
