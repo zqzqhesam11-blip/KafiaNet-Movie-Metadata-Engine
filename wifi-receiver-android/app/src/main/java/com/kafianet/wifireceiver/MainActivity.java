@@ -1,32 +1,23 @@
 package com.kafianet.wifireceiver;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.BroadcastReceiver;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 public final class MainActivity extends Activity {
-    private static final int REQUEST_NOTIFICATIONS = 701;
-    private static final int REQUEST_WIFI_PERMISSION = 702;
     private TextView stateValue;
     private TextView addressValue;
-    private TextView tokenValue;
     private TextView folderValue;
     private TextView lastEventValue;
     private boolean receiverRegistered;
@@ -54,15 +45,13 @@ public final class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         setContentView(createContent());
         refreshStatus();
-        if (getSharedPreferences(ReceiverService.PREFS, MODE_PRIVATE)
-                .getBoolean("auto_start_enabled", false)) {
-            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                    == PackageManager.PERMISSION_GRANTED) {
-                startMonitorService();
-            } else {
-                stateValue.setText("يلزم السماح بالتعرف على اسم شبكة Wi-Fi");
-            }
-        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        startReceiverService();
+        refreshStatus();
     }
 
     @Override
@@ -76,6 +65,12 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         unregisterStateReceiver();
         super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        stopReceiverService();
+        super.onStop();
     }
 
     private View createContent() {
@@ -93,82 +88,61 @@ public final class MainActivity extends Activity {
         title.setGravity(Gravity.RIGHT);
         page.addView(title);
 
-        TextView subtitle = text("WiFi Receiver — تطبيق استقبال مستقل", 14,
+        TextView subtitle = text("WiFi Receiver — استقبال مباشر عبر الشبكة", 14,
                 Color.rgb(91, 108, 128), false);
         subtitle.setGravity(Gravity.RIGHT);
         addGap(page, 8);
         page.addView(subtitle);
 
         LinearLayout statusCard = card(page);
-        TextView statusCaption = text("حالة الاستقبال", 13, Color.rgb(91, 108, 128), false);
+        TextView statusCaption = text("حالة الاستقبال", 13,
+                Color.rgb(91, 108, 128), false);
         statusCaption.setGravity(Gravity.RIGHT);
         statusCard.addView(statusCaption);
-        stateValue = text("متوقف", 21, Color.rgb(170, 55, 55), true);
+
+        stateValue = text("جاري تشغيل الاستقبال...", 21,
+                Color.rgb(32, 132, 82), true);
         stateValue.setGravity(Gravity.RIGHT);
         addGap(statusCard, 8);
         statusCard.addView(stateValue);
 
-        TextView addressCaption = text("عنوان الاتصال داخل الشبكة", 13,
+        TextView addressCaption = text("عنوان الهاتف لاستقبال الملفات", 13,
                 Color.rgb(91, 108, 128), false);
         addressCaption.setGravity(Gravity.RIGHT);
         addGap(statusCard, 16);
         statusCard.addView(addressCaption);
-        addressValue = text("—", 16, Color.rgb(22, 43, 69), true);
+
+        addressValue = text("جارٍ تحديد عنوان الشبكة...", 16,
+                Color.rgb(22, 43, 69), true);
         addressValue.setTextDirection(View.TEXT_DIRECTION_LTR);
         addressValue.setGravity(Gravity.LEFT);
         addGap(statusCard, 5);
         statusCard.addView(addressValue);
 
-        TextView tokenCaption = text("رمز جلسة الاستقبال المؤقت", 13,
-                Color.rgb(91, 108, 128), false);
-        tokenCaption.setGravity(Gravity.RIGHT);
-        addGap(statusCard, 16);
-        statusCard.addView(tokenCaption);
-        tokenValue = text("يظهر عند تشغيل الاستقبال", 15, Color.rgb(22, 43, 69), true);
-        tokenValue.setTextDirection(View.TEXT_DIRECTION_LTR);
-        tokenValue.setGravity(Gravity.LEFT);
-        addGap(statusCard, 5);
-        statusCard.addView(tokenValue);
-
-        Button copyToken = button("نسخ رمز الجلسة");
-        copyToken.setOnClickListener(v -> copyToken());
-        addGap(statusCard, 10);
-        statusCard.addView(copyToken);
-
-        Button start = button("تفعيل الاستقبال التلقائي على شبكة هشام الريمي");
-        start.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(22, 119, 210)));
-        start.setTextColor(Color.WHITE);
-        start.setOnClickListener(v -> requestPermissionAndStart());
-        addGap(page, 16);
-        page.addView(start);
-
-        Button stop = button("إيقاف الاستقبال");
-        stop.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(226, 232, 240)));
-        stop.setTextColor(Color.rgb(43, 57, 74));
-        stop.setOnClickListener(v -> stopReceiver());
-        addGap(page, 8);
-        page.addView(stop);
-
         LinearLayout infoCard = card(page);
-        TextView folderCaption = text("مكان حفظ ملفات الاختبار", 13,
+        TextView folderCaption = text("مكان حفظ الملفات المستلمة", 13,
                 Color.rgb(91, 108, 128), false);
         folderCaption.setGravity(Gravity.RIGHT);
         infoCard.addView(folderCaption);
-        folderValue = text("مجلد التطبيق الخاص", 14, Color.rgb(22, 43, 69), false);
+
+        folderValue = text("مجلد التطبيق الخاص", 14,
+                Color.rgb(22, 43, 69), false);
         folderValue.setGravity(Gravity.RIGHT);
         addGap(infoCard, 6);
         infoCard.addView(folderValue);
 
-        lastEventValue = text("لم يصل أي ملف بعد", 13, Color.rgb(50, 115, 78), false);
+        lastEventValue = text("لم يصل أي ملف بعد", 13,
+                Color.rgb(50, 115, 78), false);
         lastEventValue.setGravity(Gravity.RIGHT);
         addGap(infoCard, 12);
         infoCard.addView(lastEventValue);
 
         TextView notes = text(
-                "يعمل الاستقبال تلقائيًا بعد تفعيله، حتى بعد إعادة تشغيل الهاتف، " +
-                "ولكن فقط عند الاتصال بشبكة Wi-Fi التي اسمها «" + ReceiverService.TARGET_SSID + "». " +
-                "إذن الموقع مطلوب من أندرويد لقراءة اسم الشبكة محليًا فقط؛ لا يرسل التطبيق موقعك. " +
-                "لا يحتاج ADB أو Shizuku، ولا يكتب داخل Android/data أو Android/obb.",
+                "يبدأ الاستقبال تلقائيًا بمجرد فتح التطبيق، ولا يحتاج إلى الضغط على أي زر. "
+                        + "يتوقف الاستقبال عند مغادرة التطبيق، ولا يعمل تلقائيًا بعد إعادة تشغيل الهاتف. "
+                        + "لا يحتاج إلى إذن الموقع أو اسم شبكة محدد أو رمز جلسة. "
+                        + "أي جهاز على الشبكة المحلية يستطيع إرسال ملف ما دام التطبيق مفتوحًا. "
+                        + "لا يحتاج ADB أو Shizuku، ولا يكتب داخل Android/data أو Android/obb.",
                 13, Color.rgb(91, 108, 128), false);
         notes.setGravity(Gravity.RIGHT);
         notes.setLineSpacing(dp(4), 1.0f);
@@ -200,15 +174,6 @@ public final class MainActivity extends Activity {
         return view;
     }
 
-    private Button button(String value) {
-        Button button = new Button(this);
-        button.setText(value);
-        button.setTextSize(15);
-        button.setAllCaps(false);
-        button.setMinHeight(dp(48));
-        return button;
-    }
-
     private void addGap(LinearLayout parent, int heightDp) {
         View gap = new View(this);
         parent.addView(gap, new LinearLayout.LayoutParams(1, dp(heightDp)));
@@ -218,86 +183,9 @@ public final class MainActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void requestPermissionAndStart() {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                != PackageManager.PERMISSION_GRANTED) {
-            new android.app.AlertDialog.Builder(this)
-                    .setTitle("إذن التعرف على شبكة Wi-Fi")
-                    .setMessage("يطلب أندرويد إذن الموقع الدقيق حتى يسمح للتطبيق بقراءة اسم شبكة Wi-Fi الحالية. يستخدم CN PlayHub هذا الإذن محليًا لمطابقة اسم الشبكة «"
-                            + ReceiverService.TARGET_SSID
-                            + "» فقط، ولا يجمع موقعك أو يرسله.")
-                    .setPositiveButton("متابعة", (dialog, which) ->
-                            requestPermissions(new String[]{
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION},
-                                    REQUEST_WIFI_PERMISSION))
-                    .setNegativeButton("إلغاء", null)
-                    .show();
-            return;
-        }
-        requestNotificationPermissionOrEnable();
-    }
-
-    private void requestNotificationPermissionOrEnable() {
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
-                    REQUEST_NOTIFICATIONS);
-            return;
-        }
-        enableAutoMonitor();
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_WIFI_PERMISSION) {
-            if (grantResults.length > 0
-                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                requestNotificationPermissionOrEnable();
-            } else {
-                Toast.makeText(this,
-                        "لم يُمنح إذن قراءة اسم شبكة Wi-Fi؛ لن يبدأ التشغيل التلقائي.",
-                        Toast.LENGTH_LONG).show();
-            }
-        } else if (requestCode == REQUEST_NOTIFICATIONS) {
-            enableAutoMonitor();
-        }
-    }
-
-    private void enableAutoMonitor() {
-        android.location.LocationManager locationManager =
-                (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
-        boolean locationEnabled = locationManager != null
-                && (Build.VERSION.SDK_INT >= 28
-                    ? locationManager.isLocationEnabled()
-                    : locationManager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
-                        || locationManager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER));
-        if (!locationEnabled) {
-            new android.app.AlertDialog.Builder(this)
-                    .setTitle("فعّل خدمات الموقع")
-                    .setMessage("يجب أن تكون خدمات الموقع مفعّلة في إعدادات أندرويد حتى يسمح النظام بقراءة اسم شبكة Wi-Fi. لا يستخدم التطبيق GPS لتحديد موقعك.")
-                    .setPositiveButton("فتح الإعدادات", (dialog, which) ->
-                            startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)))
-                    .setNegativeButton("لاحقًا", null)
-                    .show();
-            return;
-        }
-
-        getSharedPreferences(ReceiverService.PREFS, MODE_PRIVATE).edit()
-                .putBoolean("auto_start_enabled", true)
-                .apply();
-        startMonitorService();
-        Toast.makeText(this,
-                "تم تفعيل المراقبة؛ لن يعمل الاستقبال إلا على شبكة «"
-                        + ReceiverService.TARGET_SSID + "»",
-                Toast.LENGTH_LONG).show();
-    }
-
-    private void startMonitorService() {
+    private void startReceiverService() {
         Intent intent = new Intent(this, ReceiverService.class);
-        intent.setAction(ReceiverService.ACTION_MONITOR);
+        intent.setAction(ReceiverService.ACTION_START);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent);
@@ -305,29 +193,13 @@ public final class MainActivity extends Activity {
                 startService(intent);
             }
         } catch (RuntimeException error) {
-            Toast.makeText(this, "تعذر تشغيل مراقبة الشبكة: " + error.getMessage(),
+            Toast.makeText(this, "تعذر تشغيل الاستقبال: " + error.getMessage(),
                     Toast.LENGTH_LONG).show();
         }
     }
 
-    private void stopReceiver() {
-        getSharedPreferences(ReceiverService.PREFS, MODE_PRIVATE).edit()
-                .putBoolean("auto_start_enabled", false).apply();
-        Intent intent = new Intent(this, ReceiverService.class);
-        intent.setAction(ReceiverService.ACTION_STOP);
-        startService(intent);
-    }
-
-    private void copyToken() {
-        String token = getSharedPreferences(ReceiverService.PREFS, MODE_PRIVATE)
-                .getString("token", "");
-        if (token == null || token.length() < 16) {
-            Toast.makeText(this, "شغّل الاستقبال أولاً", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        clipboard.setPrimaryClip(ClipData.newPlainText("CN PlayHub session token", token));
-        Toast.makeText(this, "تم نسخ رمز الجلسة", Toast.LENGTH_SHORT).show();
+    private void stopReceiverService() {
+        stopService(new Intent(this, ReceiverService.class));
     }
 
     private void refreshStatus() {
@@ -337,16 +209,18 @@ public final class MainActivity extends Activity {
         boolean running = prefs.getBoolean("running", false);
         String state = prefs.getString("detail", "");
         String ip = prefs.getString("ip", "");
-        String token = prefs.getString("token", "");
+
         stateValue.setText(state == null || state.isEmpty()
-                ? (running ? "جاهز لاستقبال الاتصال" : "متوقف")
+                ? (running ? "جاهز لاستقبال الملفات" : "الاستقبال متوقف")
                 : state);
-        stateValue.setTextColor(running ? Color.rgb(32, 132, 82) : Color.rgb(170, 55, 55));
+        stateValue.setTextColor(running
+                ? Color.rgb(32, 132, 82) : Color.rgb(170, 55, 55));
         addressValue.setText(running && ip != null && !ip.isEmpty()
                 ? "http://" + ip + ":" + ReceiverService.PORT
-                : "لا يوجد اتصال استقبال نشط");
-        tokenValue.setText(running && token != null && !token.isEmpty() ? token : "—");
-        java.io.File external = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+                : "لا يوجد عنوان استقبال نشط");
+
+        java.io.File external =
+                getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
         String folder = external == null ? "مساحة التطبيق الداخلية"
                 : new java.io.File(external, "CNPlayHubReceived").getAbsolutePath();
         folderValue.setText(folder);

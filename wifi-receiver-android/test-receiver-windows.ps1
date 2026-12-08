@@ -1,8 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$PhoneIp,
-    [Parameter(Mandatory = $true)]
-    [string]$Token,
     [string]$FilePath
 )
 
@@ -25,6 +23,10 @@ Write-Host "Checking phone receiver at $baseUrl ..."
 $health = Invoke-RestMethod -Uri "$baseUrl/health" -Method Get -TimeoutSec 15
 $health | Format-List
 
+if (-not $health.ok) {
+    throw "Phone receiver health check failed."
+}
+
 $escapedName = [Uri]::EscapeDataString($file.Name)
 $uploadUrl = "$baseUrl/upload?name=$escapedName"
 $request = [System.Net.HttpWebRequest]::Create($uploadUrl)
@@ -33,7 +35,6 @@ $request.ContentType = "application/octet-stream"
 $request.ContentLength = $file.Length
 $request.Timeout = 300000
 $request.ReadWriteTimeout = 300000
-$request.Headers.Add("Authorization", "Bearer $Token")
 
 $inputStream = $null
 $outputStream = $null
@@ -54,6 +55,9 @@ try {
     try {
         $result = $reader.ReadToEnd() | ConvertFrom-Json
         $result | Format-List
+        if (-not $result.ok -or [long]$result.bytes -ne [long]$file.Length) {
+            throw "Phone reported an incomplete or failed upload."
+        }
     } finally {
         $reader.Dispose()
     }
