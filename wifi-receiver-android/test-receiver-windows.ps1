@@ -1,0 +1,66 @@
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$PhoneIp,
+    [Parameter(Mandatory = $true)]
+    [string]$Token,
+    [string]$FilePath
+)
+
+$ErrorActionPreference = "Stop"
+$baseUrl = "http://{0}:43861" -f $PhoneIp
+
+if (-not $FilePath) {
+    $FilePath = Join-Path $env:TEMP "CNPlayHub-WiFi-Receiver-Test.txt"
+    $testText = "CN PlayHub WiFi Receiver test" + [Environment]::NewLine +
+        "Created: " + (Get-Date -Format o) + [Environment]::NewLine
+    [System.IO.File]::WriteAllText($FilePath, $testText, [System.Text.Encoding]::UTF8)
+}
+
+if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) {
+    throw "Test file does not exist: $FilePath"
+}
+
+$file = Get-Item -LiteralPath $FilePath
+Write-Host "Checking phone receiver at $baseUrl ..."
+$health = Invoke-RestMethod -Uri "$baseUrl/health" -Method Get -TimeoutSec 15
+$health | Format-List
+
+$escapedName = [Uri]::EscapeDataString($file.Name)
+$uploadUrl = "$baseUrl/upload?name=$escapedName"
+$request = [System.Net.HttpWebRequest]::Create($uploadUrl)
+$request.Method = "POST"
+$request.ContentType = "application/octet-stream"
+$request.ContentLength = $file.Length
+$request.Timeout = 300000
+$request.ReadWriteTimeout = 300000
+$request.Headers.Add("Authorization", "Bearer $Token")
+
+$inputStream = $null
+$outputStream = $null
+$response = $null
+try {
+    $inputStream = [System.IO.File]::OpenRead($file.FullName)
+    $outputStream = $request.GetRequestStream()
+    $buffer = New-Object byte[] (1024 * 1024)
+    while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $outputStream.Write($buffer, 0, $read)
+    }
+    $outputStream.Flush()
+    $outputStream.Close()
+    $outputStream = $null
+
+    $response = $request.GetResponse()
+    $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+    try {
+        $result = $reader.ReadToEnd() | ConvertFrom-Json
+        $result | Format-List
+    } finally {
+        $reader.Dispose()
+    }
+} finally {
+    if ($inputStream) { $inputStream.Dispose() }
+    if ($outputStream) { $outputStream.Dispose() }
+    if ($response) { $response.Dispose() }
+}
+
+Write-Host "UPLOAD TEST PASSED"
