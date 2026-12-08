@@ -95,19 +95,30 @@ def _tools(root: Path) -> dict[str, Path]:
 
 
 def _run(command: list[str], *, timeout: int = 1800, cwd: Path | None = None) -> str:
+    safe_command = [str(item) for item in command]
     try:
         result = subprocess.run(
-            [str(item) for item in command],
+            safe_command,
             cwd=str(cwd) if cwd else None,
-            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            creationflags=int(getattr(subprocess, "CREATE_NO_WINDOW", 0)),
+            close_fds=True,
+            shell=False,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"Timed out running {Path(command[0]).name}.") from exc
+    except OSError as exc:
+        raise RuntimeError(
+            "Red Dead PC tool could not start safely "
+            f"({type(exc).__name__}: {exc}); command={safe_command!r}"
+        ) from exc
     output = (result.stdout or "") + ("\n" + result.stderr if result.stderr else "")
     if result.returncode != 0:
         raise RuntimeError(
