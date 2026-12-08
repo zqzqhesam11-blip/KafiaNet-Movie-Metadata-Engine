@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import sys
+import subprocess
 import tempfile
 from pathlib import Path
 import zipfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -87,6 +89,66 @@ def _test_signing_verification_min_sdk(root: Path) -> None:
         patcher._signing_material = original_signing_material
 
 
+
+def _test_pc_tool_runner_uses_explicit_handles_across_repeated_calls() -> None:
+    """The GUI must not leak broken standard handles into consecutive PC tools."""
+    completed = subprocess.CompletedProcess(
+        ["aapt.exe", "version"], 0, "Android Asset Packaging Tool", ""
+    )
+    calls: list[dict[str, object]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(dict(kwargs))
+        return completed
+
+    with patch.object(patcher.subprocess, "run", side_effect=fake_run):
+        for _ in range(3):
+            output = patcher._run(["aapt.exe", "version"], timeout=10)
+            expect(output == "Android Asset Packaging Tool",
+                   "Repeated PC tool invocation returned unexpected output.")
+
+    expect(len(calls) == 3, "PC tool runner did not execute all consecutive invocations.")
+    for index, kwargs in enumerate(calls, start=1):
+        expect(kwargs.get("stdin") is subprocess.DEVNULL,
+               f"PC tool invocation {index} inherited standard input.")
+        expect(kwargs.get("stdout") is subprocess.PIPE,
+               f"PC tool invocation {index} did not use an explicit stdout pipe.")
+        expect(kwargs.get("stderr") is subprocess.PIPE,
+               f"PC tool invocation {index} did not use an explicit stderr pipe.")
+        expect(kwargs.get("close_fds") is True,
+               f"PC tool invocation {index} did not close unrelated inherited handles.")
+        expect(kwargs.get("shell") is False,
+               f"PC tool invocation {index} unexpectedly used a shell.")
+        expect("startupinfo" not in kwargs,
+               f"PC tool invocation {index} inherited GUI STARTUPINFO handles.")
+        expect(
+            kwargs.get("creationflags")
+            == int(getattr(subprocess, "CREATE_NO_WINDOW", 0)),
+            f"PC tool invocation {index} did not use the isolated no-window process mode.",
+        )
+
+
+def _test_pc_tool_runner_reports_invalid_handles() -> None:
+    with patch.object(
+        patcher.subprocess,
+        "run",
+        side_effect=OSError(6, "The handle is invalid"),
+    ):
+        try:
+            patcher._run(["aapt.exe", "dump", "badging", "base.apk"], timeout=10)
+        except RuntimeError as exc:
+            message = str(exc)
+            expect(
+                "Red Dead PC tool could not start safely" in message,
+                "WinError 6 from a PC patching tool was not identified clearly.",
+            )
+            expect(
+                "The handle is invalid" in message,
+                "WinError 6 details were lost from the PC tool error.",
+            )
+        else:
+            raise AssertionError("Invalid PC standard handle was silently accepted.")
+
 def make_apk(path: Path, *, native: bytes = b"") -> None:
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("AndroidManifest.xml", b"synthetic-manifest")
@@ -95,6 +157,9 @@ def make_apk(path: Path, *, native: bytes = b"") -> None:
 
 
 def main() -> None:
+    _test_pc_tool_runner_uses_explicit_handles_across_repeated_calls()
+    _test_pc_tool_runner_reports_invalid_handles()
+
     expect(_safe_archive_name("base.apk") is not None, "Normal APK path was rejected.")
     expect(_safe_archive_name("splits/arm64.apk") is not None, "Nested safe path was rejected.")
     for unsafe in ("../escape.apk", "/absolute.apk", "C:/escape.apk", "a/../../escape.apk"):
