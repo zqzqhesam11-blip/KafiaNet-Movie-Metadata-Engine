@@ -7,6 +7,12 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
@@ -40,7 +46,9 @@ import java.util.concurrent.Executors;
 
 public final class ReceiverService extends Service {
     public static final String ACTION_START = "com.kafianet.wifireceiver.START";
+    public static final String ACTION_MONITOR = "com.kafianet.wifireceiver.MONITOR";
     public static final String ACTION_STOP = "com.kafianet.wifireceiver.STOP";
+    public static final String TARGET_SSID = "هشام الريمي";
     public static final String ACTION_STATE = "com.kafianet.wifireceiver.STATE";
     public static final String ACTION_FILE_RECEIVED = "com.kafianet.wifireceiver.FILE_RECEIVED";
     public static final String PREFS = "cnph_wifi_receiver";
@@ -57,6 +65,11 @@ public final class ReceiverService extends Service {
     private volatile NsdManager nsdManager;
     private volatile NsdManager.RegistrationListener registrationListener;
     private volatile boolean nsdRegistered;
+    private volatile boolean monitorMode;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private final Map<Network, String> wifiNetworks = new HashMap<>();
+    private final Object networkLock = new Object();
 
     @Override
     public void onCreate() {
@@ -66,29 +79,179 @@ public final class ReceiverService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent == null ? ACTION_START : intent.getAction();
+        String action = intent == null ? ACTION_MONITOR : intent.getAction();
         if (ACTION_STOP.equals(action)) {
-            stopReceiver();
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean("auto_start_enabled", false).apply();
+            monitorMode = false;
+            stopNetworkMonitor();
+            stopServer("متوقف");
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf(startId);
             return START_NOT_STICKY;
         }
 
-        startForeground(NOTIFICATION_ID, createNotification());
-        startReceiver();
+        monitorMode = true;
+        startForeground(NOTIFICATION_ID, createNotification("يتحقق من شبكة Wi-Fi المسموح بها"));
+        startNetworkMonitor();
         return START_STICKY;
     }
 
     private synchronized void startReceiver() {
-        if (running) return;
+        if (running || !monitorMode) return;
 
         running = true;
         sessionToken = createToken();
-        updateState(true, "جاري فتح منفذ الاستقبال", "", sessionToken);
+        updateState(true, "تم اكتشاف شبكة Wi-Fi «" + TARGET_SSID + "»؛ جاري فتح الاستقبال",
+                "", sessionToken);
+        updateNotification("تم اكتشاف شبكة «" + TARGET_SSID + "»؛ جاري تشغيل الاستقبال");
 
         Thread worker = new Thread(this::runServer, "CNPH-Receiver-Server");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    private void startNetworkMonitor() {
+        if (networkCallback != null) return;
+        connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (connectivityManager == null) {
+            updateState(false, "تعذر مراقبة اتصالات Wi-Fi", "", "");
+            return;
+        }
+
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                ConnectivityManager manager = connectivityManager;
+                if (manager != null) {
+                    updateNetwork(network, manager.getNetworkCapabilities(network));
+                }
+            }
+
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+                updateNetwork(network, capabilities);
+            }
+
+            @Override
+            public void onLost(Network network) {
+                synchronized (networkLock) {
+                    wifiNetworks.remove(network);
+                }
+                evaluateTargetNetwork();
+            }
+        };
+
+        try {
+            NetworkRequest request = new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .build();
+            connectivityManager.registerNetworkCallback(request, networkCallback);
+            for (Network network : connectivityManager.getAllNetworks()) {
+                updateNetwork(network, connectivityManager.getNetworkCapabilities(network));
+            }
+        } catch (RuntimeException error) {
+            networkCallback = null;
+            updateState(false, "تعذر مراقبة شبكة Wi-Fi: " + error.getMessage(), "", "");
+        }
+    }
+
+    private void updateNetwork(Network network, NetworkCapabilities capabilities) {
+        String ssid = readSsid(capabilities);
+        synchronized (networkLock) {
+            if (ssid.isEmpty()) {
+                wifiNetworks.remove(network);
+            } else {
+                wifiNetworks.put(network, ssid);
+            }
+        }
+        evaluateTargetNetwork();
+    }
+
+    private String readSsid(NetworkCapabilities capabilities) {
+        if (capabilities == null
+                || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            return "";
+        }
+
+        try {
+            WifiInfo wifiInfo = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Object transportInfo = capabilities.getTransportInfo();
+                if (transportInfo instanceof WifiInfo) {
+                    wifiInfo = (WifiInfo) transportInfo;
+                }
+            } else {
+                WifiManager manager = (WifiManager) getApplicationContext()
+                        .getSystemService(WIFI_SERVICE);
+                if (manager != null) wifiInfo = manager.getConnectionInfo();
+            }
+            if (wifiInfo == null) return "";
+            String value = wifiInfo.getSSID();
+            if (value == null || WifiManager.UNKNOWN_SSID.equals(value)) return "";
+            value = value.trim();
+            if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+                value = value.substring(1, value.length() - 1);
+            }
+            return value;
+        } catch (SecurityException ignored) {
+            return "";
+        }
+    }
+
+    private void evaluateTargetNetwork() {
+        boolean matched = false;
+        synchronized (networkLock) {
+            for (String ssid : wifiNetworks.values()) {
+                if (TARGET_SSID.equals(ssid)) {
+                    matched = true;
+                    break;
+                }
+            }
+        }
+
+        if (matched) {
+            if (!running) startReceiver();
+        } else if (running) {
+            stopServer("بانتظار الاتصال بشبكة Wi-Fi «" + TARGET_SSID + "»");
+        } else {
+            String waiting = "بانتظار الاتصال بشبكة Wi-Fi «" + TARGET_SSID + "»";
+            updateState(false, waiting, "", "");
+            updateNotification(waiting);
+        }
+    }
+
+    private void stopNetworkMonitor() {
+        ConnectivityManager manager = connectivityManager;
+        ConnectivityManager.NetworkCallback callback = networkCallback;
+        networkCallback = null;
+        connectivityManager = null;
+        if (manager != null && callback != null) {
+            try {
+                manager.unregisterNetworkCallback(callback);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        synchronized (networkLock) {
+            wifiNetworks.clear();
+        }
+    }
+
+    private synchronized void stopServer(String detail) {
+        running = false;
+        sessionToken = "";
+        ServerSocket local = serverSocket;
+        serverSocket = null;
+        if (local != null) {
+            try { local.close(); } catch (IOException ignored) { }
+        }
+        unregisterNsd();
+        updateState(false, detail, "", "");
+        updateNotification(detail);
+    }
+
+    private void stopReceiver() {
+        stopServer("متوقف");
     }
 
     private void runServer() {
@@ -101,7 +264,9 @@ public final class ReceiverService extends Service {
 
             registerNsd();
             String ip = getLanAddress();
-            updateState(true, "جاهز لاستقبال الملفات", ip, sessionToken);
+            String ready = "جاهز لاستقبال الملفات على شبكة «" + TARGET_SSID + "»";
+            updateState(true, ready, ip, sessionToken);
+            updateNotification(ready);
 
             while (running) {
                 Socket client = local.accept();
@@ -111,10 +276,9 @@ public final class ReceiverService extends Service {
         } catch (IOException error) {
             if (running) {
                 running = false;
-                updateState(false, "تعذر فتح المنفذ " + PORT + ": " + error.getMessage(),
-                        "", "");
-                stopForeground(STOP_FOREGROUND_REMOVE);
-                stopSelf();
+                String detail = "تعذر فتح المنفذ " + PORT + ": " + error.getMessage();
+                updateState(false, detail, "", "");
+                updateNotification(detail);
             }
         } finally {
             serverSocket = null;
@@ -123,17 +287,6 @@ public final class ReceiverService extends Service {
             }
             unregisterNsd();
         }
-    }
-
-    private synchronized void stopReceiver() {
-        running = false;
-        ServerSocket local = serverSocket;
-        serverSocket = null;
-        if (local != null) {
-            try { local.close(); } catch (IOException ignored) { }
-        }
-        unregisterNsd();
-        updateState(false, "متوقف", "", "");
     }
 
     private void registerNsd() {
@@ -147,7 +300,6 @@ public final class ReceiverService extends Service {
             info.setServiceType("_cnphrx._tcp.");
             info.setPort(PORT);
             info.setAttribute("v", "1");
-            info.setAttribute("auth", sessionToken);
 
             registrationListener = new NsdManager.RegistrationListener() {
                 @Override public void onServiceRegistered(NsdServiceInfo serviceInfo) {
@@ -305,7 +457,7 @@ public final class ReceiverService extends Service {
         json.put("android_sdk", Build.VERSION.SDK_INT);
         json.put("port", PORT);
         json.put("mdns", "_cnphrx._tcp.");
-        json.put("version", "0.1.0");
+        json.put("version", "0.2.0");
         return json;
     }
 
@@ -523,7 +675,14 @@ public final class ReceiverService extends Service {
         if (manager != null) manager.createNotificationChannel(channel);
     }
 
-    private Notification createNotification() {
+    private void updateNotification(String status) {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) {
+            manager.notify(NOTIFICATION_ID, createNotification(status));
+        }
+    }
+
+    private Notification createNotification(String status) {
         Intent open = new Intent(this, MainActivity.class);
         PendingIntent pending = PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -533,7 +692,7 @@ public final class ReceiverService extends Service {
         return builder
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("CN PlayHub Receiver")
-                .setContentText("استقبال الملفات عبر الشبكة المحلية — المنفذ " + PORT)
+                .setContentText(status + " — المنفذ " + PORT)
                 .setContentIntent(pending)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -547,7 +706,17 @@ public final class ReceiverService extends Service {
 
     @Override
     public void onDestroy() {
-        stopReceiver();
+        monitorMode = false;
+        stopNetworkMonitor();
+        running = false;
+        sessionToken = "";
+        ServerSocket local = serverSocket;
+        serverSocket = null;
+        if (local != null) {
+            try { local.close(); } catch (IOException ignored) { }
+        }
+        unregisterNsd();
+        updateState(false, "متوقف", "", "");
         clients.shutdownNow();
         super.onDestroy();
     }

@@ -23,6 +23,7 @@ import android.widget.Toast;
 
 public final class MainActivity extends Activity {
     private static final int REQUEST_NOTIFICATIONS = 701;
+    private static final int REQUEST_WIFI_PERMISSION = 702;
     private TextView stateValue;
     private TextView addressValue;
     private TextView tokenValue;
@@ -53,6 +54,15 @@ public final class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         setContentView(createContent());
         refreshStatus();
+        if (getSharedPreferences(ReceiverService.PREFS, MODE_PRIVATE)
+                .getBoolean("auto_start_enabled", false)) {
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED) {
+                startMonitorService();
+            } else {
+                stateValue.setText("يلزم السماح بالتعرف على اسم شبكة Wi-Fi");
+            }
+        }
     }
 
     @Override
@@ -125,7 +135,7 @@ public final class MainActivity extends Activity {
         addGap(statusCard, 10);
         statusCard.addView(copyToken);
 
-        Button start = button("تشغيل الاستقبال");
+        Button start = button("تفعيل الاستقبال التلقائي على شبكة هشام الريمي");
         start.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(22, 119, 210)));
         start.setTextColor(Color.WHITE);
         start.setOnClickListener(v -> requestPermissionAndStart());
@@ -155,9 +165,10 @@ public final class MainActivity extends Activity {
         infoCard.addView(lastEventValue);
 
         TextView notes = text(
-                "الاختبار الأول يستقبل الملفات عبر HTTP داخل الشبكة المحلية، " +
-                "ويعلن وجود الهاتف بخدمة mDNS باسم _cnphrx._tcp. " +
-                "لا يحتاج ADB أو Shizuku. هذه النسخة لا تكتب داخل Android/data أو Android/obb.",
+                "يعمل الاستقبال تلقائيًا بعد تفعيله، حتى بعد إعادة تشغيل الهاتف، " +
+                "ولكن فقط عند الاتصال بشبكة Wi-Fi التي اسمها «" + ReceiverService.TARGET_SSID + "». " +
+                "إذن الموقع مطلوب من أندرويد لقراءة اسم الشبكة محليًا فقط؛ لا يرسل التطبيق موقعك. " +
+                "لا يحتاج ADB أو Shizuku، ولا يكتب داخل Android/data أو Android/obb.",
                 13, Color.rgb(91, 108, 128), false);
         notes.setGravity(Gravity.RIGHT);
         notes.setLineSpacing(dp(4), 1.0f);
@@ -208,6 +219,26 @@ public final class MainActivity extends Activity {
     }
 
     private void requestPermissionAndStart() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("إذن التعرف على شبكة Wi-Fi")
+                    .setMessage("يطلب أندرويد إذن الموقع الدقيق حتى يسمح للتطبيق بقراءة اسم شبكة Wi-Fi الحالية. يستخدم CN PlayHub هذا الإذن محليًا لمطابقة اسم الشبكة «"
+                            + ReceiverService.TARGET_SSID
+                            + "» فقط، ولا يجمع موقعك أو يرسله.")
+                    .setPositiveButton("متابعة", (dialog, which) ->
+                            requestPermissions(new String[]{
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION},
+                                    REQUEST_WIFI_PERMISSION))
+                    .setNegativeButton("إلغاء", null)
+                    .show();
+            return;
+        }
+        requestNotificationPermissionOrEnable();
+    }
+
+    private void requestNotificationPermissionOrEnable() {
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -215,20 +246,58 @@ public final class MainActivity extends Activity {
                     REQUEST_NOTIFICATIONS);
             return;
         }
-        startReceiver();
+        enableAutoMonitor();
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_NOTIFICATIONS) {
-            startReceiver();
+        if (requestCode == REQUEST_WIFI_PERMISSION) {
+            if (grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                requestNotificationPermissionOrEnable();
+            } else {
+                Toast.makeText(this,
+                        "لم يُمنح إذن قراءة اسم شبكة Wi-Fi؛ لن يبدأ التشغيل التلقائي.",
+                        Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQUEST_NOTIFICATIONS) {
+            enableAutoMonitor();
         }
     }
 
-    private void startReceiver() {
+    private void enableAutoMonitor() {
+        android.location.LocationManager locationManager =
+                (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+        boolean locationEnabled = locationManager != null
+                && (Build.VERSION.SDK_INT >= 28
+                    ? locationManager.isLocationEnabled()
+                    : locationManager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+                        || locationManager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER));
+        if (!locationEnabled) {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("فعّل خدمات الموقع")
+                    .setMessage("يجب أن تكون خدمات الموقع مفعّلة في إعدادات أندرويد حتى يسمح النظام بقراءة اسم شبكة Wi-Fi. لا يستخدم التطبيق GPS لتحديد موقعك.")
+                    .setPositiveButton("فتح الإعدادات", (dialog, which) ->
+                            startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)))
+                    .setNegativeButton("لاحقًا", null)
+                    .show();
+            return;
+        }
+
+        getSharedPreferences(ReceiverService.PREFS, MODE_PRIVATE).edit()
+                .putBoolean("auto_start_enabled", true)
+                .apply();
+        startMonitorService();
+        Toast.makeText(this,
+                "تم تفعيل المراقبة؛ لن يعمل الاستقبال إلا على شبكة «"
+                        + ReceiverService.TARGET_SSID + "»",
+                Toast.LENGTH_LONG).show();
+    }
+
+    private void startMonitorService() {
         Intent intent = new Intent(this, ReceiverService.class);
-        intent.setAction(ReceiverService.ACTION_START);
+        intent.setAction(ReceiverService.ACTION_MONITOR);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent);
@@ -236,12 +305,14 @@ public final class MainActivity extends Activity {
                 startService(intent);
             }
         } catch (RuntimeException error) {
-            Toast.makeText(this, "تعذر تشغيل الاستقبال: " + error.getMessage(),
+            Toast.makeText(this, "تعذر تشغيل مراقبة الشبكة: " + error.getMessage(),
                     Toast.LENGTH_LONG).show();
         }
     }
 
     private void stopReceiver() {
+        getSharedPreferences(ReceiverService.PREFS, MODE_PRIVATE).edit()
+                .putBoolean("auto_start_enabled", false).apply();
         Intent intent = new Intent(this, ReceiverService.class);
         intent.setAction(ReceiverService.ACTION_STOP);
         startService(intent);
@@ -267,8 +338,9 @@ public final class MainActivity extends Activity {
         String state = prefs.getString("detail", "");
         String ip = prefs.getString("ip", "");
         String token = prefs.getString("token", "");
-        stateValue.setText(running ? "جاهز لاستقبال الاتصال" :
-                (state == null || state.isEmpty() ? "متوقف" : state));
+        stateValue.setText(state == null || state.isEmpty()
+                ? (running ? "جاهز لاستقبال الاتصال" : "متوقف")
+                : state);
         stateValue.setTextColor(running ? Color.rgb(32, 132, 82) : Color.rgb(170, 55, 55));
         addressValue.setText(running && ip != null && !ip.isEmpty()
                 ? "http://" + ip + ":" + ReceiverService.PORT
