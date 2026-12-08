@@ -15,6 +15,7 @@ on:
       - feature/red-dead-turnip-pc-pipeline-20261204
       - fix/red-dead-device-policy-turnip-aio-20261207
       - feature/ios-vlc-nplayer-transfer-20261207
+      - fix/red-dead-repeat-install-handles-20261208
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -844,6 +845,17 @@ jobs:
             installer/CN_PLAYHUB_Setup.exe
             installer/SHA256SUMS.txt
 
+      - name: Upload Red Dead repeat-install fix Windows installer artifact
+        if: github.ref == 'refs/heads/fix/red-dead-repeat-install-handles-20261208'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CN-PlayHub-Windows-RedDead-RepeatFix-${{ github.sha }}
+          path: |
+            installer/CN_PLAYHUB_Setup.exe
+            installer/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload iPhone transfer feature branch Windows installer artifact
         if: github.ref == 'refs/heads/feature/ios-vlc-nplayer-transfer-20261207'
         uses: actions/upload-artifact@v4
@@ -868,7 +880,8 @@ jobs:
           $shortSha = $env:GITHUB_SHA.Substring(0, 12)
           $isRedDeadFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/fix/red-dead-device-policy-turnip-aio-20261207'
           $isIPhoneFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/ios-vlc-nplayer-transfer-20261207'
-          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch
+          $isRedDeadRepeatFixBranch = $env:GITHUB_REF -eq 'refs/heads/fix/red-dead-repeat-install-handles-20261208'
+          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch
           $prereleaseValue = $isExperimentalFeatureBranch.ToString().ToLowerInvariant()
           $makeLatestValue = if ($isExperimentalFeatureBranch) { 'false' } else { 'true' }
           $tag = "cn-playhub-windows-$shortSha-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
@@ -876,6 +889,8 @@ jobs:
             $releaseTitle = "CN PlayHub - Red Dead Turnip Experimental $shortSha"
           } elseif ($isIPhoneFeatureBranch) {
             $releaseTitle = "CN PlayHub - iPhone VLC and nPlayer Experimental $shortSha"
+          } elseif ($isRedDeadRepeatFixBranch) {
+            $releaseTitle = "CN PlayHub - Red Dead Repeat Install Fix Experimental $shortSha"
           } else {
             $releaseTitle = "CN PlayHub - Windows $shortSha"
           }
@@ -899,6 +914,8 @@ jobs:
           # when this commit also changes the workflow definition.
           if ($isRedDeadFeatureBranch) {
             $releaseNotes = 'Experimental Red Dead Turnip PC patch pipeline build for CN PlayHub. This is a feature-branch pre-release, not a stable release. Built and smoke-tested by GitHub Actions; actual Red Dead runtime compatibility still requires device testing.'
+          } elseif ($isRedDeadRepeatFixBranch) {
+            $releaseNotes = 'Experimental Red Dead repeated-install fix for CN PlayHub. The Red Dead PC patch tools run with explicit non-inherited standard handles to prevent WinError 6 between consecutive attempts. This is a feature-branch pre-release, not a stable release; real repeated-install testing on a phone is still required.'
           } elseif ($isIPhoneFeatureBranch) {
             $releaseNotes = 'Experimental iPhone transfer build for VLC Wi-Fi multipart upload and nPlayer read-only WebDAV download. This is a feature-branch pre-release, not a stable release. Built and simulated by GitHub Actions; actual iPhone app interoperability still requires on-device testing.'
           } else {
@@ -1027,6 +1044,8 @@ jobs:
             }
             if ($isIPhoneFeatureBranch) {
               Write-Host 'IPHONE TRANSFER FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
+            } elseif ($isRedDeadRepeatFixBranch) {
+              Write-Host 'RED DEAD REPEAT-INSTALL FIX PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } else {
               Write-Host 'RED DEAD FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             }
