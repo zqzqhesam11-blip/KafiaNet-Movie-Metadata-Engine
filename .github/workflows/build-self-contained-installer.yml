@@ -16,6 +16,7 @@ on:
       - fix/red-dead-device-policy-turnip-aio-20261207
       - feature/ios-vlc-nplayer-transfer-20261207
       - fix/red-dead-repeat-install-handles-20261208
+      - feature/break-window-wifi-receiver-smart-folder-20261208
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -29,6 +30,7 @@ on:
       - 'games.json'
       - 'platform-tools/**'
       - 'validation/**'
+      - 'wifi-receiver-android/**'
   workflow_dispatch:
 
 concurrency:
@@ -62,7 +64,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           python -m pip install --upgrade pip
-          python -m pip install 'PySide6==6.11.2' 'psutil>=7,<8' 'qrcode>=8,<9' 'pywinpty==3.1.2' 'cryptography>=45,<48' pyinstaller
+          python -m pip install 'PySide6==6.11.2' 'psutil>=7,<8' 'qrcode>=8,<9' 'pywinpty==3.1.2' 'cryptography>=45,<48' 'zeroconf>=0.136,<1' pyinstaller
           if ($LASTEXITCODE -ne 0) { throw 'Build dependency installation failed.' }
           python -m pip check
           if ($LASTEXITCODE -ne 0) { throw 'Build environment has broken dependencies.' }
@@ -76,7 +78,7 @@ jobs:
       - name: Set up Android SDK 35
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.31.6'
+          packages: 'platforms;android-35 platforms;android-36 build-tools;35.0.0 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.31.6'
 
       - name: Set up Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v6
@@ -187,6 +189,37 @@ jobs:
           }
           Get-FileHash -Algorithm SHA256 -LiteralPath $shizukuApk | Format-List
           Write-Host 'Android bridge and official Shizuku APKs are ready for PyInstaller.' -ForegroundColor Green
+      - name: Set up Gradle 8.13 for standalone WiFi Receiver
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+          cache-provider: basic
+
+      - name: Build and verify standalone CN PlayHub WiFi Receiver APK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gradle -p wifi-receiver-android :app:assembleRelease --no-daemon --console=plain
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone CN PlayHub WiFi Receiver build failed.' }
+
+          $receiverApk = 'wifi-receiver-android\app\build\outputs\apk\release\app-release.apk'
+          if (-not (Test-Path -LiteralPath $receiverApk -PathType Leaf)) {
+            throw 'Standalone WiFi Receiver APK was not produced.'
+          }
+          $aapt = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\aapt.exe'
+          $badging = (& $aapt dump badging $receiverApk | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='4' versionName='0.4.0'") {
+            throw "Standalone WiFi Receiver package/version validation failed: $badging"
+          }
+          $permissions = (& $aapt dump permissions $receiverApk | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $permissions -notmatch 'android.permission.MANAGE_EXTERNAL_STORAGE') {
+            throw "Standalone WiFi Receiver shared-storage permission is missing: $permissions"
+          }
+          if ($permissions -match 'ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|RECEIVE_BOOT_COMPLETED') {
+            throw "Standalone receiver unexpectedly requests location or boot-start permissions: $permissions"
+          }
+          Get-FileHash -Algorithm SHA256 -LiteralPath $receiverApk | Format-List
+
       - name: Download official Google Android SDK Platform-Tools
         shell: pwsh
         run: |
@@ -285,6 +318,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Today successful-copy summary simulation failed." }
           python validation\break_window_copy_simulation.py
           if ($LASTEXITCODE -ne 0) { throw "Break Window media-copy simulation failed." }
+          python validation\wifi_receiver_transfer_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "WiFi receiver stream / folder-reuse / no-overwrite simulation failed." }
           python validation\wireless_pairing_simulation.py
           if ($LASTEXITCODE -ne 0) { throw "Wireless QR pairing protocol and device de-duplication simulation failed." }
           python validation\iphone_transfer_simulation.py
@@ -320,6 +355,11 @@ jobs:
             'engine\game_config.py',
             'engine\wireless_pairing.py',
             'engine\iphone_transfer.py',
+            'engine\wifi_receiver_discovery.py',
+            'engine\wifi_receiver_transfer.py',
+            'wifi-receiver-android\app\src\main\AndroidManifest.xml',
+            'wifi-receiver-android\app\src\main\java\com\kafianet\wifireceiver\MainActivity.java',
+            'wifi-receiver-android\app\src\main\java\com\kafianet\wifireceiver\ReceiverService.java',
             'engine\windows_elevated_drop.py',
             'validation\iphone_transfer_simulation.py',
             'validation\elevated_drop_simulation.py',
@@ -352,6 +392,8 @@ jobs:
           from engine.red_dead_pc_workspace import pull_installed_red_dead_apks
           from engine.wireless_pairing import build_adb_pairing_qr_payload, parse_adb_mdns_services
           from engine.iphone_transfer import IPhoneTransferService
+          from engine.wifi_receiver_discovery import WifiReceiverDiscovery
+          from engine.wifi_receiver_transfer import upload_receiver_file
           from engine.windows_elevated_drop import WindowsElevatedDropFilter, is_process_elevated
           from engine.transfer_engine import TransferEngine
           from engine.path_manager import PathManager
@@ -360,6 +402,7 @@ jobs:
           print("PySide6:", PySide6.__version__)
           print("psutil:", psutil.__version__)
           print("qrcode:", getattr(qrcode, "__version__", "installed"))
+          print("zeroconf:", "installed")
           print("Application module imports: OK")
           '@ | Set-Content -LiteralPath "$env:RUNNER_TEMP\validate_app.py" -Encoding utf8
 
@@ -866,6 +909,18 @@ jobs:
             installer/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Upload Break Window Wi-Fi feature artifacts
+        if: github.ref == 'refs/heads/feature/break-window-wifi-receiver-smart-folder-20261208'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CN-PlayHub-Break-WiFi-${{ github.sha }}
+          path: |
+            installer/CN_PLAYHUB_Setup.exe
+            installer/SHA256SUMS.txt
+            wifi-receiver-android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Publish Windows downloads to GitHub Release
         if: github.event_name != 'pull_request'
         shell: pwsh
@@ -881,7 +936,8 @@ jobs:
           $isRedDeadFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/fix/red-dead-device-policy-turnip-aio-20261207'
           $isIPhoneFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/ios-vlc-nplayer-transfer-20261207'
           $isRedDeadRepeatFixBranch = $env:GITHUB_REF -eq 'refs/heads/fix/red-dead-repeat-install-handles-20261208'
-          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch
+          $isBreakWindowWifiFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/break-window-wifi-receiver-smart-folder-20261208'
+          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch
           $prereleaseValue = $isExperimentalFeatureBranch.ToString().ToLowerInvariant()
           $makeLatestValue = if ($isExperimentalFeatureBranch) { 'false' } else { 'true' }
           $tag = "cn-playhub-windows-$shortSha-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
@@ -891,6 +947,8 @@ jobs:
             $releaseTitle = "CN PlayHub - iPhone VLC and nPlayer Experimental $shortSha"
           } elseif ($isRedDeadRepeatFixBranch) {
             $releaseTitle = "CN PlayHub - Red Dead Repeat Install Fix Experimental $shortSha"
+          } elseif ($isBreakWindowWifiFeatureBranch) {
+            $releaseTitle = "CN PlayHub - Break Window Wi-Fi Experimental $shortSha"
           } else {
             $releaseTitle = "CN PlayHub - Windows $shortSha"
           }
@@ -901,6 +959,9 @@ jobs:
             'CN_PLAYHUB_Portable.zip',
             'CN_PLAYHUB_Portable_SHA256.txt'
           )
+          if ($isBreakWindowWifiFeatureBranch) {
+            $assets += 'wifi-receiver-android/app/build/outputs/apk/release/app-release.apk'
+          }
           foreach ($asset in $assets) {
             if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) {
               throw "Windows release asset is missing: $asset"
@@ -918,6 +979,8 @@ jobs:
             $releaseNotes = 'Experimental Red Dead repeated-install fix for CN PlayHub. The Red Dead PC patch tools run with explicit non-inherited standard handles to prevent WinError 6 between consecutive attempts. This is a feature-branch pre-release, not a stable release; real repeated-install testing on a phone is still required.'
           } elseif ($isIPhoneFeatureBranch) {
             $releaseNotes = 'Experimental iPhone transfer build for VLC Wi-Fi multipart upload and nPlayer read-only WebDAV download. This is a feature-branch pre-release, not a stable release. Built and simulated by GitHub Actions; actual iPhone app interoperability still requires on-device testing.'
+          } elseif ($isBreakWindowWifiFeatureBranch) {
+            $releaseNotes = 'Experimental Break Window Wi-Fi receiver integration and smart destination-folder naming. Includes a standalone Android receiver APK and Windows installer. Actual LAN discovery and file transfer require testing on the target local network.'
           } else {
             $releaseNotes = 'CN PlayHub self-contained Windows installer and portable package. Android Shizuku helper APK is bundled in the Windows package. Built and smoke-tested by GitHub Actions.'
           }

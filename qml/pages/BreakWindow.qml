@@ -27,7 +27,7 @@ Item {
         for (var i = 0; i < available.length; ++i) {
             var device = available[i]
             if (selected.indexOf(String(device.serial || "")) !== -1
-                    && String(device.type || "android") !== "usb_storage") {
+                    && String(device.type || "") === "wifi_receiver") {
                 result.push(device)
             }
         }
@@ -70,7 +70,7 @@ Item {
         var names = []
         for (var i = 0; i < rows.length; ++i) {
             var isUsb = String(rows[i].type || "") === "usb_storage"
-            names.push((isUsb ? "فلاشة " : "هاتف ")
+            names.push((isUsb ? "فلاشة " : "هاتف Wi-Fi ")
                 + String(rows[i].model || rows[i].name || rows[i].serial || "جهاز"))
         }
         return rows.length + " وجهات: " + names.join("، ")
@@ -297,7 +297,7 @@ Item {
                 }
 
                 Text {
-                    text: "تجميع المجلدات والأفلام والحلقات ثم نسخها إلى الهاتف"
+                    text: "تجميع المجلدات والأفلام والحلقات ثم إرسالها إلى هواتف الاستراحة عبر Wi-Fi"
                     color: "#7F8A9D"
                     font.pixelSize: 11
                 }
@@ -570,7 +570,7 @@ Item {
                                                   ? String(modelData.error)
                                                   : Number(modelData.percent) < 0
                                                     ? String(modelData.status || "جاري التجهيز")
-                                                      + " • بانتظار تقدم ADB الفعلي"
+                                                      + " • بانتظار تقدم النقل الفعلي"
                                                     : String(modelData.operation || modelData.status || "")
                                                       + " • " + String(modelData.speed || "--")
                                                       + " • ETA " + String(modelData.eta || "--")
@@ -994,7 +994,7 @@ Item {
 
         Text {
             Layout.fillWidth: true
-            text: "يُنشأ مجلد «كافية نت» داخل الهاتف ومجلد CN PlayHub داخل الفلاشة. تُدمج ملفات الهاتف ويُتخطى الموجود على الفلاشة."
+            text: "تُرسل الهواتف عبر Wi-Fi إلى كافية نت في جذر الذاكرة وتُستخدم المجلدات الموجودة دون تكرارها. تبقى الفلاشات على مسار CN PlayHub مع تخطي الملفات الموجودة."
             color: "#71849A"
             font.pixelSize: 10
             wrapMode: Text.Wrap

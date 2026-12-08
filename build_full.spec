@@ -7,6 +7,8 @@ from PyInstaller.utils.hooks import collect_all
 
 winpty_datas, winpty_binaries, winpty_hiddenimports = collect_all("winpty")
 crypto_datas, crypto_binaries, crypto_hiddenimports = collect_all("cryptography")
+zeroconf_datas, zeroconf_binaries, zeroconf_hiddenimports = collect_all("zeroconf")
+ifaddr_datas, ifaddr_binaries, ifaddr_hiddenimports = collect_all("ifaddr")
 
 resource_build_dir = os.path.abspath("build")
 
@@ -15,16 +17,22 @@ datas = [
     ("build/android_support", "android_support"),
     *winpty_datas,
     *crypto_datas,
+    *zeroconf_datas,
+    *ifaddr_datas,
 ]
 
 binaries = [
     *winpty_binaries,
     *crypto_binaries,
+    *zeroconf_binaries,
+    *ifaddr_binaries,
 ]
 
 hiddenimports = [
     *winpty_hiddenimports,
     *crypto_hiddenimports,
+    *zeroconf_hiddenimports,
+    *ifaddr_hiddenimports,
     "PySide6",
     "PySide6.QtCore",
     "PySide6.QtGui",

@@ -360,6 +360,8 @@ from engine.wireless_pairing import (
     save_adb_pairing_qr,
 )
 from engine.iphone_transfer import IPhoneTransferService
+from engine.wifi_receiver_discovery import WifiReceiverDiscovery
+from engine.wifi_receiver_transfer import WifiReceiverTransferCancelled, upload_receiver_file
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -672,6 +674,9 @@ class AppController(QObject):
     adbDevicesChanged = Signal(list)
     wirelessPairingChanged = Signal(dict)
     iphoneTransferChanged = Signal(dict)
+    wifiReceiverProgressChanged = Signal(str, int, str, str, str, str)
+    wifiReceiverFinished = Signal(str, bool, str)
+    breakDevicesChanged = Signal(list)
     legacyAdbWifiChanged = Signal(dict)
     adbDiscoveryCompleted = Signal(list)
     transferHistoryChanged = Signal(list)
@@ -801,6 +806,12 @@ class AppController(QObject):
         application = QGuiApplication.instance()
         if application is not None:
             application.aboutToQuit.connect(self.iphone_transfer_service.stop)
+        self.wifi_receiver_discovery = WifiReceiverDiscovery(self)
+        self.wifi_receiver_discovery.devicesChanged.connect(self._apply_wifi_receiver_devices)
+        self.wifiReceiverProgressChanged.connect(self._on_wifi_receiver_progress)
+        self.wifiReceiverFinished.connect(self._on_wifi_receiver_finished)
+        if application is not None:
+            application.aboutToQuit.connect(self.wifi_receiver_discovery.stop)
 
         # Native taskbar/shortcut protection is active only during the
         # password-protected fullscreen lock.
@@ -854,6 +865,11 @@ class AppController(QObject):
         # ???? ADB ??????
         self.selected_device = ""
         self.selected_devices = []
+        # Break Window Wi-Fi targets are isolated from global ADB phone selection.
+        self._wifi_receiver_devices = []
+        self._selected_break_targets = []
+        self._wifi_receiver_operations = {}
+        self._wifi_receiver_lock = threading.RLock()
         # Per-phone opt-in for the next successful game-data copy to appear in the
         # unique continuation register. This is independent of phone selection.
         self._continue_devices = set()
@@ -924,6 +940,7 @@ class AppController(QObject):
         self._adb_discovery_lock = threading.Lock()
         self._adb_discovery_thread = None
         self.adbDiscoveryCompleted.connect(self._apply_adb_devices)
+        self.wifi_receiver_discovery.start()
         print("CONTROLLER READY")
         print("SOURCE:", self.source_root)
         print("DEST:", self.destination_root)
@@ -1738,6 +1755,305 @@ class AppController(QObject):
         safe_name = AppController._validate_break_folder_name(folder_name)
         return "/sdcard/كافية نت/" + safe_name
 
+
+    @Slot(list)
+    def _apply_wifi_receiver_devices(self, devices):
+        self._wifi_receiver_devices = [
+            dict(item) for item in (devices or [])
+            if str(item.get("type") or "wifi_receiver") == "wifi_receiver"
+            and str(item.get("serial") or "").startswith("wifi:")
+        ]
+        self._emit_break_devices()
+
+    def _break_device_rows(self):
+        """Return Wi-Fi receivers and removable USB volumes, never ADB phones."""
+        rows = []
+        busy_wifi = {
+            serial for serial, operation in self._wifi_receiver_operations.items()
+            if not operation.get("completed", False)
+        }
+        for item in self._wifi_receiver_devices:
+            serial = str(item.get("serial") or "")
+            if not serial:
+                continue
+            name = str(item.get("name") or item.get("model") or serial)
+            rows.append({
+                "serial": serial,
+                "type": "wifi_receiver",
+                "name": name,
+                "model": str(item.get("model") or name),
+                "manufacturer": str(item.get("manufacturer") or ""),
+                "ip": str(item.get("ip") or ""),
+                "port": int(item.get("port") or 0),
+                "version": str(item.get("version") or ""),
+                "android_sdk": int(item.get("android_sdk") or 0),
+                "selected": serial in self._selected_break_targets,
+                "busy": serial in busy_wifi,
+            })
+
+        busy_usb = {
+            serial for serial, operation in self._active_operations.items()
+            if operation.get("target_type") == "usb_storage"
+            and not operation.get("completed", False)
+        }
+        for item in self._last_usb_devices:
+            serial = str(item.get("serial") or item.get("id") or "")
+            if not serial:
+                continue
+            name = str(item.get("name") or item.get("model") or item.get("drive") or serial)
+            rows.append({
+                "serial": serial,
+                "type": "usb_storage",
+                "name": name,
+                "model": name,
+                "root": str(item.get("root") or ""),
+                "drive": str(item.get("drive") or ""),
+                "capacityText": str(item.get("capacity_text") or ""),
+                "freeText": str(item.get("free_text") or ""),
+                "selected": serial in self._selected_break_targets,
+                "busy": serial in busy_usb,
+            })
+        return rows
+
+    def _emit_break_devices(self):
+        rows = self._break_device_rows()
+        known = {str(item.get("serial") or "") for item in rows}
+        self._selected_break_targets = [
+            serial for serial in self._selected_break_targets if serial in known
+        ]
+        self.breakDevicesChanged.emit(self._break_device_rows())
+
+    @Slot(result=list)
+    def getBreakDevices(self):
+        return self._break_device_rows()
+
+    @Slot(result=list)
+    def getBreakTargetSelection(self):
+        return list(self._selected_break_targets)
+
+    @Slot(result=list)
+    def refreshBreakDevices(self):
+        self.wifi_receiver_discovery.start()
+        try:
+            self._last_usb_devices = enumerate_removable_storage_devices()
+        except Exception as exc:
+            print("BREAK USB DISCOVERY WARNING:", repr(exc))
+        self._emit_break_devices()
+        return self._break_device_rows()
+
+    @Slot(list)
+    def setBreakTargetSelection(self, serials):
+        rows = {
+            str(item.get("serial") or ""): item
+            for item in self._break_device_rows()
+        }
+        previous = set(self._selected_break_targets)
+        selected = []
+        for raw in list(serials or []):
+            serial = str(raw or "")
+            item = rows.get(serial)
+            if item is None or serial in selected:
+                continue
+            # Busy targets may be unchecked, but cannot be newly selected.
+            if item.get("busy") and serial not in previous:
+                continue
+            selected.append(serial)
+        self._selected_break_targets = selected
+        self._emit_break_devices()
+
+
+    def _start_wifi_receiver_operation(self, operation):
+        serial = str(operation["serial"])
+        for key, default in (
+            ("percent", 0), ("status", "جاري التجهيز"),
+            ("operation", "جاري تجهيز الإرسال عبر Wi-Fi"),
+            ("speed", "0 B/s"), ("eta", "--"), ("error", ""),
+        ):
+            operation.setdefault(key, default)
+        operation["cancel_event"] = threading.Event()
+        with self._wifi_receiver_lock:
+            self._wifi_receiver_operations[serial] = operation
+        self._emit_break_devices()
+        self._emit_operation_state()
+        thread = threading.Thread(
+            target=self._run_wifi_receiver_operation,
+            args=(serial,),
+            name="CNPH-WiFi-Upload-" + serial[-24:],
+            daemon=True,
+        )
+        operation["worker"] = thread
+        thread.start()
+
+    @staticmethod
+    def _format_wifi_transfer_rate(value):
+        amount = max(0.0, float(value or 0))
+        for unit in ("B/s", "KB/s", "MB/s", "GB/s"):
+            if amount < 1024.0 or unit == "GB/s":
+                return f"{amount:.1f} {unit}"
+            amount /= 1024.0
+        return f"{amount:.1f} GB/s"
+
+    @staticmethod
+    def _format_wifi_transfer_eta(seconds):
+        seconds = max(0, int(seconds or 0))
+        minutes, remainder = divmod(seconds, 60)
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours:02d}:{minutes:02d}:{remainder:02d}" if hours else f"{minutes:02d}:{remainder:02d}"
+
+    def _run_wifi_receiver_operation(self, serial):
+        operation = self._wifi_receiver_operations.get(serial)
+        if operation is None:
+            return
+        receiver = dict(operation.get("receiver") or {})
+        cancel_event = operation.get("cancel_event") or threading.Event()
+        items = []
+        try:
+            for part in list(operation.get("copy_parts") or []):
+                source = Path(str(part.get("source") or "")).resolve(strict=True)
+                folder_name = self._validate_break_folder_name(
+                    part.get("folder_name") or source.stem
+                )
+                if source.is_dir():
+                    for candidate in sorted(source.rglob("*"), key=lambda item: str(item).casefold()):
+                        if candidate.is_file():
+                            relative = candidate.relative_to(source)
+                            subfolder = "" if str(relative.parent) == "." else relative.parent.as_posix()
+                            items.append((candidate, folder_name, subfolder))
+                elif source.is_file():
+                    items.append((source, folder_name, ""))
+                else:
+                    raise ValueError("مصدر الاستراحة لم يعد متاحاً: " + str(source))
+
+            if not items:
+                raise ValueError("المجلد المحدد لا يحتوي ملفات قابلة للإرسال.")
+
+            total_bytes = sum(path.stat().st_size for path, _, _ in items)
+            completed_bytes = 0
+            started_at = time.monotonic()
+            last_emit = 0.0
+            total_items = len(items)
+
+            for item_index, (source, folder_name, subfolder) in enumerate(items, start=1):
+                if cancel_event.is_set():
+                    raise WifiReceiverTransferCancelled("تم إلغاء الإرسال.")
+                file_size = source.stat().st_size
+
+                def report_file_progress(sent, expected, file_path=source):
+                    nonlocal last_emit
+                    now = time.monotonic()
+                    if sent < expected and now - last_emit < 0.20:
+                        return
+                    last_emit = now
+                    elapsed = max(0.001, now - started_at)
+                    current_bytes = completed_bytes + int(sent)
+                    percent = (
+                        int(current_bytes * 100 / total_bytes)
+                        if total_bytes > 0
+                        else int(item_index * 100 / total_items)
+                    )
+                    speed = current_bytes / elapsed
+                    eta = max(0, total_bytes - current_bytes) / speed if speed else 0
+                    operation_text = "رفع " + file_path.name + " إلى كافية نت/" + folder_name
+                    if subfolder:
+                        operation_text += "/" + subfolder
+                    self.wifiReceiverProgressChanged.emit(
+                        serial,
+                        max(0, min(99, percent)),
+                        f"إرسال {item_index}/{total_items}",
+                        operation_text,
+                        self._format_wifi_transfer_rate(speed),
+                        self._format_wifi_transfer_eta(eta),
+                    )
+
+                upload_receiver_file(
+                    receiver.get("ip"),
+                    receiver.get("port"),
+                    source,
+                    folder_name,
+                    subfolder,
+                    cancel_event,
+                    report_file_progress,
+                )
+                completed_bytes += file_size
+                elapsed = max(0.001, time.monotonic() - started_at)
+                speed = completed_bytes / elapsed
+                eta = max(0, total_bytes - completed_bytes) / speed if speed else 0
+                percent = (
+                    int(completed_bytes * 100 / total_bytes)
+                    if total_bytes > 0
+                    else int(item_index * 100 / total_items)
+                )
+                self.wifiReceiverProgressChanged.emit(
+                    serial,
+                    max(0, min(99, percent)),
+                    f"تم إرسال {item_index}/{total_items}",
+                    "تم إرسال " + source.name,
+                    self._format_wifi_transfer_rate(speed),
+                    self._format_wifi_transfer_eta(eta),
+                )
+
+            self.wifiReceiverFinished.emit(serial, True, "")
+        except WifiReceiverTransferCancelled as exc:
+            self.wifiReceiverFinished.emit(serial, False, str(exc))
+        except Exception as exc:
+            self.wifiReceiverFinished.emit(serial, False, str(exc))
+
+    @Slot(str, int, str, str, str, str)
+    def _on_wifi_receiver_progress(self, serial, percent, status, operation_text, speed, eta):
+        operation = self._wifi_receiver_operations.get(str(serial))
+        if operation is None or operation.get("completed"):
+            return
+        operation["percent"] = int(percent)
+        operation["status"] = str(status or "جاري الإرسال")
+        operation["operation"] = str(operation_text or "")
+        operation["speed"] = str(speed or "--")
+        operation["eta"] = str(eta or "--")
+        self.deviceProgressChanged.emit(
+            str(serial), operation["percent"], operation["status"],
+            operation["operation"], operation["speed"], operation["eta"],
+            operation.get("error", ""),
+        )
+        self._emit_operation_state()
+
+    @Slot(str, bool, str)
+    def _on_wifi_receiver_finished(self, serial, success, message):
+        serial = str(serial)
+        operation = self._wifi_receiver_operations.get(serial)
+        if operation is None or operation.get("completed"):
+            return
+        cancelled = bool(
+            operation.get("cancelled")
+            or (operation.get("cancel_event") and operation["cancel_event"].is_set())
+        )
+        operation["completed"] = True
+        operation["phase"] = "final"
+        operation["status"] = "ملغي" if cancelled else ("اكتمل" if success else "فشل")
+        operation["operation"] = (
+            "تم إلغاء إرسال الاستراحة عبر Wi-Fi" if cancelled
+            else "اكتمل إرسال الملفات إلى الهاتف" if success
+            else "فشل إرسال الملفات عبر Wi-Fi"
+        )
+        operation["percent"] = 100 if success else operation.get("percent", 0)
+        operation["error"] = "" if success else str(message or "سبب غير معروف")
+        operation.pop("cancel_event", None)
+        operation.pop("worker", None)
+        self.deviceProgressChanged.emit(
+            serial, operation["percent"], operation["status"],
+            operation["operation"], operation.get("speed", "--"),
+            operation.get("eta", "--"), operation["error"],
+        )
+        self._emit_break_devices()
+        self._emit_operation_state()
+        device_name = str(operation.get("device_name") or serial)
+        summary = (
+            "اكتمل إرسال الاستراحة عبر Wi-Fi إلى " + device_name
+            if success
+            else ("تم إلغاء إرسال الاستراحة إلى " if cancelled else "فشل إرسال الاستراحة إلى ")
+            + device_name + ((": " + str(message)) if message else "")
+        )
+        self.operationFinished.emit(f"{serial}: {'SUCCESS' if success else 'FAILED'}")
+        self.messageChanged.emit(summary)
+
     def _break_dialog_start_directory(self):
         previous = str(self._break_last_source_path or "").strip()
         if previous:
@@ -2004,6 +2320,40 @@ class AppController(QObject):
             raise ValueError("لا توجد عناصر صالحة للنسخ إلى الفلاشة.")
         return mapped
 
+
+    @staticmethod
+    def _is_generic_break_parent_name(value):
+        name = re.sub(r"[\s._-]+", " ", str(value or "").strip().casefold()).strip()
+        if not name:
+            return True
+        if name in {
+            "مترجم", "مدبلج", "ترجمة", "دبلجة",
+            "translated", "dubbed", "subbed",
+        }:
+            return True
+        if re.fullmatch(r"\d+", name):
+            return True
+        if re.fullmatch(r"s\s*\d+", name):
+            return True
+        if re.fullmatch(r"(?:season|series|part)\s*(?:no\s*)?\d+", name):
+            return True
+        if re.fullmatch(r"(?:موسم|الموسم|جزء|الجزء)\s*(?:\d+|[ء-ي]+)", name):
+            return True
+        return False
+
+    @staticmethod
+    def _suggest_break_folder_name(source_path):
+        source = Path(source_path)
+        if source.is_dir():
+            return AppController._validate_break_folder_name(source.name)
+        current = source.parent
+        while current != current.parent:
+            candidate = current.name.strip()
+            if candidate and not AppController._is_generic_break_parent_name(candidate):
+                return AppController._validate_break_folder_name(candidate)
+            current = current.parent
+        return AppController._validate_break_folder_name(source.stem)
+
     @Slot(str, result=str)
     def suggestBreakFolderName(self, source_path):
         """Suggest a phone folder name from the selected file or directory."""
@@ -2011,8 +2361,7 @@ class AppController(QObject):
             source = Path(str(source_path or "")).resolve(strict=True)
             if not source.is_file() and not source.is_dir():
                 return ""
-            suggestion = source.stem if source.is_file() else source.name
-            return self._validate_break_folder_name(suggestion)
+            return self._suggest_break_folder_name(source)
         except (OSError, RuntimeError, ValueError):
             return ""
 
@@ -2132,24 +2481,38 @@ class AppController(QObject):
             self._reject_operation("تعذر تجهيز العناصر المسحوبة: " + str(exc))
             return False
 
-        selected_serials = list(self.selected_devices)
-        if not selected_serials and self.selected_device:
-            selected_serials = [self.selected_device]
+        selected_serials = list(self._selected_break_targets)
         if not selected_serials:
             self._reject_operation("حدد هاتفًا أو فلاشة واحدة على الأقل من زر الأجهزة أولاً.")
             return False
 
         target_infos = []
         busy_serials = []
+        wifi_by_serial = {
+            str(item.get("serial") or ""): dict(item)
+            for item in self._wifi_receiver_devices
+        }
+        usb_by_serial = {
+            str(item.get("serial") or item.get("id") or ""): dict(item)
+            for item in self._last_usb_devices
+        }
         for serial in selected_serials:
-            info = self._device_info.get(serial)
+            info = wifi_by_serial.get(serial)
+            if info is None:
+                info = self._device_info.get(serial) or usb_by_serial.get(serial)
             if not info:
-                self._reject_operation("أحد الأجهزة المحددة لم يعد متصلًا: " + str(serial))
+                self._reject_operation("أحد أهداف الاستراحة لم يعد متصلًا: " + str(serial))
                 return False
-            existing = self._active_operations.get(serial)
+            target_type = str(info.get("type") or (
+                "wifi_receiver" if serial.startswith("wifi:") else "usb_storage"
+            ))
+            existing = (
+                self._wifi_receiver_operations.get(serial)
+                if target_type == "wifi_receiver" else self._active_operations.get(serial)
+            )
             if existing and not existing.get("completed", False):
                 busy_serials.append(serial)
-            target_infos.append((str(serial), info))
+            target_infos.append((str(serial), dict(info, type=target_type)))
 
         if busy_serials:
             self._reject_operation(
@@ -2210,8 +2573,14 @@ class AppController(QObject):
                     self._reject_operation("تعذر تجهيز الفلاشة " + device_name + ": " + str(exc))
                     return False
                 prepared_targets.append((serial, target_type, device_name, mapped_parts))
+            elif target_type == "wifi_receiver":
+                if not info.get("ip") or not int(info.get("port") or 0):
+                    self._reject_operation("بيانات اتصال هاتف Wi-Fi غير مكتملة: " + device_name)
+                    return False
+                prepared_targets.append((serial, target_type, device_name, parts))
             else:
-                prepared_targets.append((serial, "android", device_name, parts))
+                self._reject_operation("قسم الاستراحة لا يستخدم أجهزة ADB؛ اختر هاتف Wi-Fi أو فلاشة USB.")
+                return False
 
         started = 0
         for serial, target_type, device_name, target_parts in prepared_targets:
@@ -2246,9 +2615,20 @@ class AppController(QObject):
                 "cancelled": False,
                 "history_recorded": False,
                 "source_label": "نافذة الاستراحة",
-                "phase": "local_usb_copy" if target_type == "usb_storage" else "adb_direct",
+                "phase": (
+                    "local_usb_copy" if target_type == "usb_storage"
+                    else "wifi_upload" if target_type == "wifi_receiver"
+                    else "adb_direct"
+                ),
             }
-            self._start_operation(operation)
+            if target_type == "wifi_receiver":
+                operation["receiver"] = dict(
+                    next(item for item in self._wifi_receiver_devices
+                         if str(item.get("serial") or "") == serial)
+                )
+                self._start_wifi_receiver_operation(operation)
+            else:
+                self._start_operation(operation)
             started += 1
 
         if not started:
@@ -2262,13 +2642,17 @@ class AppController(QObject):
             detail.append(str(folder_count) + " مجلدات")
         if file_count:
             detail.append(str(file_count) + " ملفات")
-        phone_count = sum(1 for _, kind, _, _ in prepared_targets if kind != "usb_storage")
+        phone_count = sum(
+            1 for _, kind, _, _ in prepared_targets
+            if kind in ("android", "wifi_receiver")
+        )
         usb_count = len(prepared_targets) - phone_count
         targets_text = []
         if phone_count:
             targets_text.append(str(phone_count) + " هاتف")
         if usb_count:
             targets_text.append(str(usb_count) + " فلاشة")
+        self._emit_break_devices()
         self.messageChanged.emit(
             "بدأ نسخ " + " و".join(detail) + " بالتتابع إلى " + " و".join(targets_text) + "."
         )
@@ -3232,7 +3616,7 @@ class AppController(QObject):
                 "copied_files": operation.get("copied_files", 0),
                 "skipped_files": operation.get("skipped_files", 0),
             }
-            for operation in self._active_operations.values()
+            for operation in list(self._active_operations.values()) + list(self._wifi_receiver_operations.values())
         ]
 
     def _update_operation(
@@ -3277,7 +3661,7 @@ class AppController(QObject):
         self.transferBatchChanged.emit(self._operation_rows())
         active = any(
             not operation.get("completed", False)
-            for operation in self._active_operations.values()
+            for operation in list(self._active_operations.values()) + list(self._wifi_receiver_operations.values())
         )
         self._set_operation_state("ACTIVE" if active else "IDLE")
 
@@ -5224,6 +5608,7 @@ class AppController(QObject):
             })
 
         self.adbDevicesChanged.emit(qml_devices)
+        self._emit_break_devices()
         return devices
 
     def _selected_targets_include_usb_storage(self):
@@ -6851,6 +7236,16 @@ class AppController(QObject):
 
     @Slot(str)
     def cancelDevice(self, serial):
+        wifi_operation = self._wifi_receiver_operations.get(str(serial))
+        if wifi_operation is not None and not wifi_operation.get("completed"):
+            wifi_operation["cancelled"] = True
+            wifi_operation["status"] = "ملغي"
+            wifi_operation["operation"] = "جاري إلغاء الإرسال عبر Wi-Fi"
+            cancel_event = wifi_operation.get("cancel_event")
+            if cancel_event is not None:
+                cancel_event.set()
+            self._emit_operation_state()
+            return
         operation = self._active_operations.get(serial)
         if operation is None or operation.get("completed"):
             return

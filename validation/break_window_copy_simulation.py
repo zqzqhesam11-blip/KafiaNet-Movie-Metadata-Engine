@@ -20,6 +20,23 @@ def main():
     assert validate_name("مسلسل - الموسم 1 - الحلقة 03") == "مسلسل - الموسم 1 - الحلقة 03"
     assert destination("Movie 2026") == "/sdcard/كافية نت/Movie 2026"
 
+    generic_names = (
+        "الموسم الثالث", "الموسم 3", "الجزء الثالث", "الجزء 3",
+        "Season 3", "season 3", "S3", "s3", "S 3", "3",
+        "مترجم", "مدبلج", "ترجمة", "دبلجة", "Translated", "Dubbed", "Subbed",
+    )
+    for generic in generic_names:
+        assert AppController._is_generic_break_parent_name(generic), generic
+
+    meaningful_names = (
+        "المدينة البعيدة الموسم الثالث",
+        "المدينة البعيدة مترجم",
+        "Series S3 Special",
+        "Season 3 Complete",
+    )
+    for meaningful in meaningful_names:
+        assert not AppController._is_generic_break_parent_name(meaningful), meaningful
+
     # Sequential items are weighted by bytes, not by their item count.
     assert AppController._weighted_copy_progress_percent([900, 100], 0, 50) == 45
     assert AppController._weighted_copy_progress_percent([900, 100], 1, 50) == 95
@@ -36,6 +53,27 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="kafianet_break_window_") as temporary:
         root = Path(temporary)
+        path_cases = (
+            (
+                root / "المدينة البعيدة مترجم" / "المدينة البعيدة الموسم الثالث" / "3.mp4",
+                "المدينة البعيدة الموسم الثالث",
+            ),
+            (
+                root / "المدينة البعيدة مترجم" / "الموسم الثالث" / "3.mp4",
+                "المدينة البعيدة مترجم",
+            ),
+            (
+                root / "المدينة البعيدة" / "مدبلج" / "Season 3" / "episode.mp4",
+                "المدينة البعيدة",
+            ),
+            (root / "Series" / "Season 3" / "S3" / "episode.mp4", "Series"),
+            (root / "Series" / "season 3" / "s3" / "episode.mp4", "Series"),
+            (root / "Series" / "Part 3" / "3.mkv", "Series"),
+        )
+        for source_path, expected in path_cases:
+            source_path.parent.mkdir(parents=True, exist_ok=True)
+            assert AppController._suggest_break_folder_name(source_path) == expected, str(source_path)
+
         movie_file = root / "Film 2026.mkv"
         movie_file.write_bytes(b"media")
         file_sources, file_destination = ADBEngine._adb_source_plan(
@@ -170,6 +208,14 @@ def main():
         assert 'text: "↶ رجوع (آخر عنصر)"' in break_qml
         assert 'text: "مسح الكل"' in break_qml
         assert "enabled: !Boolean(modelData.busy) || checked" in main_qml
+        assert "id: breakDevicePopup" in main_qml
+        assert 'selectedSerials: window.selectedBreakSerials' in main_qml
+        assert 'devices: window.breakDevices' in main_qml
+        assert 'model: window.adbDevices' in main_qml
+        assert 'String(device.type || "") === "wifi_receiver"' in break_qml
+        assert "Return Wi-Fi receivers and removable USB volumes, never ADB phones." in (
+            ROOT / "app_qml.py"
+        ).read_text(encoding="utf-8")
 
         # Separate Explorer drops accumulate in order and retain earlier folders.
         first_drop = AppController._inspect_break_media_drop_paths([

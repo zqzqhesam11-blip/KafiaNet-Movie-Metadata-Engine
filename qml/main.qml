@@ -144,8 +144,31 @@ ApplicationWindow {
     }
 
     property string adbDeviceText: "لا يوجد جهاز متصل"
+
+    function updateBreakDeviceStatus() {
+        var rows = window.breakDevices || []
+        var wifi = rows.filter(function(item) {
+            return String(item.type || "") === "wifi_receiver"
+        })
+        var usb = rows.filter(function(item) {
+            return String(item.type || "") === "usb_storage"
+        })
+        window.breakDeviceConnected = wifi.length > 0
+        if (wifi.length === 0 && usb.length === 0) {
+            window.breakDeviceText = "لا يوجد هاتف أو فلاشة متصلة"
+        } else {
+            window.breakDeviceText = wifi.length + " هاتف Wi-Fi"
+                + (usb.length ? " • " + usb.length + " فلاشة" : "")
+                + " • " + window.selectedBreakSerials.length + " محدد"
+        }
+    }
+
     property var adbDevices: []
     property var selectedAdbSerials: []
+    property var breakDevices: []
+    property var selectedBreakSerials: []
+    property bool breakDeviceConnected: false
+    property string breakDeviceText: "لا يوجد هاتف يفتح تطبيق الاستقبال"
     property bool operationBusy: false
     property bool operationPaused: false
     property string renameDeviceSerial: ""
@@ -1290,15 +1313,17 @@ ApplicationWindow {
 
                             radius: 12
 
-                            color: window.adbDeviceConnected
-                                   ? "#0E171C"
-                                   : "#151015"
+                            color: (window.activePage === "الاستراحة"
+                                    ? window.breakDeviceConnected
+                                    : window.adbDeviceConnected)
+                                   ? "#0E171C" : "#151015"
 
                             border.width: 1
 
-                            border.color: window.adbDeviceConnected
-                                           ? "#193642"
-                                           : "#3A2025"
+                            border.color: (window.activePage === "الاستراحة"
+                                           ? window.breakDeviceConnected
+                                           : window.adbDeviceConnected)
+                                          ? "#193642" : "#3A2025"
 
                             Column {
 
@@ -1308,11 +1333,13 @@ ApplicationWindow {
 
                                 Text {
 
-                                    text: "الأجهزة ▤"
+                                    text: window.activePage === "الاستراحة"
+                                          ? "أجهزة الاستراحة ▤" : "الأجهزة ▤"
 
-                                    color: window.adbDeviceConnected
-                                           ? "#00D9FF"
-                                           : "#D96B76"
+                                    color: (window.activePage === "الاستراحة"
+                                            ? window.breakDeviceConnected
+                                            : window.adbDeviceConnected)
+                                           ? "#00D9FF" : "#D96B76"
 
                                     font.pixelSize: 12
                                     font.bold: true
@@ -1329,9 +1356,10 @@ ApplicationWindow {
                                         height: 7
                                         radius: 4
 
-                                        color: window.adbDeviceConnected
-                                               ? "#27D17F"
-                                               : "#D94D5B"
+                                        color: (window.activePage === "الاستراحة"
+                                                ? window.breakDeviceConnected
+                                                : window.adbDeviceConnected)
+                                               ? "#27D17F" : "#D94D5B"
 
                                         anchors.verticalCenter: parent.verticalCenter
 
@@ -1339,9 +1367,10 @@ ApplicationWindow {
 
                                     Text {
 
-                                        text: window.adbDeviceConnected
-                                              ? window.adbDeviceText
-                                              : "لا يوجد جهاز متصل"
+                                        text: window.activePage === "الاستراحة"
+                                              ? window.breakDeviceText
+                                              : (window.adbDeviceConnected
+                                                 ? window.adbDeviceText : "لا يوجد جهاز متصل")
 
                                         color: "#FFFFFF"
                                         font.pixelSize: 10
@@ -1362,8 +1391,15 @@ ApplicationWindow {
                                 cursorShape: Qt.PointingHandCursor
 
                                 onClicked: {
-                                    appController.refreshADBDevices()
-                                    adbDevicePopup.open()
+                                    if (window.activePage === "الاستراحة") {
+                                        if (appController && appController.refreshBreakDevices)
+                                            window.breakDevices = appController.refreshBreakDevices()
+                                        window.updateBreakDeviceStatus()
+                                        breakDevicePopup.open()
+                                    } else {
+                                        appController.refreshADBDevices()
+                                        adbDevicePopup.open()
+                                    }
                                 }
 
                             }
@@ -1484,8 +1520,15 @@ ApplicationWindow {
                                 onClicked: {
 
                                     console.log("REFRESH")
-                                    appController.refreshADBDevices()
-                                    adbDevicePopup.open()
+                                    if (window.activePage === "الاستراحة") {
+                                        if (appController && appController.refreshBreakDevices)
+                                            window.breakDevices = appController.refreshBreakDevices()
+                                        window.updateBreakDeviceStatus()
+                                        breakDevicePopup.open()
+                                    } else {
+                                        appController.refreshADBDevices()
+                                        adbDevicePopup.open()
+                                    }
 
                                 }
 
@@ -1630,6 +1673,12 @@ ApplicationWindow {
         if (appController && appController.getADBDevices) {
             appController.refreshADBDevices()
         }
+        if (appController && appController.refreshBreakDevices) {
+            window.breakDevices = appController.refreshBreakDevices()
+            window.selectedBreakSerials = appController.getBreakTargetSelection
+                    ? appController.getBreakTargetSelection() : []
+            window.updateBreakDeviceStatus()
+        }
     }
 
 
@@ -1728,6 +1777,14 @@ ApplicationWindow {
             window.updateAdbDeviceStatus()
         }
 
+        function onBreakDevicesChanged(devices) {
+            window.breakDevices = devices || []
+            window.selectedBreakSerials = window.breakDevices.filter(function(device) {
+                return Boolean(device.selected)
+            }).map(function(device) { return device.serial })
+            window.updateBreakDeviceStatus()
+        }
+
         function onWirelessPairingChanged(state) {
             window.updateWirelessPairingState(state)
         }
@@ -1768,8 +1825,8 @@ ApplicationWindow {
         id: breakWindowPage
         BreakWindow {
             anchors.fill: parent
-            selectedSerials: window.selectedAdbSerials
-            devices: window.adbDevices
+            selectedSerials: window.selectedBreakSerials
+            devices: window.breakDevices
             operations: window.transferDevices
         }
     }
@@ -3243,6 +3300,204 @@ ApplicationWindow {
                     elide: Text.ElideLeft
                     wrapMode: Text.NoWrap
                     clip: true
+                }
+            }
+        }
+    }
+
+
+    Popup {
+        id: breakDevicePopup
+        objectName: "breakDevicePopup"
+        x: Math.max(16, (window.width - width) / 2)
+        y: Math.max(16, (window.height - height) / 2)
+        width: Math.min(520, window.width - 32)
+        height: Math.min(540, window.height - 32)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        background: Rectangle {
+            color: "#101722"
+            radius: 18
+            border.width: 1
+            border.color: "#285642"
+        }
+
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 10
+
+            Text {
+                Layout.fillWidth: true
+                text: "أجهزة الاستراحة المتصلة"
+                color: "#F1F6FC"
+                font.pixelSize: 17
+                font.bold: true
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "تظهر هنا الهواتف التي فتحت تطبيق CN PlayHub WiFi Receiver فقط، مع الفلاشات. أجهزة ADB تبقى في قائمتها المستقلة."
+                color: "#8493A8"
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+            }
+
+            ListView {
+                id: breakDeviceList
+                objectName: "breakDeviceList"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 160
+                clip: true
+                spacing: 7
+                model: window.breakDevices
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                    width: 8
+                }
+                delegate: Item {
+                    width: breakDeviceList.width
+                    height: 64
+                    CheckBox {
+                        id: breakDeviceCheck
+                        anchors.fill: parent
+                        leftPadding: 38
+                        rightPadding: 12
+                        topPadding: 5
+                        bottomPadding: 5
+                        spacing: 7
+                        clip: true
+                        text: String(modelData.name || modelData.model || modelData.serial || "جهاز")
+                        checked: window.selectedBreakSerials.indexOf(String(modelData.serial || "")) !== -1
+                        enabled: !Boolean(modelData.busy) || checked
+                        indicator: Rectangle {
+                            implicitWidth: 21
+                            implicitHeight: 21
+                            x: 8
+                            y: (breakDeviceCheck.height - height) / 2
+                            radius: 6
+                            color: breakDeviceCheck.checked ? "#42D995" : "#0B121C"
+                            border.width: 1
+                            border.color: breakDeviceCheck.checked ? "#42D995" : "#61758D"
+                            Text {
+                                anchors.centerIn: parent
+                                visible: breakDeviceCheck.checked
+                                text: "✓"
+                                color: "#06131B"
+                                font.pixelSize: 14
+                                font.bold: true
+                            }
+                        }
+                        contentItem: Column {
+                            anchors.fill: parent
+                            anchors.rightMargin: 8
+                            spacing: 2
+                            Text {
+                                width: parent.width
+                                height: 22
+                                text: breakDeviceCheck.text
+                                color: breakDeviceCheck.checked ? "#FFFFFF" : "#DCE6F2"
+                                font.pixelSize: 13
+                                font.bold: breakDeviceCheck.checked
+                                elide: Text.ElideRight
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            Text {
+                                width: parent.width
+                                height: 16
+                                text: modelData.type === "wifi_receiver"
+                                      ? String(modelData.ip || "") + ":" + String(modelData.port || "")
+                                        + " • Android " + String(modelData.android_sdk || "?")
+                                        + " • Receiver " + String(modelData.version || "?")
+                                      : "USB • " + String(modelData.drive || modelData.root || "")
+                                color: modelData.type === "wifi_receiver" ? "#70D8A6" : "#8EA6BC"
+                                font.pixelSize: 9
+                                elide: Text.ElideRight
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                        background: Rectangle {
+                            radius: 11
+                            color: breakDeviceCheck.checked ? "#15372F"
+                                   : breakDeviceCheck.hovered ? "#1A2938" : "#121C29"
+                            border.width: 1
+                            border.color: breakDeviceCheck.checked ? "#42D995" : "#293B50"
+                        }
+                        onClicked: {
+                            var selected = window.selectedBreakSerials.slice()
+                            var serial = String(modelData.serial || "")
+                            var index = selected.indexOf(serial)
+                            if (checked && index === -1)
+                                selected.push(serial)
+                            else if (!checked && index !== -1)
+                                selected.splice(index, 1)
+                            if (appController)
+                                appController.setBreakTargetSelection(selected)
+                            window.selectedBreakSerials = appController
+                                    ? appController.getBreakTargetSelection() : selected
+                            window.updateBreakDeviceStatus()
+                        }
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: window.breakDevices.length === 0
+                text: "لا توجد هواتف تشغّل تطبيق الاستقبال حاليًا. افتح CN PlayHub WiFi Receiver على الهاتف."
+                color: "#D7B06E"
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Button {
+                    Layout.preferredWidth: 86
+                    text: "تحديث"
+                    onClicked: {
+                        if (appController && appController.refreshBreakDevices)
+                            window.breakDevices = appController.refreshBreakDevices()
+                        window.updateBreakDeviceStatus()
+                    }
+                }
+                Button {
+                    Layout.preferredWidth: 86
+                    text: "تحديد الكل"
+                    onClicked: {
+                        var selected = []
+                        for (var i = 0; i < window.breakDevices.length; ++i) {
+                            var row = window.breakDevices[i]
+                            if (!Boolean(row.busy))
+                                selected.push(String(row.serial || ""))
+                        }
+                        if (appController)
+                            appController.setBreakTargetSelection(selected)
+                        window.selectedBreakSerials = appController
+                                ? appController.getBreakTargetSelection() : selected
+                        window.updateBreakDeviceStatus()
+                    }
+                }
+                Button {
+                    Layout.preferredWidth: 82
+                    text: "مسح الكل"
+                    onClicked: {
+                        if (appController)
+                            appController.setBreakTargetSelection([])
+                        window.selectedBreakSerials = []
+                        window.updateBreakDeviceStatus()
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                Button {
+                    Layout.preferredWidth: 76
+                    text: "إغلاق"
+                    onClicked: breakDevicePopup.close()
                 }
             }
         }
