@@ -1885,10 +1885,24 @@ def test_busy_phone_can_be_deselected_without_interrupting_transfer():
     assert not controller._active_operations["SERIAL_A"].get("completed", False)
     assert next(row for row in device_models[-1] if row["serial"] == "SERIAL_A")["busy"] is True
 
+    # A device discovery refresh must not resurrect an unchecked busy phone
+    # through the legacy single-device fallback.
+    controller._apply_adb_devices(DEVICES)
+    assert controller.selected_devices == []
+    assert controller.selected_device == ""
+    busy_a = next(row for row in device_models[-1] if row["serial"] == "SERIAL_A")
+    assert busy_a["busy"] is True
+    assert busy_a["selected"] is False
+
     # An idle second phone can be selected and used while the first copy runs.
     controller.setADBDeviceSelection(["SERIAL_B"])
+    controller._apply_adb_devices(DEVICES)
     assert controller.selected_devices == ["SERIAL_B"]
     assert controller.selected_device == "SERIAL_B"
+    refreshed = {row["serial"]: row for row in device_models[-1]}
+    assert refreshed["SERIAL_A"]["busy"] is True
+    assert refreshed["SERIAL_A"]["selected"] is False
+    assert refreshed["SERIAL_B"]["selected"] is True
     assert not controller._active_operations["SERIAL_A"].get("completed", False)
 
     controller._start_operation(
