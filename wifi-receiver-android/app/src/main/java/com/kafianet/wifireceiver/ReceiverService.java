@@ -139,11 +139,13 @@ public final class ReceiverService extends Service {
 
         Thread worker = new Thread(this::runServer, "CNPH-Receiver-Server");
         worker.setDaemon(true);
+        receiverWorker = worker;
         worker.start();
     }
 
     private synchronized void stopReceiver() {
         running = false;
+        receiverWorker = null;
         ServerSocket local = serverSocket;
         serverSocket = null;
         if (local != null) {
@@ -293,11 +295,14 @@ public final class ReceiverService extends Service {
                     ).trim();
                     if (!command.startsWith("CNPH/1 ")) continue;
                     String value = command.substring("CNPH/1 ".length()).trim();
-                    if ("START".equals(value) || "HEARTBEAT".equals(value)) {
+                    if ("START".equals(value)) {
                         lastDesktopHeartbeatMs = SystemClock.elapsedRealtime();
-                        // A fresh desktop heartbeat wins over an older deferred STOP.
                         stopWhenIdle = false;
                         if (!running) startReceiver();
+                    } else if ("HEARTBEAT".equals(value)) {
+                        if (!stopWhenIdle && !serviceStopping) {
+                            lastDesktopHeartbeatMs = SystemClock.elapsedRealtime();
+                        }
                     } else if ("STOP".equals(value)) {
                         lastDesktopHeartbeatMs = 0L;
                         requestStopReceiverWhenIdle();
@@ -318,15 +323,23 @@ public final class ReceiverService extends Service {
                 updateNotification("قناة تحكم Wi-Fi غير متاحة: " + error.getMessage());
             }
         } finally {
-            controlSocket = null;
-            controlRunning = false;
+            boolean ownsWorker;
+            synchronized (this) {
+                ownsWorker = controlWorker == Thread.currentThread();
+                if (ownsWorker) {
+                    controlSocket = null;
+                    controlRunning = false;
+                    controlWorker = null;
+                }
+            }
             if (local != null) local.close();
-            unregisterControlNsd();
+            if (ownsWorker) unregisterControlNsd();
         }
     }
 
     private synchronized void stopControlListener() {
         controlRunning = false;
+        controlWorker = null;
         DatagramSocket local = controlSocket;
         controlSocket = null;
         if (local != null) local.close();
@@ -339,19 +352,27 @@ public final class ReceiverService extends Service {
             local = new ServerSocket();
             local.setReuseAddress(true);
             local.bind(new java.net.InetSocketAddress(PORT), 12);
-            serverSocket = local;
-            if (!running) {
-                local.close();
-                return;
+            synchronized (this) {
+                if (!running || receiverWorker != Thread.currentThread() || serviceStopping) {
+                    local.close();
+                    return;
+                }
+                serverSocket = local;
             }
 
             registerNsd();
+            synchronized (this) {
+                if (!running || receiverWorker != Thread.currentThread() || serviceStopping) {
+                    unregisterNsd();
+                    local.close();
+                    return;
+                }
+            }
             String ip = getLanAddress();
             String ready = "جاهز لاستقبال الملفات";
             updateState(true, ready, ip);
-            updateNotification(ready);
 
-            while (running) {
+            while (running && receiverWorker == Thread.currentThread()) {
                 Socket client = local.accept();
                 client.setSoTimeout(300000);
                 synchronized (transferLock) {
@@ -365,21 +386,32 @@ public final class ReceiverService extends Service {
                 }
             }
         } catch (IOException error) {
-            if (running && !stopWhenIdle) {
+            boolean ownsWorker;
+            synchronized (this) {
+                ownsWorker = receiverWorker == Thread.currentThread();
+            }
+            if (ownsWorker && running && !stopWhenIdle) {
                 running = false;
                 String detail = "تعذر فتح المنفذ " + PORT + ": " + error.getMessage();
                 updateState(false, detail, "");
                 updateNotification(detail);
-            } else if (stopWhenIdle) {
+            } else if (ownsWorker && stopWhenIdle) {
                 running = false;
             }
         } finally {
-            serverSocket = null;
+            boolean ownsWorker;
+            synchronized (this) {
+                ownsWorker = receiverWorker == Thread.currentThread();
+                if (ownsWorker) {
+                    serverSocket = null;
+                    receiverWorker = null;
+                }
+            }
             if (local != null) {
                 try { local.close(); } catch (IOException ignored) { }
             }
-            unregisterNsd();
-            if (stopWhenIdle) {
+            if (ownsWorker) unregisterNsd();
+            if (ownsWorker && stopWhenIdle) {
                 updateState(false, "في انتظار تشغيل CN PlayHub", "");
             }
         }
@@ -1047,7 +1079,7 @@ public final class ReceiverService extends Service {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
                 "CN PlayHub WiFi Receiver", NotificationManager.IMPORTANCE_LOW);
-        channel.setDescription("إشعار دائم أثناء تشغيل استقبال الملفات");
+        channel.setDescription("يظهر الإشعار أثناء نقل الملفات فقط");
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager != null) manager.createNotificationChannel(channel);
     }
@@ -1057,6 +1089,7 @@ public final class ReceiverService extends Service {
     }
 
     private void updateNotification(String status, int percent) {
+        if (!foregroundActive && !fallbackNotificationActive) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager != null) {
             manager.notify(NOTIFICATION_ID, createNotification(status, percent));
@@ -1092,14 +1125,18 @@ public final class ReceiverService extends Service {
 
     @Override
     public void onDestroy() {
+        serviceStopping = true;
         stopReceiver();
         stopControlListener();
         synchronized (transferLock) {
             activeTransfers.clear();
+            activeHttpClients = 0;
             if (transferWakeLock != null && transferWakeLock.isHeld()) {
                 try { transferWakeLock.release(); } catch (RuntimeException ignored) { }
             }
         }
+        clearPersistedTransferState();
+        removeTransferNotification();
         clients.shutdownNow();
         super.onDestroy();
     }
