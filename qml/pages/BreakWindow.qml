@@ -11,6 +11,7 @@ Item {
     property var selectedFilePaths: []
     property var selectedFolderPaths: []
     property string folderName: ""
+    property bool folderNameCustomized: false
     property string statusText: "اسحب الملفات أو المجلدات وأفلتها في مساحة الاستقبال."
     property var selectedSerials: []
     property var devices: []
@@ -119,6 +120,23 @@ Item {
         return pieces.length > 0 ? pieces[pieces.length - 1] : String(path || "")
     }
 
+    function inferredLooseFileFolderName(paths) {
+        if (!appController || !paths || paths.length === 0)
+            return ""
+        var names = []
+        for (var i = 0; i < paths.length; ++i) {
+            var name = String(appController.suggestBreakFolderName(paths[i]) || "").trim()
+            if (name.length > 0 && names.indexOf(name.toLowerCase()) === -1)
+                names.push(name.toLowerCase())
+            if (names.length > 1)
+                return ""
+        }
+        if (names.length === 0)
+            return ""
+        // Return the original spelling for the single distinct inferred name.
+        return String(appController.suggestBreakFolderName(paths[0]) || "")
+    }
+
     function acceptDroppedUrls(urls) {
         if (!appController || !urls || urls.length === 0)
             return
@@ -127,7 +145,6 @@ Item {
         for (var i = 0; i < urls.length; ++i)
             dropped.push(String(urls[i]))
 
-        var previousFileCount = root.selectedFilePaths.length
         var inspected = appController.inspectBreakMediaDropAccumulated(
             dropped, root.selectedPaths
         )
@@ -151,13 +168,10 @@ Item {
             names.push("وغيرها " + (inspected.paths.length - visibleNameCount))
         root.sourcePath = inspected.paths.length + " عناصر: " + names.join("، ")
 
-        // Choose the loose-file destination once. Later drops must not overwrite
-        // a name the user has already reviewed or edited.
-        if (root.selectedFilePaths.length > 0 && previousFileCount === 0) {
-            root.folderName = root.selectedFilePaths.length === 1
-                ? String(appController.suggestBreakFolderName(root.selectedFilePaths[0]) || "")
-                : "ملفات مختارة"
-        }
+        // Unless the user explicitly entered one shared destination, infer
+        // the destination from every loose file's own source folder.
+        if (root.selectedFilePaths.length > 0 && !root.folderNameCustomized)
+            root.folderName = root.inferredLooseFileFolderName(root.selectedFilePaths)
 
         var addedCount = Number(inspected.addedCount || 0)
         if (addedCount === 0) {
@@ -177,8 +191,11 @@ Item {
             details.push(root.selectedFilePaths.length + " ملفات")
         root.statusText = "تمت إضافة " + addedCount + " عناصر. الإجمالي: "
             + inspected.paths.length + " (" + details.join(" و") + ")."
-        if (root.selectedFilePaths.length > 0)
-            root.statusText += " مجلد الملفات: " + root.folderName + "."
+        if (root.selectedFilePaths.length > 0) {
+            root.statusText += root.folderName.trim().length > 0
+                ? " مجلد الملفات: " + root.folderName + "."
+                : " سيُحفظ كل ملف داخل مجلد مصدره تلقائياً."
+        }
         if (Number(inspected.duplicateCount || 0) > 0)
             root.statusText += " تم تجاهل " + inspected.duplicateCount + " عناصر مكررة."
         if (Number(inspected.rejectedCount || 0) > 0)
@@ -213,13 +230,12 @@ Item {
             names.push("وغيرها " + (inspected.paths.length - visibleCount))
         root.sourcePath = inspected.paths.length + " عناصر: " + names.join("، ")
         if (root.selectedFilePaths.length > 0) {
-            root.folderName = keepFolderName.trim().length > 0
+            root.folderName = root.folderNameCustomized
                 ? keepFolderName
-                : (root.selectedFilePaths.length === 1
-                   ? String(appController.suggestBreakFolderName(root.selectedFilePaths[0]) || "")
-                   : "ملفات مختارة")
+                : root.inferredLooseFileFolderName(root.selectedFilePaths)
         } else {
             root.folderName = ""
+            root.folderNameCustomized = false
         }
         root.statusText = String(message || (
             "القائمة تحتوي الآن على " + inspected.paths.length + " عناصر."
@@ -244,6 +260,7 @@ Item {
         root.selectedFolderPaths = []
         root.sourcePath = ""
         root.folderName = ""
+        root.folderNameCustomized = false
         root.statusText = previousCount > 0
             ? "تم مسح القائمة وإلغاء تحديد جميع العناصر (" + previousCount + "). النسخ الذي بدأ سابقًا لا يتأثر."
             : "قائمة الاستراحة فارغة."
@@ -855,9 +872,9 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: root.selectedFolderPaths.length > 0
-                              ? "سيُحفظ كل مجلد باسمه الأصلي داخل كافية نت أو CN PlayHub في الفلاشة"
-                              : "اسم المجلد الذي ستوضع بداخله الملفات المنفردة"
+                        text: root.selectedFilePaths.length > 0
+                              ? "اسم موحّد اختياري؛ اتركه فارغاً ليُحفظ كل ملف حسب مجلد مصدره"
+                              : "سيُحفظ كل مجلد باسمه الأصلي داخل كافية نت أو CN PlayHub في الفلاشة"
                         color: "#9AA9BC"
                         font.pixelSize: 10
                     }
@@ -868,13 +885,16 @@ Item {
                         Layout.preferredHeight: 38
                         visible: root.selectedFilePaths.length > 0
                         text: root.folderName
-                        placeholderText: "اسم مجلد الملفات"
+                        placeholderText: "اتركه فارغاً للحفظ حسب مجلد المصدر"
                         selectByMouse: true
                         color: "#FFFFFF"
                         selectionColor: "#187F70"
                         selectedTextColor: "#FFFFFF"
                         font.pixelSize: 11
-                        onTextEdited: root.folderName = text
+                        onTextEdited: {
+                            root.folderName = text
+                            root.folderNameCustomized = text.trim().length > 0
+                        }
                         background: Rectangle {
                             radius: 8
                             color: "#090F17"
@@ -957,8 +977,6 @@ Item {
                             text: "بدء النسخ إلى الأجهزة المحددة"
                             enabled: Boolean(appController)
                                      && root.selectedPaths.length > 0
-                                     && (root.selectedFilePaths.length === 0
-                                         || root.folderName.trim().length > 0)
                                      && root.selectedTargetRows().length > 0
                             onClicked: {
                                 if (!appController)
