@@ -35,7 +35,9 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URLDecoder;
 import java.util.Enumeration;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -65,6 +67,9 @@ public final class ReceiverService extends Service {
     private volatile boolean running;
     private volatile boolean controlRunning;
     private volatile boolean stopWhenIdle;
+    private volatile boolean foregroundActive;
+    private volatile boolean serviceStopping;
+    private int activeHttpClients;
     private volatile ServerSocket serverSocket;
     private volatile DatagramSocket controlSocket;
     private volatile Thread controlWorker;
@@ -99,41 +104,36 @@ public final class ReceiverService extends Service {
     public void onCreate() {
         super.onCreate();
         createNotificationChannel();
+        resetStaleTransferState();
+        removeTransferNotification();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_CONTROL_START : intent.getAction();
-        startForeground(NOTIFICATION_ID, createNotification("في انتظار تشغيل CN PlayHub"));
 
-        if (ACTION_SERVICE_STOP.equals(action)) {
-            stopReceiver();
-            stopControlListener();
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf(startId);
+        if (ACTION_SERVICE_STOP.equals(action) || ACTION_STOP.equals(action)) {
+            requestStopReceiverWhenIdle();
             return START_NOT_STICKY;
         }
-        if (ACTION_STOP.equals(action)) {
-            requestStopReceiverWhenIdle();
-            startControlListener();
-            return START_STICKY;
-        }
 
+        if (serviceStopping) return START_NOT_STICKY;
         startControlListener();
         if (ACTION_START.equals(action)) {
             // Backward compatibility for explicit/manual start commands.
             lastDesktopHeartbeatMs = SystemClock.elapsedRealtime();
             startReceiver();
         }
-        return START_STICKY;
+        // The idle control listener is deliberately a normal started service.
+        // Promote to foreground only while an actual upload is active.
+        return START_NOT_STICKY;
     }
 
     private synchronized void startReceiver() {
-        if (running) return;
+        if (serviceStopping || running) return;
         stopWhenIdle = false;
         running = true;
         updateState(true, "جاري فتح منفذ استقبال الملفات", "");
-        updateNotification("تم تشغيل الاستقبال من CN PlayHub");
 
         Thread worker = new Thread(this::runServer, "CNPH-Receiver-Server");
         worker.setDaemon(true);
@@ -142,7 +142,6 @@ public final class ReceiverService extends Service {
 
     private synchronized void stopReceiver() {
         running = false;
-        stopWhenIdle = false;
         ServerSocket local = serverSocket;
         serverSocket = null;
         if (local != null) {
@@ -150,26 +149,19 @@ public final class ReceiverService extends Service {
         }
         unregisterNsd();
         updateState(false, "في انتظار تشغيل CN PlayHub", "");
-        updateNotification("في انتظار تشغيل CN PlayHub");
     }
 
     private void requestStopReceiverWhenIdle() {
-        boolean hasActiveTransfers;
-        synchronized (transferLock) {
-            hasActiveTransfers = !activeTransfers.isEmpty();
-        }
-        if (!hasActiveTransfers) {
-            stopReceiver();
-            return;
-        }
-
         stopWhenIdle = true;
-        ServerSocket local = serverSocket;
-        serverSocket = null;
-        if (local != null) {
-            try { local.close(); } catch (IOException ignored) { }
+        stopReceiver();
+
+        boolean noActiveClients;
+        synchronized (transferLock) {
+            noActiveClients = activeHttpClients == 0;
         }
-        updateNotification("جارٍ إنهاء الملف الجاري ثم إغلاق منفذ الاستقبال");
+        if (noActiveClients) {
+            finishPendingTransfersAfterDesktopStop();
+        }
     }
 
     private synchronized void startControlListener() {
@@ -263,7 +255,15 @@ public final class ReceiverService extends Service {
             while (running) {
                 Socket client = local.accept();
                 client.setSoTimeout(300000);
-                clients.execute(() -> handleClient(client));
+                synchronized (transferLock) {
+                    activeHttpClients++;
+                }
+                try {
+                    clients.execute(() -> handleClient(client));
+                } catch (RuntimeException rejected) {
+                    try { client.close(); } catch (IOException ignored) { }
+                    onHttpClientFinished();
+                }
             }
         } catch (IOException error) {
             if (running && !stopWhenIdle) {
@@ -282,7 +282,6 @@ public final class ReceiverService extends Service {
             unregisterNsd();
             if (stopWhenIdle) {
                 updateState(false, "في انتظار تشغيل CN PlayHub", "");
-                updateNotification("في انتظار تشغيل CN PlayHub");
             }
         }
     }
@@ -390,6 +389,7 @@ public final class ReceiverService extends Service {
     private void beginTransfer(
             String id, String name, String folder, String subfolder,
             long totalBytes, long completedBytes, int fileIndex, int fileCount) {
+        startForegroundForTransfer();
         synchronized (transferLock) {
             TransferProgress progress = activeTransfers.get(id);
             if (progress == null) {
@@ -481,17 +481,11 @@ public final class ReceiverService extends Service {
                 try { transferWakeLock.release(); } catch (RuntimeException ignored) { }
             }
         }
-        android.content.SharedPreferences.Editor edit =
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit();
-        edit.putBoolean("transfer_active", !allIdle);
-        edit.putInt("transfer_percent", percent);
-        edit.putString("transfer_file", progress.name == null ? "" : progress.name);
-        edit.putLong("transfer_received", received);
-        edit.putLong("transfer_total", progress.totalBytes);
-        edit.putInt("transfer_file_index", progress.fileIndex);
-        edit.putInt("transfer_file_count", progress.fileCount);
-        edit.putString("transfer_result", success ? "اكتمل الاستقبال" : "توقف الاستقبال");
-        edit.apply();
+
+        if (allIdle) {
+            clearPersistedTransferState();
+            removeTransferNotification();
+        }
 
         Intent event = new Intent(ACTION_TRANSFER_FINISHED);
         event.setPackage(getPackageName());
@@ -500,13 +494,9 @@ public final class ReceiverService extends Service {
         event.putExtra("detail", detail == null ? "" : detail);
         event.putExtra("percent", percent);
         sendBroadcast(event);
-        if (allIdle) {
-            updateNotification(success ? "اكتمل استقبال الملفات" : "توقف استقبال الملفات");
-            if (stopWhenIdle) {
-                running = false;
-                updateState(false, "في انتظار تشغيل CN PlayHub", "");
-                updateNotification("في انتظار تشغيل CN PlayHub");
-            }
+
+        if (allIdle && stopWhenIdle) {
+            shutdownAfterDesktopStop();
         }
     }
 
@@ -655,6 +645,8 @@ public final class ReceiverService extends Service {
                 } catch (Exception ignored) {
                 }
             }
+        } finally {
+            onHttpClientFinished();
         }
     }
 
