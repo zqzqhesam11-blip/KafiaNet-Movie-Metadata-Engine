@@ -44,7 +44,7 @@ class ReceiverHandler(BaseHTTPRequestHandler):
             "android_sdk": 31,
             "port": self.server.server_port,
             "mdns": "_cnphrx._tcp.",
-            "version": "0.4.0",
+            "version": "0.5.0",
             "destination": "/storage/emulated/0/كافية نت",
             "storage_ready": bool(self.storage_ready),
             "auth_required": False,
