@@ -226,6 +226,7 @@ public final class ReceiverService extends Service {
             }
         } finally {
             controlSocket = null;
+            controlRunning = false;
             if (local != null) local.close();
             unregisterControlNsd();
         }
@@ -246,6 +247,10 @@ public final class ReceiverService extends Service {
             local.setReuseAddress(true);
             local.bind(new java.net.InetSocketAddress(PORT), 12);
             serverSocket = local;
+            if (!running) {
+                local.close();
+                return;
+            }
 
             registerNsd();
             String ip = getLanAddress();
@@ -317,7 +322,7 @@ public final class ReceiverService extends Service {
         NsdManager manager = nsdManager;
         NsdManager.RegistrationListener listener = registrationListener;
         registrationListener = null;
-        if (manager != null && listener != null && nsdRegistered) {
+        if (manager != null && listener != null) {
             try { manager.unregisterService(listener); } catch (RuntimeException ignored) { }
         }
         nsdRegistered = false;
@@ -622,12 +627,11 @@ public final class ReceiverService extends Service {
                 event.putExtra("bytes", copied);
                 sendBroadcast(event);
 
+                publishTransferProgress(transferId, copied, true);
                 boolean isLastFile = fileIndex >= fileCount;
                 if (isLastFile) {
                     finishTransfer(transferId, true, "");
                     transferFinished = true;
-                } else {
-                    publishTransferProgress(transferId, copied, true);
                 }
                 return;
             }
