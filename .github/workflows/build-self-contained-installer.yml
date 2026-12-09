@@ -17,6 +17,7 @@ on:
       - feature/ios-vlc-nplayer-transfer-20261207
       - fix/red-dead-repeat-install-handles-20261208
       - feature/break-window-wifi-receiver-smart-folder-20261208
+      - fix/wifi-receiver-apk-download-server-20261209
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
