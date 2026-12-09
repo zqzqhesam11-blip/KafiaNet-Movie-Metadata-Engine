@@ -188,6 +188,7 @@ class WifiReceiverApkDownloadServer:
                 (self.host, self.port),
                 self._handler_for(self.apk_path),
             )
+            self.port = int(server.server_address[1])
             server.timeout = 0.25
             server.daemon_threads = True
             self._stop_event.clear()
