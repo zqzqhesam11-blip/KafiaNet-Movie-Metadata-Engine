@@ -218,7 +218,20 @@ jobs:
           if ($permissions -match 'ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|RECEIVE_BOOT_COMPLETED') {
             throw "Standalone receiver unexpectedly requests location or boot-start permissions: $permissions"
           }
+          $supportDir = 'build\android_support'
+          New-Item -ItemType Directory -Force -Path $supportDir | Out-Null
+          $receiverSupportApk = Join-Path $supportDir 'CNPlayHubWiFiReceiver.apk'
+          Copy-Item -LiteralPath $receiverApk -Destination $receiverSupportApk -Force
+          $sourceHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $receiverApk).Hash
+          $supportHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $receiverSupportApk).Hash
+          if ($sourceHash -ne $supportHash) {
+            throw 'Bundled Wi-Fi Receiver APK does not match the validated standalone build.'
+          }
+          if ((Get-Item -LiteralPath $receiverSupportApk).Length -lt 20000) {
+            throw 'Bundled Wi-Fi Receiver APK is unexpectedly small.'
+          }
           Get-FileHash -Algorithm SHA256 -LiteralPath $receiverApk | Format-List
+          Write-Host 'Standalone Wi-Fi Receiver copied into build/android_support.' -ForegroundColor Green
 
       - name: Download official Google Android SDK Platform-Tools
         shell: pwsh
@@ -579,17 +592,25 @@ jobs:
           Write-Host 'NO EXTERNAL PYTHON RUNTIME PATH REQUIRED' -ForegroundColor Green
           Write-Host ("EXE SHA256: {0}" -f (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)
           $androidSupport = Join-Path $bundleDir '_internal\android_support'
-          foreach ($supportFile in @('Shizuku.apk', 'CNPlayHubShizukuBridge.apk')) {
+          foreach ($supportFile in @('Shizuku.apk', 'CNPlayHubShizukuBridge.apk', 'CNPlayHubWiFiReceiver.apk')) {
             $supportPath = Join-Path $androidSupport $supportFile
             if (-not (Test-Path -LiteralPath $supportPath -PathType Leaf)) {
               throw "Bundled Android support file is missing: $supportFile"
             }
-            $minimumSize = if ($supportFile -eq 'Shizuku.apk') { 1000000 } else { 10000 }
+            $minimumSize = switch ($supportFile) {
+              'Shizuku.apk' { 1000000 }
+              'CNPlayHubShizukuBridge.apk' { 10000 }
+              'CNPlayHubWiFiReceiver.apk' { 20000 }
+            }
             if ((Get-Item -LiteralPath $supportPath).Length -lt $minimumSize) {
               throw "Bundled Android support file looks incomplete: $supportFile"
             }
           }
-          Write-Host 'Verified bundled official Shizuku APK and unified KafiaNet assistant APK.' -ForegroundColor Green
+          $bundledReceiverBadging = (& $aapt dump badging (Join-Path $androidSupport 'CNPlayHubWiFiReceiver.apk') | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $bundledReceiverBadging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='5' versionName='0.5.0'") {
+            throw "Bundled CN PlayHub Wi-Fi Receiver identity/version mismatch: $bundledReceiverBadging"
+          }
+          Write-Host 'Verified Shizuku, unified assistant, and CN PlayHub Wi-Fi Receiver APKs inside _internal/android_support.' -ForegroundColor Green
           Write-Host 'STATIC BUNDLE CHECK: PASS' -ForegroundColor Green
 
       - name: Run frozen Qt startup smoke test
