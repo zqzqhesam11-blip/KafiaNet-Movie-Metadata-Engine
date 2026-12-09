@@ -7,11 +7,17 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+import sys
+
+# Running this file directly sets sys.path[0] to validation/, not the repo root.
+# Add the project root before importing the application package.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from engine.wifi_receiver_transfer import upload_receiver_file
 from engine.wifi_receiver_discovery import SERVICE_TYPE, WifiReceiverDiscovery
 
-ROOT = Path(__file__).resolve().parents[1]
 RECEIVER_SOURCE = ROOT / "wifi-receiver-android" / "app" / "src" / "main" / "java" / "com" / "kafianet" / "wifireceiver" / "ReceiverService.java"
 MANIFEST_SOURCE = ROOT / "wifi-receiver-android" / "app" / "src" / "main" / "AndroidManifest.xml"
 
