@@ -44,7 +44,7 @@ class ReceiverHandler(BaseHTTPRequestHandler):
             "android_sdk": 31,
             "port": self.server.server_port,
             "mdns": "_cnphrx._tcp.",
-            "version": "0.5.0",
+            "version": "0.6.0",
             "destination": "/storage/emulated/0/كافية نت",
             "storage_ready": bool(self.storage_ready),
             "auth_required": False,
@@ -304,6 +304,29 @@ def main():
     assert "ACTION_CONTROL_START" in activity_source
     assert "stopReceiverService" not in activity_source
     assert "تقدم نقل الملفات" in activity_source
+
+    # Idle control discovery has no persistent foreground notification. The
+    # service is promoted only for an actual upload, then removes its
+    # foreground notification and all saved progress when the final upload ends.
+    on_start_command = receiver_source.split("public int onStartCommand", 1)[1].split(
+        "private synchronized void startReceiver", 1
+    )[0]
+    assert "startForeground(" not in on_start_command
+    assert "return START_NOT_STICKY;" in on_start_command
+    assert "startForegroundForTransfer();" in receiver_source
+    assert "stopForeground(STOP_FOREGROUND_REMOVE)" in receiver_source
+    assert "removeTransferNotification();" in receiver_source
+    assert "resetStaleTransferState();" in receiver_source
+    assert "clearPersistedTransferState();" in receiver_source
+    assert "private void onHttpClientFinished()" in receiver_source
+    assert "private void finishPendingTransfersAfterDesktopStop()" in receiver_source
+    assert "activeHttpClients" in receiver_source
+    assert "START_STICKY" not in receiver_source
+
+    # Starting the idle control listener from a visible Activity must not
+    # create a foreground notification before a file is being copied.
+    assert "startService(intent);" in activity_source
+    assert "startForegroundService(intent)" not in activity_source
     assert "يبدأ الاستقبال تلقائيًا بمجرد فتح واجهة التطبيق" not in activity_source
 
     # The control channel sends a bounded wake/stop command without requiring
