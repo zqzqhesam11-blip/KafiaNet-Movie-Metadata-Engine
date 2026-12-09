@@ -95,8 +95,8 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
-        // The foreground ReceiverService owns networking and active uploads.
-        // Leaving or swiping away this Activity must never interrupt a transfer.
+        // ReceiverService owns networking. It is foreground only during an
+        // active upload, so leaving this Activity does not create an idle banner.
         super.onStop();
     }
 
