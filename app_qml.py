@@ -361,6 +361,7 @@ from engine.wireless_pairing import (
 )
 from engine.iphone_transfer import IPhoneTransferService
 from engine.wifi_receiver_discovery import WifiReceiverDiscovery
+from engine.wifi_receiver_apk_server import WifiReceiverApkDownloadServer
 from engine.wifi_receiver_transfer import WifiReceiverTransferCancelled, upload_receiver_file
 
 
@@ -451,6 +452,10 @@ def build_mt_manager_apk_path():
 
 def build_shizuku_apk_path():
     return BASE_DIR / "android_support" / "Shizuku.apk"
+
+
+def build_wifi_receiver_apk_path():
+    return BASE_DIR / "android_support" / "CNPlayHubWiFiReceiver.apk"
 
 
 def build_shizuku_helper_apk_path():
@@ -808,6 +813,12 @@ class AppController(QObject):
             application.aboutToQuit.connect(self.iphone_transfer_service.stop)
         self.wifi_receiver_discovery = WifiReceiverDiscovery(self)
         self.wifi_receiver_discovery.devicesChanged.connect(self._apply_wifi_receiver_devices)
+        self.wifi_receiver_apk_download_server = WifiReceiverApkDownloadServer(
+            build_wifi_receiver_apk_path(),
+            port=8765,
+        )
+        if application is not None:
+            application.aboutToQuit.connect(self.wifi_receiver_apk_download_server.stop)
         self.wifiReceiverProgressChanged.connect(self._on_wifi_receiver_progress)
         self.wifiReceiverFinished.connect(self._on_wifi_receiver_finished)
         if application is not None:
@@ -940,6 +951,14 @@ class AppController(QObject):
         self._adb_discovery_lock = threading.Lock()
         self._adb_discovery_thread = None
         self.adbDiscoveryCompleted.connect(self._apply_adb_devices)
+        try:
+            apk_download_urls = self.wifi_receiver_apk_download_server.start()
+            print(
+                "WIFI RECEIVER APK DOWNLOAD SERVER STARTED:",
+                " | ".join(apk_download_urls) or "No private IPv4 address was detected.",
+            )
+        except OSError as exc:
+            print("WIFI RECEIVER APK DOWNLOAD SERVER START FAILED:", repr(exc))
         self.wifi_receiver_discovery.start()
         print("CONTROLLER READY")
         print("SOURCE:", self.source_root)
