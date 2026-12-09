@@ -208,7 +208,7 @@ jobs:
           }
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\aapt.exe'
           $badging = (& $aapt dump badging $receiverApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='4' versionName='0.4.0'") {
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='5' versionName='0.5.0'") {
             throw "Standalone WiFi Receiver package/version validation failed: $badging"
           }
           $permissions = (& $aapt dump permissions $receiverApk | Out-String)
