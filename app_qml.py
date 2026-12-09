@@ -1965,6 +1965,8 @@ class AppController(QObject):
                         self._format_wifi_transfer_eta(eta),
                     )
 
+                if item_index == 1:
+                    transfer_id = secrets.token_hex(16)
                 upload_receiver_file(
                     receiver.get("ip"),
                     receiver.get("port"),
@@ -1973,6 +1975,11 @@ class AppController(QObject):
                     subfolder,
                     cancel_event,
                     report_file_progress,
+                    transfer_id=transfer_id,
+                    transfer_total_bytes=total_bytes,
+                    transfer_completed_bytes=completed_bytes,
+                    transfer_file_index=item_index,
+                    transfer_file_count=total_items,
                 )
                 completed_bytes += file_size
                 elapsed = max(0.001, time.monotonic() - started_at)
