@@ -300,6 +300,7 @@ def main():
     assert 'ACTION_TRANSFER_PROGRESS' in receiver_source
     assert "SCREEN_DIM_WAKE_LOCK" in receiver_source
     assert "DESKTOP_LEASE_MS" in receiver_source
+    assert 'stopWhenIdle = false;' in receiver_source
     assert "ACTION_CONTROL_START" in activity_source
     assert "stopReceiverService" not in activity_source
     assert "تقدم نقل الملفات" in activity_source
