@@ -134,10 +134,10 @@ check(
     and 'String(rows[i].kind || "") === "break_copy"' in qml_source,
 )
 check(
-    "live progress remains hidden until real ADB progress is available",
+    "live progress remains hidden until actual transfer progress is available",
     "ProgressBar {" in qml_source
     and "Number(modelData.percent) >= 0" in qml_source
-    and "بانتظار تقدم ADB الفعلي" in qml_source,
+    and "بانتظار تقدم النقل الفعلي" in qml_source,
 )
 
 print("ELEVATED EXPLORER DROP SIMULATION: PASS")
