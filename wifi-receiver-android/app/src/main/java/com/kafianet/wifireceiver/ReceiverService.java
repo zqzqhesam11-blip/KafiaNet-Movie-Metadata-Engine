@@ -115,7 +115,11 @@ public final class ReceiverService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_CONTROL_START : intent.getAction();
 
-        if (ACTION_SERVICE_STOP.equals(action) || ACTION_STOP.equals(action)) {
+        if (ACTION_SERVICE_STOP.equals(action)) {
+            shutdownService();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_STOP.equals(action)) {
             requestStopReceiverWhenIdle();
             return START_NOT_STICKY;
         }
@@ -247,16 +251,28 @@ public final class ReceiverService extends Service {
             pendingIds = new ArrayList<>(activeTransfers.keySet());
         }
         if (pendingIds.isEmpty()) {
-            shutdownAfterDesktopStop();
+            finishDesktopSessionIdle();
             return;
         }
         for (String id : pendingIds) {
             finishTransfer(id, false, "أوقف الكمبيوتر جلسة الاستقبال قبل اكتمال المجموعة.");
         }
-        shutdownAfterDesktopStop();
+        finishDesktopSessionIdle();
     }
 
-    private synchronized void shutdownAfterDesktopStop() {
+    private synchronized void finishDesktopSessionIdle() {
+        if (serviceStopping) return;
+        stopWhenIdle = false;
+        lastDesktopHeartbeatMs = 0L;
+        stopReceiver();
+        clearPersistedTransferState();
+        removeTransferNotification();
+        updateState(false, "في انتظار تشغيل CN PlayHub", "");
+        // Keep only the lightweight UDP control channel so the next desktop
+        // session can wake the TCP upload listener without an idle notification.
+    }
+
+    private synchronized void shutdownService() {
         if (serviceStopping) return;
         serviceStopping = true;
         stopReceiver();
