@@ -1,10 +1,17 @@
 """Local HTTP behavior and lifecycle checks for the bundled Wi-Fi receiver APK server."""
 from __future__ import annotations
 
+import sys
 import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+# Running this file directly sets sys.path[0] to validation/, not the repo root.
+# Add the project root so the engine package can be imported consistently in CI.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from engine.wifi_receiver_apk_server import (
     DOWNLOAD_FILENAME,
@@ -14,7 +21,7 @@ from engine.wifi_receiver_apk_server import (
 
 
 def run():
-    payload = b"CN PlayHub Wi-Fi receiver APK fixture\x00\x01\x02"
+    payload = b"CN PlayHub Wi-Fi receiver APK fixture\\x00\\x01\\x02"
     with tempfile.TemporaryDirectory(prefix="cnph-wifi-apk-server-") as directory:
         apk_path = Path(directory) / DOWNLOAD_FILENAME
         apk_path.write_bytes(payload)
