@@ -108,6 +108,7 @@ public final class ReceiverService extends Service {
         createNotificationChannel();
         resetStaleTransferState();
         removeTransferNotification();
+        updateState(false, "في انتظار تشغيل CN PlayHub", "");
     }
 
     @Override
