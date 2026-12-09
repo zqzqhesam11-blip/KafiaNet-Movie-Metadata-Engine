@@ -1059,7 +1059,7 @@ jobs:
             }
           }
 
-          # Final pre-publication audit: exact four files, exact sizes and hashes.
+          # Final pre-publication audit: exact required files, exact sizes and hashes.
           $finalDraftRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/$releaseId"
           if ($LASTEXITCODE -ne 0) { throw 'Could not perform final draft release audit.' }
           $finalDraft = $finalDraftRaw | ConvertFrom-Json
@@ -1069,6 +1069,9 @@ jobs:
             'CN_PLAYHUB_Portable.zip',
             'CN_PLAYHUB_Portable_SHA256.txt'
           )
+          if ($isBreakWindowWifiFeatureBranch) {
+            $expectedNames += 'app-release.apk'
+          }
           $actualNames = @($finalDraft.assets | ForEach-Object { $_.name })
           if ($actualNames.Count -ne $expectedNames.Count) {
             throw "Draft Windows release has an unexpected asset count: $($actualNames.Count)"
@@ -1088,7 +1091,7 @@ jobs:
             if ($actualNames -notcontains $name) { throw "Final Windows release is missing: $name" }
           }
 
-          # Publish only after all four assets pass integrity verification.
+          # Publish only after every branch-required asset passes integrity verification.
           # make_latest=true directs GitHub's stable /releases/latest/download URL
           # to this exact fully verified release.
           gh api --silent --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/$releaseId" -F draft=false -F "prerelease=$prereleaseValue" -F "make_latest=$makeLatestValue"
