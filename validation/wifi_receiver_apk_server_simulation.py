@@ -21,7 +21,7 @@ from engine.wifi_receiver_apk_server import (
 
 
 def run():
-    payload = b"CN PlayHub Wi-Fi receiver APK fixture\\x00\\x01\\x02"
+    payload = b"CN PlayHub Wi-Fi receiver APK fixture\x00\x01\x02"
     with tempfile.TemporaryDirectory(prefix="cnph-wifi-apk-server-") as directory:
         apk_path = Path(directory) / DOWNLOAD_FILENAME
         apk_path.write_bytes(payload)
