@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.wifi_receiver_transfer import upload_receiver_file
-from engine.wifi_receiver_discovery import SERVICE_TYPE, WifiReceiverDiscovery
+from engine.wifi_receiver_discovery import CONTROL_SERVICE_TYPE, SERVICE_TYPE, WifiReceiverDiscovery
 
 RECEIVER_SOURCE = ROOT / "wifi-receiver-android" / "app" / "src" / "main" / "java" / "com" / "kafianet" / "wifireceiver" / "ReceiverService.java"
 MANIFEST_SOURCE = ROOT / "wifi-receiver-android" / "app" / "src" / "main" / "AndroidManifest.xml"
@@ -26,6 +26,7 @@ class ReceiverHandler(BaseHTTPRequestHandler):
     storage_root = None
     created_directories = []
     storage_ready = True
+    transfer_headers = []
 
     def log_message(self, format, *args):
         return
@@ -96,6 +97,16 @@ class ReceiverHandler(BaseHTTPRequestHandler):
                 candidate = directory / f"{base} ({index}){suffix}"
                 index += 1
 
+        self.transfer_headers.append({
+            key: self.headers.get(key)
+            for key in (
+                "X-CNPH-Transfer-Id",
+                "X-CNPH-Transfer-Total-Bytes",
+                "X-CNPH-Transfer-Completed-Bytes",
+                "X-CNPH-Transfer-File-Index",
+                "X-CNPH-Transfer-File-Count",
+            )
+        })
         length = int(self.headers.get("Content-Length") or 0)
         remaining = length
         with candidate.open("wb") as output:
@@ -177,6 +188,42 @@ def main():
             assert str(existing) not in ReceiverHandler.created_directories
             assert progress and progress[-1] == (first_file.stat().st_size, first_file.stat().st_size)
 
+            # The Windows client passes one aggregate transfer ID and total
+            # byte count across the series of per-file HTTP requests.
+            aggregate_first = temp_root / "aggregate-1.bin"
+            aggregate_second = temp_root / "aggregate-2.bin"
+            aggregate_first.write_bytes(b"A" * 131071)
+            aggregate_second.write_bytes(b"B" * 196613)
+            aggregate_total = aggregate_first.stat().st_size + aggregate_second.stat().st_size
+            transfer_id = "desktop-job-20261209"
+            upload_receiver_file(
+                "127.0.0.1", server.server_port, aggregate_first,
+                "مجموعة التقدم", transfer_id=transfer_id,
+                transfer_total_bytes=aggregate_total,
+                transfer_completed_bytes=0, transfer_file_index=1,
+                transfer_file_count=2,
+            )
+            upload_receiver_file(
+                "127.0.0.1", server.server_port, aggregate_second,
+                "مجموعة التقدم", transfer_id=transfer_id,
+                transfer_total_bytes=aggregate_total,
+                transfer_completed_bytes=aggregate_first.stat().st_size,
+                transfer_file_index=2, transfer_file_count=2,
+            )
+            first_headers, last_headers = ReceiverHandler.transfer_headers[-2:]
+            assert first_headers == {
+                "X-CNPH-Transfer-Id": transfer_id,
+                "X-CNPH-Transfer-Total-Bytes": str(aggregate_total),
+                "X-CNPH-Transfer-Completed-Bytes": "0",
+                "X-CNPH-Transfer-File-Index": "1",
+                "X-CNPH-Transfer-File-Count": "2",
+            }, first_headers
+            assert last_headers["X-CNPH-Transfer-Completed-Bytes"] == str(
+                aggregate_first.stat().st_size
+            )
+            assert last_headers["X-CNPH-Transfer-File-Index"] == "2"
+            assert last_headers["X-CNPH-Transfer-File-Count"] == "2"
+
             # Same-name file is never replaced by a second upload.
             second_source = temp_root / "second-source"
             second_source.mkdir()
@@ -237,11 +284,40 @@ def main():
 
     receiver_source = RECEIVER_SOURCE.read_text(encoding="utf-8")
     manifest_source = MANIFEST_SOURCE.read_text(encoding="utf-8")
+    activity_source = (
+        ROOT / "wifi-receiver-android" / "app" / "src" / "main" / "java"
+        / "com" / "kafianet" / "wifireceiver" / "MainActivity.java"
+    ).read_text(encoding="utf-8")
     assert 'new File(Environment.getExternalStorageDirectory(), "كافية نت")' in receiver_source
     assert "if (!destination.exists() && !destination.mkdirs())" in receiver_source
     assert "uniqueDestination(directory, safeName)" in receiver_source
     assert 'put("destination", "/storage/emulated/0/كافية نت")' in receiver_source
     assert "android.permission.MANAGE_EXTERNAL_STORAGE" in manifest_source
+    assert "android.permission.WAKE_LOCK" in manifest_source
+    assert 'android:stopWithTask="false"' in manifest_source
+    assert CONTROL_SERVICE_TYPE == "_cnphwake._udp.local."
+    assert "CONTROL_PORT = 43860" in receiver_source
+    assert 'ACTION_TRANSFER_PROGRESS' in receiver_source
+    assert "SCREEN_DIM_WAKE_LOCK" in receiver_source
+    assert "DESKTOP_LEASE_MS" in receiver_source
+    assert "ACTION_CONTROL_START" in activity_source
+    assert "stopReceiverService" not in activity_source
+    assert "تقدم نقل الملفات" in activity_source
+    assert "يبدأ الاستقبال تلقائيًا بمجرد فتح واجهة التطبيق" not in activity_source
+
+    # The control channel sends a bounded wake/stop command without requiring
+    # the phone's TCP upload port to be open in advance.
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
+        control.bind(("127.0.0.1", 0))
+        control.settimeout(1.0)
+        control_port = control.getsockname()[1]
+        assert WifiReceiverDiscovery._send_control_datagram(
+            {"ip": "127.0.0.1", "port": control_port}, "START"
+        )
+        command, _ = control.recvfrom(128)
+        assert command == b"CNPH/1 START"
+
     for forbidden in ("ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECEIVE_BOOT_COMPLETED", "BOOT_COMPLETED"):
         assert forbidden not in manifest_source
 
