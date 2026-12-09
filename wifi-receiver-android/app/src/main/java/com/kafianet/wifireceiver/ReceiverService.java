@@ -204,6 +204,8 @@ public final class ReceiverService extends Service {
                     String value = command.substring("CNPH/1 ".length()).trim();
                     if ("START".equals(value) || "HEARTBEAT".equals(value)) {
                         lastDesktopHeartbeatMs = SystemClock.elapsedRealtime();
+                        // A fresh desktop heartbeat wins over an older deferred STOP.
+                        stopWhenIdle = false;
                         if (!running) startReceiver();
                     } else if ("STOP".equals(value)) {
                         lastDesktopHeartbeatMs = 0L;
