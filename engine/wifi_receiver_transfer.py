@@ -24,6 +24,12 @@ def upload_receiver_file(
     subfolder="",
     cancel_event=None,
     progress_callback=None,
+    *,
+    transfer_id=None,
+    transfer_total_bytes=None,
+    transfer_completed_bytes=0,
+    transfer_file_index=1,
+    transfer_file_count=1,
 ):
     """Stream one file to /upload while retaining the selected folder hierarchy."""
     source = Path(source_path)
@@ -68,6 +74,22 @@ def upload_receiver_file(
         connection.putrequest("POST", "/upload?" + query)
         connection.putheader("Content-Type", "application/octet-stream")
         connection.putheader("Content-Length", str(length))
+        if transfer_id:
+            safe_transfer_id = "".join(
+                character for character in str(transfer_id)
+                if character.isalnum() or character in "-_"
+            )[:80]
+            if not safe_transfer_id:
+                raise WifiReceiverTransferError("معرّف جلسة النقل غير صالح.")
+            total = max(length, int(transfer_total_bytes or length))
+            completed = max(0, min(total, int(transfer_completed_bytes or 0)))
+            count = max(1, int(transfer_file_count or 1))
+            index = max(1, min(count, int(transfer_file_index or 1)))
+            connection.putheader("X-CNPH-Transfer-Id", safe_transfer_id)
+            connection.putheader("X-CNPH-Transfer-Total-Bytes", str(total))
+            connection.putheader("X-CNPH-Transfer-Completed-Bytes", str(completed))
+            connection.putheader("X-CNPH-Transfer-File-Index", str(index))
+            connection.putheader("X-CNPH-Transfer-File-Count", str(count))
         connection.putheader("Connection", "close")
         connection.endheaders()
 
