@@ -15,7 +15,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -24,7 +26,11 @@ public final class MainActivity extends Activity {
     private TextView stateValue;
     private TextView addressValue;
     private TextView folderValue;
-    private TextView lastEventValue;
+    private TextView progressFileValue;
+    private TextView progressPercentValue;
+    private TextView progressBytesValue;
+    private LinearLayout transferCard;
+    private ProgressBar transferProgress;
     private boolean receiverRegistered;
     private boolean allFilesSettingsOpened;
     private static final int REQUEST_WRITE_STORAGE = 43862;
@@ -33,12 +39,13 @@ public final class MainActivity extends Activity {
         @Override
         public void onReceive(Context context, Intent intent) {
             refreshStatus();
-            if (ReceiverService.ACTION_FILE_RECEIVED.equals(intent.getAction())
-                    && lastEventValue != null) {
+            refreshTransferProgress();
+            if (ReceiverService.ACTION_FILE_RECEIVED.equals(intent.getAction())) {
                 String name = intent.getStringExtra("name");
                 long bytes = intent.getLongExtra("bytes", 0L);
-                lastEventValue.setText("آخر ملف: " + (name == null ? "ملف" : name)
-                        + " — " + formatBytes(bytes));
+                if (progressFileValue != null && name != null) {
+                    progressFileValue.setText("اكتمل: " + name + " — " + formatBytes(bytes));
+                }
             }
         }
     };
@@ -52,6 +59,7 @@ public final class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         setContentView(createContent());
         refreshStatus();
+        refreshTransferProgress();
     }
 
     @Override
@@ -59,6 +67,7 @@ public final class MainActivity extends Activity {
         super.onStart();
         ensureStorageAccessAndStart();
         refreshStatus();
+        refreshTransferProgress();
     }
 
     @Override
@@ -67,7 +76,7 @@ public final class MainActivity extends Activity {
         registerStateReceiver();
         if (hasStorageAccess()) {
             allFilesSettingsOpened = false;
-            startReceiverService();
+            startControlService();
         } else if (allFilesSettingsOpened) {
             allFilesSettingsOpened = false;
             Toast.makeText(this,
@@ -75,6 +84,7 @@ public final class MainActivity extends Activity {
                     Toast.LENGTH_LONG).show();
         }
         refreshStatus();
+        refreshTransferProgress();
     }
 
     @Override
@@ -85,7 +95,8 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
-        stopReceiverService();
+        // The foreground ReceiverService owns networking and active uploads.
+        // Leaving or swiping away this Activity must never interrupt a transfer.
         super.onStop();
     }
 
@@ -104,68 +115,69 @@ public final class MainActivity extends Activity {
         title.setGravity(Gravity.RIGHT);
         page.addView(title);
 
-        TextView subtitle = text("WiFi Receiver — استقبال مباشر عبر الشبكة", 14,
-                Color.rgb(91, 108, 128), false);
-        subtitle.setGravity(Gravity.RIGHT);
-        addGap(page, 8);
-        page.addView(subtitle);
-
         LinearLayout statusCard = card(page);
-        TextView statusCaption = text("حالة الاستقبال", 13,
+        TextView statusCaption = text("حالة الاتصال بالكمبيوتر", 13,
                 Color.rgb(91, 108, 128), false);
         statusCaption.setGravity(Gravity.RIGHT);
         statusCard.addView(statusCaption);
 
-        stateValue = text("جاري تشغيل الاستقبال...", 21,
+        stateValue = text("في انتظار تشغيل CN PlayHub", 20,
                 Color.rgb(32, 132, 82), true);
         stateValue.setGravity(Gravity.RIGHT);
         addGap(statusCard, 8);
         statusCard.addView(stateValue);
 
-        TextView addressCaption = text("عنوان الهاتف لاستقبال الملفات", 13,
-                Color.rgb(91, 108, 128), false);
-        addressCaption.setGravity(Gravity.RIGHT);
-        addGap(statusCard, 16);
-        statusCard.addView(addressCaption);
-
-        addressValue = text("جارٍ تحديد عنوان الشبكة...", 16,
-                Color.rgb(22, 43, 69), true);
+        addressValue = text("منفذ استقبال الملفات مغلق", 14,
+                Color.rgb(22, 43, 69), false);
         addressValue.setTextDirection(View.TEXT_DIRECTION_LTR);
         addressValue.setGravity(Gravity.LEFT);
-        addGap(statusCard, 5);
+        addGap(statusCard, 8);
         statusCard.addView(addressValue);
 
+        transferCard = card(page);
+        TextView transferCaption = text("تقدم نقل الملفات", 14,
+                Color.rgb(22, 43, 69), true);
+        transferCaption.setGravity(Gravity.RIGHT);
+        transferCard.addView(transferCaption);
+
+        progressFileValue = text("لا يوجد نقل نشط", 13,
+                Color.rgb(50, 70, 92), false);
+        progressFileValue.setGravity(Gravity.RIGHT);
+        addGap(transferCard, 10);
+        transferCard.addView(progressFileValue);
+
+        transferProgress = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        transferProgress.setMax(100);
+        transferProgress.setProgress(0);
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(12));
+        progressParams.topMargin = dp(10);
+        transferCard.addView(transferProgress, progressParams);
+
+        progressPercentValue = text("0%", 23, Color.rgb(32, 132, 82), true);
+        progressPercentValue.setGravity(Gravity.CENTER);
+        addGap(transferCard, 6);
+        transferCard.addView(progressPercentValue);
+
+        progressBytesValue = text("0 B / 0 B", 12,
+                Color.rgb(91, 108, 128), false);
+        progressBytesValue.setGravity(Gravity.CENTER);
+        addGap(transferCard, 3);
+        transferCard.addView(progressBytesValue);
+
         LinearLayout infoCard = card(page);
-        TextView folderCaption = text("مكان حفظ الملفات المستلمة", 13,
+        TextView folderCaption = text("مجلد الملفات المستلمة", 13,
                 Color.rgb(91, 108, 128), false);
         folderCaption.setGravity(Gravity.RIGHT);
         infoCard.addView(folderCaption);
 
-        folderValue = text("مجلد التطبيق الخاص", 14,
-                Color.rgb(22, 43, 69), false);
+        folderValue = text("", 14, Color.rgb(22, 43, 69), false);
         folderValue.setGravity(Gravity.RIGHT);
-        addGap(infoCard, 6);
+        addGap(infoCard, 7);
         infoCard.addView(folderValue);
 
-        lastEventValue = text("لم يصل أي ملف بعد", 13,
-                Color.rgb(50, 115, 78), false);
-        lastEventValue.setGravity(Gravity.RIGHT);
-        addGap(infoCard, 12);
-        infoCard.addView(lastEventValue);
-
-        TextView notes = text(
-                "يبدأ الاستقبال تلقائيًا بمجرد فتح التطبيق بعد السماح بالوصول إلى الملفات. "
-                        + "يتوقف الاستقبال عند مغادرة التطبيق، ولا يعمل تلقائيًا بعد إعادة تشغيل الهاتف. "
-                        + "لا يحتاج إلى إذن الموقع أو اسم شبكة محدد أو رمز جلسة. "
-                        + "يحفظ الملفات في كافية نت بجذر الذاكرة المشتركة. "
-                        + "على Android 11 فما بعد يلزم السماح بإدارة كل الملفات لهذا الغرض. "
-                        + "لا يحتاج ADB أو Shizuku، ولا يكتب داخل Android/data أو Android/obb.",
-                13, Color.rgb(91, 108, 128), false);
-        notes.setGravity(Gravity.RIGHT);
-        notes.setLineSpacing(dp(4), 1.0f);
-        addGap(page, 18);
-        page.addView(notes);
-
+        transferCard.setVisibility(View.GONE);
         return scroll;
     }
 
@@ -176,7 +188,7 @@ public final class MainActivity extends Activity {
         layout.setBackgroundColor(Color.WHITE);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(22);
+        params.topMargin = dp(18);
         parent.addView(layout, params);
         return layout;
     }
@@ -210,7 +222,7 @@ public final class MainActivity extends Activity {
 
     private void ensureStorageAccessAndStart() {
         if (hasStorageAccess()) {
-            startReceiverService();
+            startControlService();
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -247,7 +259,7 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_WRITE_STORAGE) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startReceiverService();
+                startControlService();
             } else {
                 Toast.makeText(this,
                         "يلزم إذن التخزين حتى يستقبل التطبيق الملفات داخل كافية نت.",
@@ -256,10 +268,10 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void startReceiverService() {
+    private void startControlService() {
         if (!hasStorageAccess()) return;
         Intent intent = new Intent(this, ReceiverService.class);
-        intent.setAction(ReceiverService.ACTION_START);
+        intent.setAction(ReceiverService.ACTION_CONTROL_START);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent);
@@ -267,13 +279,9 @@ public final class MainActivity extends Activity {
                 startService(intent);
             }
         } catch (RuntimeException error) {
-            Toast.makeText(this, "تعذر تشغيل الاستقبال: " + error.getMessage(),
+            Toast.makeText(this, "تعذر تشغيل خدمة CN PlayHub: " + error.getMessage(),
                     Toast.LENGTH_LONG).show();
         }
-    }
-
-    private void stopReceiverService() {
-        stopService(new Intent(this, ReceiverService.class));
     }
 
     private void refreshStatus() {
@@ -285,13 +293,13 @@ public final class MainActivity extends Activity {
         String ip = prefs.getString("ip", "");
 
         stateValue.setText(state == null || state.isEmpty()
-                ? (running ? "جاهز لاستقبال الملفات" : "الاستقبال متوقف")
+                ? (running ? "جاهز لاستقبال الملفات" : "في انتظار تشغيل CN PlayHub")
                 : state);
         stateValue.setTextColor(running
-                ? Color.rgb(32, 132, 82) : Color.rgb(170, 55, 55));
+                ? Color.rgb(32, 132, 82) : Color.rgb(91, 108, 128));
         addressValue.setText(running && ip != null && !ip.isEmpty()
                 ? "http://" + ip + ":" + ReceiverService.PORT
-                : "لا يوجد عنوان استقبال نشط");
+                : "منفذ استقبال الملفات مغلق");
 
         String folder = new java.io.File(
                 Environment.getExternalStorageDirectory(), "كافية نت"
@@ -299,11 +307,43 @@ public final class MainActivity extends Activity {
         folderValue.setText(folder);
     }
 
+    private void refreshTransferProgress() {
+        if (transferCard == null) return;
+        android.content.SharedPreferences prefs =
+                getSharedPreferences(ReceiverService.PREFS, MODE_PRIVATE);
+        boolean active = prefs.getBoolean("transfer_active", false);
+        int percent = Math.max(0, Math.min(100, prefs.getInt("transfer_percent", 0)));
+        String file = prefs.getString("transfer_file", "");
+        long received = prefs.getLong("transfer_received", 0L);
+        long total = prefs.getLong("transfer_total", 0L);
+        int fileIndex = prefs.getInt("transfer_file_index", 0);
+        int fileCount = prefs.getInt("transfer_file_count", 0);
+        String result = prefs.getString("transfer_result", "");
+
+        transferCard.setVisibility(active || percent > 0 ? View.VISIBLE : View.GONE);
+        transferProgress.setProgress(percent);
+        progressPercentValue.setText(percent + "%");
+        String label = active ? "يتم استقبال: " : (percent >= 100 ? "اكتمل: " : "توقف: ");
+        if (file != null && !file.isEmpty()) label += file;
+        if (fileCount > 0) label += " — ملف " + Math.max(1, fileIndex) + " من " + fileCount;
+        if (!active && result != null && !result.isEmpty()) label = result + (file == null ? "" : " — " + file);
+        progressFileValue.setText(label);
+        progressBytesValue.setText(formatBytes(received) + " / " + formatBytes(total));
+
+        if (active) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
     private void registerStateReceiver() {
         if (receiverRegistered) return;
         IntentFilter filter = new IntentFilter();
         filter.addAction(ReceiverService.ACTION_STATE);
         filter.addAction(ReceiverService.ACTION_FILE_RECEIVED);
+        filter.addAction(ReceiverService.ACTION_TRANSFER_PROGRESS);
+        filter.addAction(ReceiverService.ACTION_TRANSFER_FINISHED);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(stateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
