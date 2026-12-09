@@ -804,7 +804,7 @@ public final class ReceiverService extends Service {
         json.put("android_sdk", Build.VERSION.SDK_INT);
         json.put("port", PORT);
         json.put("mdns", "_cnphrx._tcp.");
-        json.put("version", "0.5.0");
+        json.put("version", "0.6.0");
         json.put("destination", "/storage/emulated/0/كافية نت");
         json.put("storage_ready", hasStorageAccess());
         json.put("auth_required", false);
