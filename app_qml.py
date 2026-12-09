@@ -2193,16 +2193,18 @@ class AppController(QObject):
         return plans
 
     @staticmethod
-    def _break_copy_file_batch_plan(source_paths, folder_name):
-        """Copy selected files with original filenames into one named phone folder."""
-        name = AppController._validate_break_folder_name(folder_name)
+    def _break_copy_file_batch_plan(source_paths, folder_name=""):
+        """Plan loose files by their source folders unless a shared name is explicit."""
+        shared_name = (
+            AppController._validate_break_folder_name(folder_name)
+            if str(folder_name or "").strip() else ""
+        )
         if isinstance(source_paths, (str, bytes)):
             source_paths = [source_paths]
 
         plans = []
         seen_paths = set()
         seen_names = set()
-        destination = AppController._break_phone_destination(name)
         for raw_path in list(source_paths or []):
             source_text = str(raw_path or "").strip()
             if not source_text:
@@ -2216,13 +2218,18 @@ class AppController(QObject):
                 raise ValueError("تم تحديد الملف نفسه أكثر من مرة: " + source.name)
             seen_paths.add(path_key)
 
-            name_key = source.name.casefold()
-            if name_key in seen_names:
+            # An empty shared name means keep each file under the meaningful
+            # folder inferred from its own source path. Files from the same
+            # inferred folder naturally share that destination.
+            name = shared_name or AppController._suggest_break_folder_name(source)
+            destination = AppController._break_phone_destination(name)
+            collision_key = (name.casefold(), source.name.casefold())
+            if collision_key in seen_names:
                 raise ValueError(
-                    "يوجد ملفان بالاسم نفسه؛ لا يمكن حفظهما دون استبدال: "
-                    + source.name
+                    "يوجد ملفان بالاسم نفسه داخل مجلد الوجهة "
+                    + name + "؛ لا يمكن حفظهما دون استبدال: " + source.name
                 )
-            seen_names.add(name_key)
+            seen_names.add(collision_key)
 
             plans.append({
                 "source": str(source),
@@ -2272,9 +2279,12 @@ class AppController(QObject):
         )
 
         folder_names = {item["folder_name"].casefold() for item in folder_plans}
-        if file_plans and file_plans[0]["folder_name"].casefold() in folder_names:
+        file_folder_names = {item["folder_name"].casefold() for item in file_plans}
+        colliding_file_folders = sorted(folder_names & file_folder_names)
+        if colliding_file_folders:
             raise ValueError(
-                "اسم مجلد الملفات يطابق اسم أحد المجلدات المسحوبة. غيّر اسم مجلد الملفات حتى لا تتداخل الوجهات."
+                "وجهة أحد الملفات تطابق اسم مجلد مسحوب؛ غيّر وجهة الملف أو اسحب المجلد وحده حتى لا تتداخل المحتويات: "
+                + "، ".join(colliding_file_folders)
             )
 
         plans_by_source = {
