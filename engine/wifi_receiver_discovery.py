@@ -74,6 +74,10 @@ class WifiReceiverDiscovery(QObject):
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return
+            self._known_control_services.clear()
+            self._control_probing.clear()
+            self._control_devices.clear()
+            self._last_control_send.clear()
             self._stop_event.clear()
             self._thread = threading.Thread(
                 target=self._run,
@@ -118,6 +122,7 @@ class WifiReceiverDiscovery(QObject):
     def _run(self):
         zeroconf = None
         browser = None
+        control_browser = None
         try:
             zeroconf = Zeroconf(ip_version=IPVersion.V4Only)
             browser = ServiceBrowser(
