@@ -215,6 +215,7 @@ Item {
             root.selectedFolderPaths = []
             root.sourcePath = ""
             root.folderName = ""
+            root.folderNameCustomized = false
             if (message)
                 root.statusText = String(message)
             return
