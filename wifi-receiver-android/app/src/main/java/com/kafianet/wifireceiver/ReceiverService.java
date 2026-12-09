@@ -68,7 +68,9 @@ public final class ReceiverService extends Service {
     private volatile boolean controlRunning;
     private volatile boolean stopWhenIdle;
     private volatile boolean foregroundActive;
+    private volatile boolean fallbackNotificationActive;
     private volatile boolean serviceStopping;
+    private volatile Thread receiverWorker;
     private int activeHttpClients;
     private volatile ServerSocket serverSocket;
     private volatile DatagramSocket controlSocket;
@@ -162,6 +164,103 @@ public final class ReceiverService extends Service {
         if (noActiveClients) {
             finishPendingTransfersAfterDesktopStop();
         }
+    }
+
+    private void resetStaleTransferState() {
+        synchronized (transferLock) {
+            activeTransfers.clear();
+            activeHttpClients = 0;
+            if (transferWakeLock != null && transferWakeLock.isHeld()) {
+                try { transferWakeLock.release(); } catch (RuntimeException ignored) { }
+            }
+        }
+        clearPersistedTransferState();
+    }
+
+    private void clearPersistedTransferState() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean("transfer_active", false)
+                .putInt("transfer_percent", 0)
+                .putString("transfer_file", "")
+                .putString("transfer_folder", "")
+                .putString("transfer_subfolder", "")
+                .putLong("transfer_received", 0L)
+                .putLong("transfer_total", 0L)
+                .putInt("transfer_file_index", 0)
+                .putInt("transfer_file_count", 0)
+                .remove("transfer_result")
+                .apply();
+    }
+
+    private synchronized void startForegroundForTransfer() {
+        if (foregroundActive || fallbackNotificationActive || serviceStopping) return;
+        Notification notification = createNotification("جاري استقبال الملفات", 0);
+        try {
+            startForeground(NOTIFICATION_ID, notification);
+            foregroundActive = true;
+            fallbackNotificationActive = false;
+        } catch (RuntimeException error) {
+            // Android can restrict foreground promotion after the Activity is
+            // backgrounded. Keep the transfer alive and use a normal progress
+            // notification where notification permission allows it.
+            android.util.Log.w("CNPH-Receiver", "Foreground promotion was rejected", error);
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) {
+                try {
+                    manager.notify(NOTIFICATION_ID, notification);
+                    fallbackNotificationActive = true;
+                } catch (RuntimeException notificationError) {
+                    android.util.Log.w("CNPH-Receiver", "Progress notification unavailable", notificationError);
+                }
+            }
+        }
+    }
+
+    private synchronized void removeTransferNotification() {
+        if (foregroundActive) {
+            try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (RuntimeException ignored) { }
+        }
+        foregroundActive = false;
+        fallbackNotificationActive = false;
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) {
+            try { manager.cancel(NOTIFICATION_ID); } catch (RuntimeException ignored) { }
+        }
+    }
+
+    private void onHttpClientFinished() {
+        boolean shouldFinalize;
+        synchronized (transferLock) {
+            if (activeHttpClients > 0) activeHttpClients--;
+            shouldFinalize = stopWhenIdle && activeHttpClients == 0;
+        }
+        if (shouldFinalize) finishPendingTransfersAfterDesktopStop();
+    }
+
+    private void finishPendingTransfersAfterDesktopStop() {
+        List<String> pendingIds;
+        synchronized (transferLock) {
+            if (activeHttpClients != 0) return;
+            pendingIds = new ArrayList<>(activeTransfers.keySet());
+        }
+        if (pendingIds.isEmpty()) {
+            shutdownAfterDesktopStop();
+            return;
+        }
+        for (String id : pendingIds) {
+            finishTransfer(id, false, "أوقف الكمبيوتر جلسة الاستقبال قبل اكتمال المجموعة.");
+        }
+    }
+
+    private synchronized void shutdownAfterDesktopStop() {
+        if (serviceStopping) return;
+        serviceStopping = true;
+        stopReceiver();
+        stopControlListener();
+        clearPersistedTransferState();
+        removeTransferNotification();
+        updateState(false, "في انتظار تشغيل CN PlayHub", "");
+        stopSelf();
     }
 
     private synchronized void startControlListener() {
