@@ -273,11 +273,9 @@ public final class MainActivity extends Activity {
         Intent intent = new Intent(this, ReceiverService.class);
         intent.setAction(ReceiverService.ACTION_CONTROL_START);
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent);
-            } else {
-                startService(intent);
-            }
+            // Called from the visible Activity. Start as a normal service so
+            // idle discovery does not create a permanent foreground notification.
+            startService(intent);
         } catch (RuntimeException error) {
             Toast.makeText(this, "تعذر تشغيل خدمة CN PlayHub: " + error.getMessage(),
                     Toast.LENGTH_LONG).show();
