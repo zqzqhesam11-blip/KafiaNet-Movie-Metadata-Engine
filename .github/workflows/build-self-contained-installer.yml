@@ -606,6 +606,10 @@ jobs:
               throw "Bundled Android support file looks incomplete: $supportFile"
             }
           }
+          $aapt = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\aapt.exe'
+          if (-not (Test-Path -LiteralPath $aapt -PathType Leaf)) {
+            throw 'Android SDK aapt.exe is missing during bundled receiver verification.'
+          }
           $bundledReceiverBadging = (& $aapt dump badging (Join-Path $androidSupport 'CNPlayHubWiFiReceiver.apk') | Out-String)
           if ($LASTEXITCODE -ne 0 -or $bundledReceiverBadging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='5' versionName='0.5.0'") {
             throw "Bundled CN PlayHub Wi-Fi Receiver identity/version mismatch: $bundledReceiverBadging"
