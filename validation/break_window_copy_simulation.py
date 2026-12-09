@@ -91,6 +91,53 @@ def main():
             str(movie_file),
             str(trailer_file),
         ], "Selected Media")
+        # Multiple loose files from different series folders must not inherit
+        # the first file's target folder; each group follows its own source.
+        karama_source = (
+            root / "2026" / "(2026) الكرامة" / "(2026) الكرامة" / "3.mp4"
+        )
+        coffee_source = (
+            root / "2026" / "(2026) قهوة مالحة" / "(2026) قهوة مالحة" / "4.mp4"
+        )
+        karama_source.parent.mkdir(parents=True)
+        coffee_source.parent.mkdir(parents=True)
+        karama_source.write_bytes(b"episode-3")
+        coffee_source.write_bytes(b"episode-4")
+        source_based_file_plan = AppController._break_copy_file_batch_plan(
+            [str(karama_source), str(coffee_source)], ""
+        )
+        assert [item["folder_name"] for item in source_based_file_plan] == [
+            "(2026) الكرامة", "(2026) قهوة مالحة"
+        ], source_based_file_plan
+        assert [item["destination"] for item in source_based_file_plan] == [
+            "/sdcard/كافية نت/(2026) الكرامة",
+            "/sdcard/كافية نت/(2026) قهوة مالحة",
+        ], source_based_file_plan
+
+        source_based_drop = AppController._break_copy_drop_plan(
+            [str(karama_source), str(coffee_source)], ""
+        )
+        assert [item["folder_name"] for item in source_based_drop] == [
+            "(2026) الكرامة", "(2026) قهوة مالحة"
+        ], source_based_drop
+
+        same_source_second_file = karama_source.parent / "5.mp4"
+        same_source_second_file.write_bytes(b"episode-5")
+        same_source_plan = AppController._break_copy_file_batch_plan(
+            [str(karama_source), str(same_source_second_file)], ""
+        )
+        assert [item["folder_name"] for item in same_source_plan] == [
+            "(2026) الكرامة", "(2026) الكرامة"
+        ]
+        assert len({item["destination"] for item in same_source_plan}) == 1
+
+        # Explicitly entered shared folder names remain supported.
+        explicit_multi_source_plan = AppController._break_copy_file_batch_plan(
+            [str(karama_source), str(coffee_source)], "ملفات مجمعة"
+        )
+        assert {item["folder_name"] for item in explicit_multi_source_plan} == {
+            "ملفات مجمعة"
+        }
         assert [Path(item["source"]).name for item in file_plan] == [
             "Film 2026.mkv", "trailer.mp4"
         ]
@@ -205,6 +252,8 @@ def main():
         main_qml = (ROOT / "qml" / "main.qml").read_text(encoding="utf-8")
         assert "function undoLastSelection()" in break_qml
         assert "function clearSelection()" in break_qml
+        assert "function inferredLooseFileFolderName(paths)" in break_qml
+        assert "root.folderNameCustomized = text.trim().length > 0" in break_qml
         assert 'text: "↶ رجوع (آخر عنصر)"' in break_qml
         assert 'text: "مسح الكل"' in break_qml
         assert "enabled: !Boolean(modelData.busy) || checked" in main_qml
