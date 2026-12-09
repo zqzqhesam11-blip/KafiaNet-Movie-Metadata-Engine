@@ -3923,7 +3923,7 @@ def test_paths_and_ui():
     assert '+ " نسخ ناجحة"' in break_window_qml
     assert 'text: "ناجح"' in break_window_qml
     assert "Number(modelData.percent) >= 0" in break_window_qml
-    assert "بانتظار تقدم ADB الفعلي" in break_window_qml
+    assert '+ " • بانتظار تقدم النقل الفعلي"' in break_window_qml
     assert 'text: "حالة الأجهزة والعمليات"' in break_window_qml
     assert 'objectName: "breakWindowOperationsPanel"' in break_window_qml
     assert 'objectName: "breakWindowDropTarget"' in break_window_qml
