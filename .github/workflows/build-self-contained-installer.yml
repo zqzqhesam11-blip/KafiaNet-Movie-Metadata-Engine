@@ -333,6 +333,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Break Window media-copy simulation failed." }
           python validation\wifi_receiver_transfer_simulation.py
           if ($LASTEXITCODE -ne 0) { throw "WiFi receiver stream / folder-reuse / no-overwrite simulation failed." }
+          python validation\wifi_receiver_apk_server_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "WiFi receiver APK download server lifecycle simulation failed." }
           python validation\wireless_pairing_simulation.py
           if ($LASTEXITCODE -ne 0) { throw "Wireless QR pairing protocol and device de-duplication simulation failed." }
           python validation\iphone_transfer_simulation.py
