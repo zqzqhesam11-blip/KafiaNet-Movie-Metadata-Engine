@@ -252,6 +252,7 @@ public final class ReceiverService extends Service {
         for (String id : pendingIds) {
             finishTransfer(id, false, "أوقف الكمبيوتر جلسة الاستقبال قبل اكتمال المجموعة.");
         }
+        shutdownAfterDesktopStop();
     }
 
     private synchronized void shutdownAfterDesktopStop() {
@@ -281,8 +282,21 @@ public final class ReceiverService extends Service {
             local.setReuseAddress(true);
             local.bind(new java.net.InetSocketAddress(CONTROL_PORT));
             local.setSoTimeout(1000);
-            controlSocket = local;
+            synchronized (this) {
+                if (!controlRunning || controlWorker != Thread.currentThread() || serviceStopping) {
+                    local.close();
+                    return;
+                }
+                controlSocket = local;
+            }
             registerControlNsd();
+            synchronized (this) {
+                if (!controlRunning || controlWorker != Thread.currentThread() || serviceStopping) {
+                    unregisterControlNsd();
+                    local.close();
+                    return;
+                }
+            }
 
             byte[] buffer = new byte[128];
             while (controlRunning) {
@@ -626,9 +640,8 @@ public final class ReceiverService extends Service {
         event.putExtra("percent", percent);
         sendBroadcast(event);
 
-        if (allIdle && stopWhenIdle) {
-            shutdownAfterDesktopStop();
-        }
+        // The HTTP worker decrements activeHttpClients in its finally block.
+        // A pending desktop STOP is finalized only after that count reaches zero.
     }
 
     private void handleClient(Socket socket) {
