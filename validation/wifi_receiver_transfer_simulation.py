@@ -322,6 +322,13 @@ def main():
     assert "private void finishPendingTransfersAfterDesktopStop()" in receiver_source
     assert "activeHttpClients" in receiver_source
     assert "START_STICKY" not in receiver_source
+    desktop_idle = receiver_source.split(
+        "private synchronized void finishDesktopSessionIdle", 1
+    )[1].split("private synchronized void shutdownService", 1)[0]
+    assert "stopReceiver();" in desktop_idle
+    assert "stopControlListener();" not in desktop_idle
+    assert "stopSelf();" not in desktop_idle
+    assert "ACTION_SERVICE_STOP.equals(action)" in receiver_source
 
     # Starting the idle control listener from a visible Activity must not
     # create a foreground notification before a file is being copied.
