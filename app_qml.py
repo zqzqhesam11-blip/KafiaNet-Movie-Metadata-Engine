@@ -362,7 +362,12 @@ from engine.wireless_pairing import (
 from engine.iphone_transfer import IPhoneTransferService
 from engine.wifi_receiver_discovery import WifiReceiverDiscovery
 from engine.wifi_receiver_apk_server import WifiReceiverApkDownloadServer
-from engine.wifi_receiver_transfer import WifiReceiverTransferCancelled, upload_receiver_file
+from engine.wifi_receiver_transfer import (
+    WifiReceiverConnectionError,
+    WifiReceiverInsufficientStorageError,
+    WifiReceiverTransferCancelled,
+    upload_receiver_file,
+)
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -1986,7 +1991,38 @@ class AppController(QObject):
 
                 if item_index == 1:
                     transfer_id = secrets.token_hex(16)
-                upload_receiver_file(
+                def wait_for_receiver_reconnect(connection_error):
+                    if cancel_event.is_set():
+                        raise WifiReceiverTransferCancelled(
+                            "تم إلغاء الإرسال أثناء انتظار عودة الهاتف."
+                        ) from connection_error
+                    self.wifiReceiverProgressChanged.emit(
+                        serial,
+                        max(0, min(99, int(completed_bytes * 100 / total_bytes)))
+                        if total_bytes else 0,
+                        "بانتظار إعادة الاتصال",
+                        "انقطع اتصال الهاتف أثناء " + source.name
+                        + ". سيُعاد إرسال هذا الملف فقط بعد عودة الهاتف.",
+                        operation.get("speed", "0 B/s"),
+                        operation.get("eta", "--"),
+                    )
+                    if cancel_event.wait(1.0):
+                        raise WifiReceiverTransferCancelled(
+                            "تم إلغاء الإرسال أثناء انتظار عودة الهاتف."
+                        ) from connection_error
+                    latest = next(
+                        (
+                            dict(item) for item in self._wifi_receiver_devices
+                            if str(item.get("serial") or "") == str(serial)
+                        ),
+                        None,
+                    )
+                    if latest and latest.get("ip") and latest.get("port"):
+                        receiver.update(latest)
+                        operation["receiver"] = dict(receiver)
+                    return receiver.get("ip"), receiver.get("port")
+
+                result = upload_receiver_file(
                     receiver.get("ip"),
                     receiver.get("port"),
                     source,
@@ -1999,6 +2035,7 @@ class AppController(QObject):
                     transfer_completed_bytes=completed_bytes,
                     transfer_file_index=item_index,
                     transfer_file_count=total_items,
+                    reconnect_callback=wait_for_receiver_reconnect,
                 )
                 completed_bytes += file_size
                 elapsed = max(0.001, time.monotonic() - started_at)
@@ -2013,7 +2050,11 @@ class AppController(QObject):
                     serial,
                     max(0, min(99, percent)),
                     f"تم إرسال {item_index}/{total_items}",
-                    "تم إرسال " + source.name,
+                    (
+                        "تم تخطي الملف الموجود: " + source.name
+                        if result.get("skipped")
+                        else "تم إرسال " + source.name
+                    ),
                     self._format_wifi_transfer_rate(speed),
                     self._format_wifi_transfer_eta(eta),
                 )
@@ -2041,6 +2082,22 @@ class AppController(QObject):
         )
         self._emit_operation_state()
 
+    @staticmethod
+    def _is_wifi_receiver_insufficient_storage_failure(raw_message):
+        text = str(raw_message or "").casefold()
+        return any(marker in text for marker in (
+            "insufficient_storage",
+            "no space left on device",
+            "not enough free space",
+            "not enough space",
+            "insufficient storage",
+            "insufficient space",
+            "storage is full",
+            "storage full",
+            "enospc",
+            "errno 28",
+        ))
+
     @Slot(str, bool, str)
     def _on_wifi_receiver_finished(self, serial, success, message):
         serial = str(serial)
@@ -2051,16 +2108,34 @@ class AppController(QObject):
             operation.get("cancelled")
             or (operation.get("cancel_event") and operation["cancel_event"].is_set())
         )
+        raw_message = str(message or "سبب غير معروف")
+        insufficient_storage = (
+            not success and not cancelled
+            and self._is_wifi_receiver_insufficient_storage_failure(raw_message)
+        )
         operation["completed"] = True
         operation["phase"] = "final"
-        operation["status"] = "ملغي" if cancelled else ("اكتمل" if success else "فشل")
+        operation["retryable"] = bool(insufficient_storage)
+        operation["raw_error"] = "" if success else raw_message
+        operation["status"] = (
+            "ملغي" if cancelled
+            else "اكتمل" if success
+            else "مساحة غير كافية" if insufficient_storage
+            else "فشل"
+        )
         operation["operation"] = (
             "تم إلغاء إرسال الاستراحة عبر Wi-Fi" if cancelled
             else "اكتمل إرسال الملفات إلى الهاتف" if success
+            else "أفرغ مساحة الهاتف ثم أعد المحاولة" if insufficient_storage
             else "فشل إرسال الملفات عبر Wi-Fi"
         )
         operation["percent"] = 100 if success else operation.get("percent", 0)
-        operation["error"] = "" if success else str(message or "سبب غير معروف")
+        operation["error"] = (
+            "" if success
+            else "مساحة الهاتف غير كافية. أفرغ مساحة ثم اضغط «إعادة المحاولة»."
+            if insufficient_storage
+            else raw_message
+        )
         operation.pop("cancel_event", None)
         operation.pop("worker", None)
         self.deviceProgressChanged.emit(
@@ -2078,7 +2153,50 @@ class AppController(QObject):
             + device_name + ((": " + str(message)) if message else "")
         )
         self.operationFinished.emit(f"{serial}: {'SUCCESS' if success else 'FAILED'}")
+        if insufficient_storage:
+            summary += ": مساحة الهاتف غير كافية؛ أفرغ مساحة ثم أعد المحاولة."
         self.messageChanged.emit(summary)
+
+    @Slot(str, result=bool)
+    def retryBreakCopy(self, serial):
+        """Retry a Break Window Wi-Fi job after the user frees phone storage."""
+        serial = str(serial or "")
+        previous = self._wifi_receiver_operations.get(serial)
+        if (
+            previous is None
+            or not previous.get("completed")
+            or not previous.get("retryable")
+        ):
+            self.messageChanged.emit("لا توجد عملية استراحة مؤهلة لإعادة المحاولة.")
+            return False
+        receiver = next(
+            (
+                dict(item) for item in self._wifi_receiver_devices
+                if str(item.get("serial") or "") == serial
+            ),
+            None,
+        )
+        if receiver is None or not receiver.get("ip") or not receiver.get("port"):
+            self.messageChanged.emit(
+                "الهاتف غير متصل حاليًا. افتح تطبيق الاستقبال على الهاتف ثم أعد المحاولة."
+            )
+            return False
+        retry = dict(previous)
+        retry["receiver"] = receiver
+        retry["completed"] = False
+        retry["cancelled"] = False
+        retry["retryable"] = False
+        retry["percent"] = 0
+        retry["status"] = "إعادة المحاولة"
+        retry["operation"] = "إعادة إرسال الملفات غير المكتملة"
+        retry["error"] = ""
+        retry["raw_error"] = ""
+        retry["retry_count"] = int(previous.get("retry_count") or 0) + 1
+        retry.pop("worker", None)
+        retry.pop("cancel_event", None)
+        self._start_wifi_receiver_operation(retry)
+        self.messageChanged.emit("بدأت إعادة محاولة نسخ الاستراحة إلى " + serial)
+        return True
 
     def _break_dialog_start_directory(self):
         previous = str(self._break_last_source_path or "").strip()
@@ -2198,14 +2316,7 @@ class AppController(QObject):
                 raise ValueError("تم تحديد المجلد نفسه أكثر من مرة: " + source.name)
             seen_paths.add(path_key)
 
-            folder_name = AppController._validate_break_folder_name(source.name)
-            name_key = folder_name.casefold()
-            if name_key in seen_names:
-                raise ValueError(
-                    "يوجد مجلدان بالاسم نفسه؛ لا يمكن حفظهما في الوجهة نفسها: "
-                    + folder_name
-                )
-            seen_names.add(name_key)
+            folder_name = AppController._suggest_break_folder_name(source)
 
             plans.append({
                 "source": str(source),
@@ -2249,14 +2360,6 @@ class AppController(QObject):
             # inferred folder naturally share that destination.
             name = shared_name or AppController._suggest_break_folder_name(source)
             destination = AppController._break_phone_destination(name)
-            collision_key = (name.casefold(), source.name.casefold())
-            if collision_key in seen_names:
-                raise ValueError(
-                    "يوجد ملفان بالاسم نفسه داخل مجلد الوجهة "
-                    + name + "؛ لا يمكن حفظهما دون استبدال: " + source.name
-                )
-            seen_names.add(collision_key)
-
             plans.append({
                 "source": str(source),
                 "destination": destination,
@@ -2303,15 +2406,6 @@ class AppController(QObject):
             AppController._break_copy_file_batch_plan(file_paths, file_folder_name)
             if file_paths else []
         )
-
-        folder_names = {item["folder_name"].casefold() for item in folder_plans}
-        file_folder_names = {item["folder_name"].casefold() for item in file_plans}
-        colliding_file_folders = sorted(folder_names & file_folder_names)
-        if colliding_file_folders:
-            raise ValueError(
-                "وجهة أحد الملفات تطابق اسم مجلد مسحوب؛ غيّر وجهة الملف أو اسحب المجلد وحده حتى لا تتداخل المحتويات: "
-                + "، ".join(colliding_file_folders)
-            )
 
         plans_by_source = {
             item["source"]: item for item in folder_plans + file_plans
@@ -2380,15 +2474,16 @@ class AppController(QObject):
     @staticmethod
     def _suggest_break_folder_name(source_path):
         source = Path(source_path)
-        if source.is_dir():
-            return AppController._validate_break_folder_name(source.name)
-        current = source.parent
+        current = source if source.is_dir() else source.parent
         while current != current.parent:
             candidate = current.name.strip()
             if candidate and not AppController._is_generic_break_parent_name(candidate):
                 return AppController._validate_break_folder_name(candidate)
             current = current.parent
-        return AppController._validate_break_folder_name(source.stem)
+        fallback = source.stem if source.is_file() else "ملفات مختارة"
+        if AppController._is_generic_break_parent_name(fallback):
+            fallback = "ملفات مختارة"
+        return AppController._validate_break_folder_name(fallback)
 
     @Slot(str, result=str)
     def suggestBreakFolderName(self, source_path):
@@ -3651,6 +3746,7 @@ class AppController(QObject):
                 "awaitingFallback": operation.get("awaiting_root_fallback", False),
                 "copied_files": operation.get("copied_files", 0),
                 "skipped_files": operation.get("skipped_files", 0),
+                "retryable": bool(operation.get("retryable", False)),
             }
             for operation in list(self._active_operations.values()) + list(self._wifi_receiver_operations.values())
         ]

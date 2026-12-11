@@ -1,4 +1,4 @@
-"""Streaming HTTP upload client for CN PlayHub WiFi Receiver phones."""
+"""Streaming HTTP upload client for CN PlayHub Wi-Fi Receiver phones."""
 from __future__ import annotations
 
 import http.client
@@ -13,29 +13,53 @@ class WifiReceiverTransferError(RuntimeError):
 
 
 class WifiReceiverTransferCancelled(WifiReceiverTransferError):
-    """The user cancelled a WiFi receiver upload."""
+    """The user cancelled a Wi-Fi receiver upload."""
 
 
-def upload_receiver_file(
-    host,
-    port,
-    source_path,
-    folder_name,
-    subfolder="",
-    cancel_event=None,
-    progress_callback=None,
-    *,
-    transfer_id=None,
-    transfer_total_bytes=None,
-    transfer_completed_bytes=0,
-    transfer_file_index=1,
-    transfer_file_count=1,
-):
-    """Stream one file to /upload while retaining the selected folder hierarchy."""
-    source = Path(source_path)
-    if not source.is_file():
-        raise WifiReceiverTransferError("مصدر الملف لم يعد متاحاً: " + str(source))
+class WifiReceiverConnectionError(WifiReceiverTransferError):
+    """The phone receiver is temporarily unreachable."""
 
+
+class WifiReceiverInsufficientStorageError(WifiReceiverTransferError):
+    """The receiver explicitly reported insufficient phone storage."""
+
+
+def _decode_json_response(response):
+    try:
+        raw = response.read(65536)
+    except (OSError, http.client.HTTPException, TimeoutError) as exc:
+        raise WifiReceiverConnectionError("انقطع الاتصال قبل استلام رد الهاتف.") from exc
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WifiReceiverTransferError(
+            f"رد الهاتف غير صالح (HTTP {response.status})."
+        ) from exc
+    if not isinstance(payload, dict):
+        raise WifiReceiverTransferError("رد الهاتف لا يحتوي بيانات نقل صالحة.")
+    return payload
+
+
+def _storage_failure(status, payload):
+    detail = str(payload.get("error") or "").casefold()
+    code = str(payload.get("code") or "").upper()
+    markers = (
+        "no space left on device",
+        "not enough free space",
+        "not enough space",
+        "insufficient storage",
+        "insufficient space",
+        "storage is full",
+        "storage full",
+        "enospc",
+        "errno 28",
+    )
+    return status == 507 or code == "INSUFFICIENT_STORAGE" or any(
+        marker in detail for marker in markers
+    )
+
+
+def _validate_upload_request(host, port, folder_name, subfolder):
     try:
         address = ipaddress.ip_address(str(host))
         if (
@@ -58,15 +82,67 @@ def upload_receiver_file(
         if any(part in (".", "..") for part in nested.split("/")):
             raise ValueError("invalid destination subfolder")
     except (TypeError, ValueError) as exc:
-        raise WifiReceiverTransferError("عنوان الهاتف أو مسار مجلد الاستقبال غير صالح.") from exc
+        raise WifiReceiverTransferError(
+            "عنوان الهاتف أو مسار مجلد الاستقبال غير صالح."
+        ) from exc
+    return str(address), port, folder, nested
 
-    length = source.stat().st_size
-    query = urlencode({
-        "folder": folder,
-        "subfolder": nested,
-        "name": source.name,
-    })
-    connection = http.client.HTTPConnection(str(address), port, timeout=120)
+
+def _request_destination_check(host, port, query):
+    connection = http.client.HTTPConnection(host, port, timeout=15)
+    try:
+        try:
+            connection.request(
+                "GET",
+                "/upload/check?" + query,
+                headers={"Accept": "application/json", "Connection": "close"},
+            )
+            response = connection.getresponse()
+        except (OSError, http.client.HTTPException, TimeoutError) as exc:
+            raise WifiReceiverConnectionError(
+                "انقطع الاتصال بالهاتف أثناء التحقق من الملف."
+            ) from exc
+        payload = _decode_json_response(response)
+        if _storage_failure(response.status, payload):
+            raise WifiReceiverInsufficientStorageError(
+                "INSUFFICIENT_STORAGE: "
+                + str(payload.get("error") or "Not enough free space")
+            )
+        if response.status == 404:
+            raise WifiReceiverTransferError(
+                "تطبيق الاستقبال على الهاتف قديم. حدّث CN PlayHub Wi-Fi Receiver حتى يدعم تخطي الملفات الموجودة."
+            )
+        if response.status != 200 or payload.get("ok") is not True:
+            raise WifiReceiverTransferError(
+                str(payload.get("error") or f"فشل فحص الوجهة (HTTP {response.status}).")
+            )
+        return payload
+    finally:
+        connection.close()
+
+
+def _upload_receiver_file_once(
+    host, port, source, folder, nested, cancel_event, progress_callback,
+    transfer_id, transfer_total_bytes, transfer_completed_bytes,
+    transfer_file_index, transfer_file_count,
+):
+    try:
+        length = source.stat().st_size
+    except OSError as exc:
+        raise WifiReceiverTransferError(
+            "تعذر قراءة معلومات ملف المصدر " + source.name + ": " + str(exc)
+        ) from exc
+    query = urlencode({"folder": folder, "subfolder": nested, "name": source.name})
+    check = _request_destination_check(host, port, query)
+    if check.get("exists"):
+        return {
+            "ok": True, "skipped": True,
+            "name": str(check.get("name") or source.name),
+            "bytes": 0, "path": str(check.get("path") or ""),
+            "folder": folder, "relative_subfolder": nested,
+        }
+
+    connection = http.client.HTTPConnection(host, port, timeout=120)
     sent = 0
     try:
         if cancel_event is not None and cancel_event.is_set():
@@ -91,16 +167,37 @@ def upload_receiver_file(
             connection.putheader("X-CNPH-Transfer-File-Index", str(index))
             connection.putheader("X-CNPH-Transfer-File-Count", str(count))
         connection.putheader("Connection", "close")
-        connection.endheaders()
+        try:
+            connection.endheaders()
+        except (OSError, http.client.HTTPException, TimeoutError) as exc:
+            raise WifiReceiverConnectionError(
+                "تعذر إنشاء اتصال الرفع بالهاتف."
+            ) from exc
 
-        with source.open("rb") as stream:
+        try:
+            stream = source.open("rb")
+        except OSError as exc:
+            raise WifiReceiverTransferError(
+                "تعذر فتح ملف المصدر " + source.name + ": " + str(exc)
+            ) from exc
+        with stream:
             while True:
                 if cancel_event is not None and cancel_event.is_set():
                     raise WifiReceiverTransferCancelled("تم إلغاء الإرسال.")
-                chunk = stream.read(1024 * 1024)
+                try:
+                    chunk = stream.read(1024 * 1024)
+                except OSError as exc:
+                    raise WifiReceiverTransferError(
+                        "تعذر قراءة ملف المصدر " + source.name + ": " + str(exc)
+                    ) from exc
                 if not chunk:
                     break
-                connection.send(chunk)
+                try:
+                    connection.send(chunk)
+                except (OSError, http.client.HTTPException, TimeoutError) as exc:
+                    raise WifiReceiverConnectionError(
+                        "انقطع الاتصال أثناء إرسال " + source.name + "."
+                    ) from exc
                 sent += len(chunk)
                 if progress_callback is not None:
                     progress_callback(sent, length)
@@ -112,26 +209,71 @@ def upload_receiver_file(
         if cancel_event is not None and cancel_event.is_set():
             raise WifiReceiverTransferCancelled("تم إلغاء الإرسال.")
 
-        response = connection.getresponse()
-        raw = response.read(65536)
         try:
-            payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise WifiReceiverTransferError(
-                f"رد الهاتف غير صالح (HTTP {response.status})."
+            response = connection.getresponse()
+        except (OSError, http.client.HTTPException, TimeoutError) as exc:
+            raise WifiReceiverConnectionError(
+                "انقطع اتصال الهاتف قبل تأكيد حفظ " + source.name + "."
             ) from exc
+        payload = _decode_json_response(response)
+        if _storage_failure(response.status, payload):
+            raise WifiReceiverInsufficientStorageError(
+                "INSUFFICIENT_STORAGE: "
+                + str(payload.get("error") or "Not enough free space")
+            )
         if response.status not in (200, 201) or payload.get("ok") is not True:
-            detail = str(payload.get("error") or f"HTTP {response.status}")
-            raise WifiReceiverTransferError(detail)
+            raise WifiReceiverTransferError(
+                str(payload.get("error") or f"HTTP {response.status}")
+            )
+        if payload.get("skipped") is True:
+            payload["bytes"] = 0
+            return payload
         if int(payload.get("bytes") or 0) != length:
             raise WifiReceiverTransferError(
                 "أبلغ الهاتف عن حجم مستلم لا يطابق حجم الملف المرسل."
             )
+        payload["skipped"] = False
         return payload
-    except WifiReceiverTransferCancelled:
-        connection.close()
-        raise
-    except (OSError, http.client.HTTPException, TimeoutError) as exc:
-        raise WifiReceiverTransferError("تعذر إرسال " + source.name + ": " + str(exc)) from exc
     finally:
         connection.close()
+
+
+def upload_receiver_file(
+    host, port, source_path, folder_name, subfolder="",
+    cancel_event=None, progress_callback=None, *,
+    transfer_id=None, transfer_total_bytes=None, transfer_completed_bytes=0,
+    transfer_file_index=1, transfer_file_count=1, reconnect_callback=None,
+):
+    """Retry only this file after a connection loss; completed files stay intact."""
+    source = Path(source_path)
+    if not source.is_file():
+        raise WifiReceiverTransferError("مصدر الملف لم يعد متاحاً: " + str(source))
+    address, port, folder, nested = _validate_upload_request(
+        host, port, folder_name, subfolder
+    )
+    while True:
+        try:
+            return _upload_receiver_file_once(
+                address, port, source, folder, nested, cancel_event,
+                progress_callback, transfer_id, transfer_total_bytes,
+                transfer_completed_bytes, transfer_file_index, transfer_file_count,
+            )
+        except WifiReceiverConnectionError as exc:
+            if reconnect_callback is None:
+                raise
+            if cancel_event is not None and cancel_event.is_set():
+                raise WifiReceiverTransferCancelled(
+                    "تم إلغاء الإرسال أثناء انتظار اتصال الهاتف."
+                ) from exc
+            connection = reconnect_callback(exc)
+            if isinstance(connection, dict):
+                address = str(connection.get("ip") or address)
+                port = int(connection.get("port") or port)
+            elif isinstance(connection, (tuple, list)) and len(connection) == 2:
+                address = str(connection[0] or address)
+                port = int(connection[1] or port)
+            elif connection is False:
+                raise
+            address, port, folder, nested = _validate_upload_request(
+                address, port, folder, nested
+            )

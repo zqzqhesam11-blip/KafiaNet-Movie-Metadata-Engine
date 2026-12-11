@@ -17,6 +17,7 @@ on:
       - feature/ios-vlc-nplayer-transfer-20261207
       - fix/red-dead-repeat-install-handles-20261208
       - feature/break-window-wifi-receiver-smart-folder-20261208
+      - fix/break-window-wifi-resume-skip-storage-20261211
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -208,7 +209,7 @@ jobs:
           }
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\aapt.exe'
           $badging = (& $aapt dump badging $receiverApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='6' versionName='0.6.0'") {
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='7' versionName='0.7.0'") {
             throw "Standalone WiFi Receiver package/version validation failed: $badging"
           }
           $permissions = (& $aapt dump permissions $receiverApk | Out-String)
@@ -613,7 +614,7 @@ jobs:
             throw 'Android SDK aapt.exe is missing during bundled receiver verification.'
           }
           $bundledReceiverBadging = (& $aapt dump badging (Join-Path $androidSupport 'CNPlayHubWiFiReceiver.apk') | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $bundledReceiverBadging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='6' versionName='0.6.0'") {
+          if ($LASTEXITCODE -ne 0 -or $bundledReceiverBadging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='7' versionName='0.7.0'") {
             throw "Bundled CN PlayHub Wi-Fi Receiver identity/version mismatch: $bundledReceiverBadging"
           }
           Write-Host 'Verified Shizuku, unified assistant, and CN PlayHub Wi-Fi Receiver APKs inside _internal/android_support.' -ForegroundColor Green

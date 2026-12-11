@@ -7,6 +7,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+import socket
+import uuid
 import sys
 
 # Running this file directly sets sys.path[0] to validation/, not the repo root.
@@ -15,7 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from engine.wifi_receiver_transfer import upload_receiver_file
+from engine.wifi_receiver_transfer import (
+    WifiReceiverInsufficientStorageError,
+    upload_receiver_file,
+)
 from engine.wifi_receiver_discovery import CONTROL_SERVICE_TYPE, SERVICE_TYPE, WifiReceiverDiscovery
 
 RECEIVER_SOURCE = ROOT / "wifi-receiver-android" / "app" / "src" / "main" / "java" / "com" / "kafianet" / "wifireceiver" / "ReceiverService.java"
@@ -27,12 +32,65 @@ class ReceiverHandler(BaseHTTPRequestHandler):
     created_directories = []
     storage_ready = True
     transfer_headers = []
+    upload_attempts = 0
+    drop_next_upload = False
+    storage_full = False
 
     def log_message(self, format, *args):
         return
 
+    def _json(self, status, payload):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _resolve_directory(self, query):
+        folder = (query.get("folder") or [""])[0]
+        subfolder = (query.get("subfolder") or [""])[0]
+        name = (query.get("name") or [""])[0]
+        if not folder or folder in (".", "..") or "/" in folder or "\\" in folder:
+            self.send_error(400)
+            return None, None, None, None
+        parts = [folder] + [p for p in subfolder.replace("\\", "/").split("/") if p]
+        if any(p in (".", "..") or "/" in p or "\\" in p for p in parts):
+            self.send_error(400)
+            return None, None, None, None
+        directory = self.storage_root.joinpath(*parts)
+        missing = []
+        cursor = directory
+        while not cursor.exists():
+            missing.append(cursor)
+            if cursor.parent == cursor:
+                break
+            cursor = cursor.parent
+        for item in reversed(missing):
+            item.mkdir(exist_ok=True)
+            self.created_directories.append(str(item))
+        if not directory.is_dir():
+            self.send_error(409)
+            return None, None, None, None
+        return folder, subfolder, directory, directory / name
+
     def do_GET(self):
-        if urlsplit(self.path).path != "/health":
+        parsed = urlsplit(self.path)
+        if parsed.path == "/upload/check":
+            folder, subfolder, directory, candidate = self._resolve_directory(
+                parse_qs(parsed.query)
+            )
+            if directory is None:
+                return
+            self._json(200, {
+                "ok": True,
+                "exists": candidate.exists(),
+                "name": candidate.name,
+                "path": str(candidate),
+            })
+            return
+        if parsed.path != "/health":
             self.send_error(404)
             return
         payload = {
@@ -44,17 +102,12 @@ class ReceiverHandler(BaseHTTPRequestHandler):
             "android_sdk": 31,
             "port": self.server.server_port,
             "mdns": "_cnphrx._tcp.",
-            "version": "0.6.0",
+            "version": "0.7.0",
             "destination": "/storage/emulated/0/كافية نت",
             "storage_ready": bool(self.storage_ready),
             "auth_required": False,
         }
-        body = json.dumps(payload).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self._json(200, payload)
 
     def do_POST(self):
         parsed = urlsplit(self.path)
@@ -73,30 +126,24 @@ class ReceiverHandler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
 
-        directory = self.storage_root.joinpath(*parts)
-        missing = []
-        cursor = directory
-        while not cursor.exists():
-            missing.append(cursor)
-            if cursor.parent == cursor:
-                break
-            cursor = cursor.parent
-        for item in reversed(missing):
-            item.mkdir(exist_ok=True)
-            self.created_directories.append(str(item))
-        if not directory.is_dir():
-            self.send_error(409)
+        folder, subfolder, directory, candidate = self._resolve_directory(query)
+        if directory is None:
+            return
+        if candidate.exists():
+            self._json(200, {
+                "ok": True, "skipped": True, "name": candidate.name,
+                "bytes": 0, "path": str(candidate), "folder": folder,
+                "relative_subfolder": subfolder,
+            })
+            return
+        if self.storage_full:
+            self._json(507, {
+                "ok": False, "code": "INSUFFICIENT_STORAGE",
+                "error": "Not enough free space",
+            })
             return
 
-        candidate = directory / name
-        if candidate.exists():
-            suffix = candidate.suffix
-            base = candidate.stem if suffix else candidate.name
-            index = 2
-            while candidate.exists():
-                candidate = directory / f"{base} ({index}){suffix}"
-                index += 1
-
+        ReceiverHandler.upload_attempts += 1
         self.transfer_headers.append({
             key: self.headers.get(key)
             for key in (
@@ -108,8 +155,22 @@ class ReceiverHandler(BaseHTTPRequestHandler):
             )
         })
         length = int(self.headers.get("Content-Length") or 0)
+        temporary = directory / ("." + candidate.name + "." + uuid.uuid4().hex + ".part")
         remaining = length
-        with candidate.open("wb") as output:
+        with temporary.open("wb") as output:
+            if ReceiverHandler.drop_next_upload:
+                ReceiverHandler.drop_next_upload = False
+                partial = min(length, 8192)
+                chunk = self.rfile.read(partial)
+                output.write(chunk)
+                output.flush()
+                temporary.unlink(missing_ok=True)
+                try:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                self.close_connection = True
+                return
             while remaining:
                 chunk = self.rfile.read(min(65536, remaining))
                 if not chunk:
@@ -117,24 +178,21 @@ class ReceiverHandler(BaseHTTPRequestHandler):
                 output.write(chunk)
                 remaining -= len(chunk)
         if remaining:
-            candidate.unlink(missing_ok=True)
+            temporary.unlink(missing_ok=True)
             self.send_error(400)
             return
+        temporary.replace(candidate)
 
         payload = {
             "ok": True,
+            "skipped": False,
             "name": candidate.name,
             "bytes": length,
             "path": str(candidate),
             "folder": folder,
             "relative_subfolder": subfolder,
         }
-        body = json.dumps(payload).encode("utf-8")
-        self.send_response(201)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self._json(201, payload)
 
 
 def main():
@@ -148,6 +206,10 @@ def main():
 
         ReceiverHandler.storage_root = storage
         ReceiverHandler.created_directories = []
+        ReceiverHandler.transfer_headers = []
+        ReceiverHandler.upload_attempts = 0
+        ReceiverHandler.drop_next_upload = False
+        ReceiverHandler.storage_full = False
         server = ThreadingHTTPServer(("127.0.0.1", 0), ReceiverHandler)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -181,6 +243,7 @@ def main():
                 progress_callback=lambda sent, total: progress.append((sent, total)),
             )
             assert result["ok"] is True
+            assert result["skipped"] is False
             assert result["folder"] == "المدينة البعيدة الموسم الثالث"
             assert Path(result["path"]).parent == existing
             assert Path(result["path"]).read_bytes() == first_file.read_bytes()
@@ -229,6 +292,7 @@ def main():
             second_source.mkdir()
             second_file = second_source / "3.mp4"
             second_file.write_bytes(b"episode-two-payload")
+            uploads_before_skip = ReceiverHandler.upload_attempts
             second = upload_receiver_file(
                 "127.0.0.1",
                 server.server_port,
@@ -236,8 +300,45 @@ def main():
                 "المدينة البعيدة الموسم الثالث",
             )
             assert second["ok"] is True
-            assert second["name"] == "3 (2).mp4"
+            assert second["skipped"] is True
+            assert second["name"] == "3.mp4"
+            assert second["bytes"] == 0
+            assert ReceiverHandler.upload_attempts == uploads_before_skip
             assert Path(result["path"]).read_bytes() == b"episode-one-payload"
+
+            interrupted_source = temp_root / "resume-current.bin"
+            interrupted_payload = b"current-file-after-reconnect-" * 2048
+            interrupted_source.write_bytes(interrupted_payload)
+            ReceiverHandler.drop_next_upload = True
+            reconnect_calls = []
+            resumed = upload_receiver_file(
+                "127.0.0.1",
+                server.server_port,
+                interrupted_source,
+                "Resume Check",
+                reconnect_callback=lambda error: (
+                    reconnect_calls.append(str(error)) or ("127.0.0.1", server.server_port)
+                ),
+            )
+            assert reconnect_calls, "connection loss did not trigger a retry"
+            assert resumed["ok"] is True and resumed["skipped"] is False
+            assert Path(resumed["path"]).read_bytes() == interrupted_payload
+            assert not list((storage / "Resume Check").glob("*.part"))
+
+            ReceiverHandler.storage_full = True
+            try:
+                upload_receiver_file(
+                    "127.0.0.1",
+                    server.server_port,
+                    interrupted_source,
+                    "Storage Check",
+                )
+            except WifiReceiverInsufficientStorageError:
+                pass
+            else:
+                raise AssertionError("507 insufficient storage was not classified")
+            finally:
+                ReceiverHandler.storage_full = False
 
             # An existing nested folder is reused rather than recreated.
             nested_dir = existing / "الترجمات"
@@ -290,7 +391,12 @@ def main():
     ).read_text(encoding="utf-8")
     assert 'new File(Environment.getExternalStorageDirectory(), "كافية نت")' in receiver_source
     assert "if (!destination.exists() && !destination.mkdirs())" in receiver_source
-    assert "uniqueDestination(directory, safeName)" in receiver_source
+    assert "uniqueDestination(directory, safeName)" not in receiver_source
+    assert '"/upload/check"' in receiver_source
+    assert 'skipped.put("skipped", true)' in receiver_source
+    assert "drainExactly(input, contentLength)" in receiver_source
+    assert 'json.put("code", "INSUFFICIENT_STORAGE")' in receiver_source
+    assert 'json.put("version", "0.7.0")' in receiver_source
     assert 'put("destination", "/storage/emulated/0/كافية نت")' in receiver_source
     assert "android.permission.MANAGE_EXTERNAL_STORAGE" in manifest_source
     assert "android.permission.WAKE_LOCK" in manifest_source
@@ -352,7 +458,7 @@ def main():
     for forbidden in ("ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECEIVE_BOOT_COMPLETED", "BOOT_COMPLETED"):
         assert forbidden not in manifest_source
 
-    print("WIFI RECEIVER STREAM / EXISTING FOLDER / NO-OVERWRITE SIMULATION: PASS")
+    print("WIFI RECEIVER STREAM / SKIP-EXISTING / RECONNECT / STORAGE SIMULATION: PASS")
 
 
 if __name__ == "__main__":

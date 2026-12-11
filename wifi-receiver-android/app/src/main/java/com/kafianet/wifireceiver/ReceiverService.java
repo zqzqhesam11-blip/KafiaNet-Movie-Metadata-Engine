@@ -692,6 +692,22 @@ public final class ReceiverService extends Service {
                 return;
             }
 
+            if ("GET".equals(method) && "/upload/check".equals(path)) {
+                Map<String, String> query = parseQuery(target);
+                String folderName = safePathSegment(query.get("folder"), "ملفات مختارة");
+                java.util.List<String> subfolders = safeRelativePathSegments(query.get("subfolder"));
+                File directory = getReceiveDirectory(folderName, subfolders);
+                String safeName = safeFileName(query.get("name"));
+                File destination = new File(directory, safeName);
+                JSONObject result = new JSONObject();
+                result.put("ok", true);
+                result.put("exists", destination.exists());
+                result.put("name", safeName);
+                result.put("path", destination.getAbsolutePath());
+                writeJson(output, 200, result);
+                return;
+            }
+
             if ("GET".equals(method) && "/files".equals(path)) {
                 writeJson(output, 200, filesJson());
                 return;
@@ -725,68 +741,88 @@ public final class ReceiverService extends Service {
                 String folderName = safePathSegment(query.get("folder"), "ملفات مختارة");
                 java.util.List<String> subfolders = safeRelativePathSegments(query.get("subfolder"));
                 File directory = getReceiveDirectory(folderName, subfolders);
-                if (contentLength > directory.getUsableSpace()) {
-                    writeJson(output, 507, errorJson("Not enough free space"));
+                String safeName = safeFileName(query.get("name"));
+                File destination = new File(directory, safeName);
+
+                // Serialize writes so two simultaneous requests cannot overwrite a
+                // completed file after independently passing the preflight check.
+                synchronized (this) {
+                    if (destination.exists()) {
+                        drainExactly(input, contentLength);
+                        JSONObject skipped = new JSONObject();
+                        skipped.put("ok", true);
+                        skipped.put("skipped", true);
+                        skipped.put("name", safeName);
+                        skipped.put("bytes", 0);
+                        skipped.put("path", destination.getAbsolutePath());
+                        skipped.put("folder", folderName);
+                        skipped.put("relative_subfolder", android.text.TextUtils.join("/", subfolders));
+                        writeJson(output, 200, skipped);
+                        responseStarted = true;
+                        return;
+                    }
+                    if (contentLength > directory.getUsableSpace()) {
+                        writeJson(output, 507, insufficientStorageJson("Not enough free space"));
+                        responseStarted = true;
+                        return;
+                    }
+
+                    String requestedId = headers.get("x-cnph-transfer-id");
+                    transferId = requestedId == null ? "" : requestedId.replaceAll("[^A-Za-z0-9_-]", "");
+                    if (transferId.isEmpty()) transferId = UUID.randomUUID().toString();
+                    long totalBytes = parsePositiveLong(
+                            headers.get("x-cnph-transfer-total-bytes"), contentLength
+                    );
+                    long completedBytes = parsePositiveLong(
+                            headers.get("x-cnph-transfer-completed-bytes"), 0L
+                    );
+                    completedBytes = Math.min(completedBytes, totalBytes);
+                    int fileIndex = parsePositiveInt(headers.get("x-cnph-transfer-file-index"), 1);
+                    int fileCount = parsePositiveInt(headers.get("x-cnph-transfer-file-count"), 1);
+                    fileIndex = Math.min(fileIndex, fileCount);
+                    beginTransfer(
+                            transferId, safeName, folderName,
+                            android.text.TextUtils.join("/", subfolders),
+                            totalBytes, completedBytes, fileIndex, fileCount
+                    );
+                    transferStarted = true;
+
+                    temporaryFile = new File(
+                            directory, "." + safeName + "." + UUID.randomUUID() + ".part"
+                    );
+                    final String progressId = transferId;
+                    long copied = copyExactly(input, temporaryFile, contentLength,
+                            received -> publishTransferProgress(progressId, received, false));
+                    if (!temporaryFile.renameTo(destination)) {
+                        throw new IOException("Could not finalize the received file");
+                    }
+                    temporaryFile = null;
+
+                    JSONObject result = new JSONObject();
+                    result.put("ok", true);
+                    result.put("skipped", false);
+                    result.put("name", destination.getName());
+                    result.put("bytes", copied);
+                    result.put("path", destination.getAbsolutePath());
+                    result.put("folder", folderName);
+                    result.put("relative_subfolder", android.text.TextUtils.join("/", subfolders));
+                    writeJson(output, 201, result);
+                    responseStarted = true;
+
+                    Intent event = new Intent(ACTION_FILE_RECEIVED);
+                    event.setPackage(getPackageName());
+                    event.putExtra("name", destination.getName());
+                    event.putExtra("bytes", copied);
+                    sendBroadcast(event);
+
+                    publishTransferProgress(transferId, copied, true);
+                    boolean isLastFile = fileIndex >= fileCount;
+                    if (isLastFile) {
+                        finishTransfer(transferId, true, "");
+                        transferFinished = true;
+                    }
                     return;
                 }
-
-                String safeName = safeFileName(query.get("name"));
-                String requestedId = headers.get("x-cnph-transfer-id");
-                transferId = requestedId == null ? "" : requestedId.replaceAll("[^A-Za-z0-9_-]", "");
-                if (transferId.isEmpty()) transferId = UUID.randomUUID().toString();
-                long totalBytes = parsePositiveLong(
-                        headers.get("x-cnph-transfer-total-bytes"), contentLength
-                );
-                long completedBytes = parsePositiveLong(
-                        headers.get("x-cnph-transfer-completed-bytes"), 0L
-                );
-                completedBytes = Math.min(completedBytes, totalBytes);
-                int fileIndex = parsePositiveInt(headers.get("x-cnph-transfer-file-index"), 1);
-                int fileCount = parsePositiveInt(headers.get("x-cnph-transfer-file-count"), 1);
-                fileIndex = Math.min(fileIndex, fileCount);
-                beginTransfer(
-                        transferId, safeName, folderName,
-                        android.text.TextUtils.join("/", subfolders),
-                        totalBytes, completedBytes, fileIndex, fileCount
-                );
-                transferStarted = true;
-
-                File destination = uniqueDestination(directory, safeName);
-                temporaryFile = new File(
-                        directory, destination.getName() + "." + UUID.randomUUID() + ".part"
-                );
-
-                final String progressId = transferId;
-                long copied = copyExactly(input, temporaryFile, contentLength,
-                        received -> publishTransferProgress(progressId, received, false));
-                if (!temporaryFile.renameTo(destination)) {
-                    throw new IOException("Could not finalize the received file");
-                }
-                temporaryFile = null;
-
-                JSONObject result = new JSONObject();
-                result.put("ok", true);
-                result.put("name", destination.getName());
-                result.put("bytes", copied);
-                result.put("path", destination.getAbsolutePath());
-                result.put("folder", folderName);
-                result.put("relative_subfolder", android.text.TextUtils.join("/", subfolders));
-                writeJson(output, 201, result);
-                responseStarted = true;
-
-                Intent event = new Intent(ACTION_FILE_RECEIVED);
-                event.setPackage(getPackageName());
-                event.putExtra("name", destination.getName());
-                event.putExtra("bytes", copied);
-                sendBroadcast(event);
-
-                publishTransferProgress(transferId, copied, true);
-                boolean isLastFile = fileIndex >= fileCount;
-                if (isLastFile) {
-                    finishTransfer(transferId, true, "");
-                    transferFinished = true;
-                }
-                return;
             }
 
             writeJson(output, 404, errorJson("Unknown endpoint"));
@@ -800,9 +836,13 @@ public final class ReceiverService extends Service {
             }
             if (!responseStarted) {
                 try {
-                    int status = error instanceof SecurityException ? 403
+                    int status = isInsufficientStorageError(error) ? 507
+                            : error instanceof SecurityException ? 403
                             : error instanceof IllegalArgumentException ? 400 : 500;
-                    writeJson(socket.getOutputStream(), status, errorJson(error.getMessage()));
+                    JSONObject failure = status == 507
+                            ? insufficientStorageJson(error.getMessage())
+                            : errorJson(error.getMessage());
+                    writeJson(socket.getOutputStream(), status, failure);
                 } catch (Exception ignored) {
                 }
             }
@@ -821,7 +861,7 @@ public final class ReceiverService extends Service {
         json.put("android_sdk", Build.VERSION.SDK_INT);
         json.put("port", PORT);
         json.put("mdns", "_cnphrx._tcp.");
-        json.put("version", "0.6.0");
+        json.put("version", "0.7.0");
         json.put("destination", "/storage/emulated/0/كافية نت");
         json.put("storage_ready", hasStorageAccess());
         json.put("auth_required", false);
@@ -947,6 +987,47 @@ public final class ReceiverService extends Service {
         return line.toString("ISO-8859-1");
     }
 
+    private static void drainExactly(InputStream input, long expectedBytes) throws IOException {
+        byte[] buffer = new byte[64 * 1024];
+        long remaining = expectedBytes;
+        while (remaining > 0) {
+            int read = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+            if (read < 0) {
+                throw new IOException("Upload ended before Content-Length bytes arrived");
+            }
+            if (read == 0) continue;
+            remaining -= read;
+        }
+    }
+
+    private static boolean isInsufficientStorageError(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            String message = current.getMessage();
+            if (message != null) {
+                String lowered = message.toLowerCase(Locale.ROOT);
+                if (lowered.contains("no space left on device")
+                        || lowered.contains("not enough free space")
+                        || lowered.contains("not enough space")
+                        || lowered.contains("enospc")
+                        || lowered.contains("errno 28")) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static JSONObject insufficientStorageJson(String message) {
+        JSONObject json = errorJson(message == null ? "Not enough free space" : message);
+        try {
+            json.put("code", "INSUFFICIENT_STORAGE");
+        } catch (Exception ignored) {
+        }
+        return json;
+    }
+
     private static long parsePositiveLong(String raw, long fallback) {
         try {
             long value = Long.parseLong(raw == null ? "" : raw.trim());
@@ -1013,20 +1094,6 @@ public final class ReceiverService extends Service {
         if (name.isEmpty() || ".".equals(name) || "..".equals(name)) name = "received.bin";
         if (name.length() > 180) name = name.substring(name.length() - 180);
         return name;
-    }
-
-    private static File uniqueDestination(File directory, String name) {
-        File candidate = new File(directory, name);
-        if (!candidate.exists()) return candidate;
-        int dot = name.lastIndexOf('.');
-        String base = dot > 0 ? name.substring(0, dot) : name;
-        String extension = dot > 0 ? name.substring(dot) : "";
-        int index = 2;
-        do {
-            candidate = new File(directory, base + " (" + index + ")" + extension);
-            index++;
-        } while (candidate.exists());
-        return candidate;
     }
 
     private static void writeJson(OutputStream output, int status, JSONObject body) throws IOException {

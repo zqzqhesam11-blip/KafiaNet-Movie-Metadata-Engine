@@ -22,7 +22,8 @@ def main():
 
     generic_names = (
         "الموسم الثالث", "الموسم 3", "الجزء الثالث", "الجزء 3",
-        "Season 3", "season 3", "S3", "s3", "S 3", "3",
+        "Season 3", "season 3", "Season - 1", "Season-1",
+        "S3", "s3", "S 3", "S1", "s1", "3",
         "مترجم", "مدبلج", "ترجمة", "دبلجة", "Translated", "Dubbed", "Subbed",
     )
     for generic in generic_names:
@@ -69,10 +70,35 @@ def main():
             (root / "Series" / "Season 3" / "S3" / "episode.mp4", "Series"),
             (root / "Series" / "season 3" / "s3" / "episode.mp4", "Series"),
             (root / "Series" / "Part 3" / "3.mkv", "Series"),
+            (root / "Series" / "S1" / "episode.mkv", "Series"),
+            (root / "Series" / "s1" / "episode.mkv", "Series"),
+            (root / "Series" / "Season 1" / "episode.mkv", "Series"),
+            (root / "Series" / "Season - 1" / "episode.mkv", "Series"),
         )
         for source_path, expected in path_cases:
             source_path.parent.mkdir(parents=True, exist_ok=True)
             assert AppController._suggest_break_folder_name(source_path) == expected, str(source_path)
+
+        season_directories = [
+            root / "Series" / "S1",
+            root / "Series" / "Season - 1",
+        ]
+        for season_directory in season_directories:
+            season_directory.mkdir(parents=True, exist_ok=True)
+            (season_directory / "episode.mkv").write_bytes(b"episode")
+        season_folder_plan = AppController._break_copy_batch_plan(
+            [str(item) for item in season_directories]
+        )
+        assert [item["folder_name"] for item in season_folder_plan] == [
+            "Series", "Series"
+        ], season_folder_plan
+        assert [item["destination"] for item in season_folder_plan] == [
+            "/sdcard/كافية نت/Series",
+            "/sdcard/كافية نت/Series",
+        ], season_folder_plan
+        top_level_season = root / "S1"
+        top_level_season.mkdir()
+        assert AppController._suggest_break_folder_name(top_level_season) == "ملفات مختارة"
 
         movie_file = root / "Film 2026.mkv"
         movie_file.write_bytes(b"media")
@@ -130,6 +156,20 @@ def main():
             "(2026) الكرامة", "(2026) الكرامة"
         ]
         assert len({item["destination"] for item in same_source_plan}) == 1
+
+        duplicate_name_dir = root / "Duplicate Name"
+        duplicate_name_dir.mkdir()
+        duplicate_name_a = duplicate_name_dir / "a" / "same.mp4"
+        duplicate_name_b = duplicate_name_dir / "b" / "same.mp4"
+        duplicate_name_a.parent.mkdir()
+        duplicate_name_b.parent.mkdir()
+        duplicate_name_a.write_bytes(b"first")
+        duplicate_name_b.write_bytes(b"second")
+        duplicate_name_plan = AppController._break_copy_file_batch_plan(
+            [str(duplicate_name_a), str(duplicate_name_b)], "Duplicate Target"
+        )
+        assert len(duplicate_name_plan) == 2
+        assert duplicate_name_plan[0]["destination"] == duplicate_name_plan[1]["destination"]
 
         # Explicitly entered shared folder names remain supported.
         explicit_multi_source_plan = AppController._break_copy_file_batch_plan(
@@ -310,15 +350,11 @@ def main():
         assert mixed_plan[1]["destination"] == "/sdcard/كافية نت/Dropped Files"
         assert mixed_plan[3]["destination"] == "/sdcard/كافية نت/Dropped Files"
 
-        try:
-            AppController._break_copy_drop_plan([
-                str(batch_parent / "Film 1"),
-                str(movie_file),
-            ], "Film 1")
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("A file destination must not collide with a dropped folder.")
+        merged_folder_and_file = AppController._break_copy_drop_plan([
+            str(batch_parent / "Film 1"),
+            str(movie_file),
+        ], "Film 1")
+        assert merged_folder_and_file[0]["folder_name"] == merged_folder_and_file[1]["folder_name"]
 
         assert [item["folder_name"] for item in batch_plan] == [
             "Film 1", "Film 2", "Episode 03"
@@ -445,6 +481,19 @@ def main():
     assert summary["completed"] == 1, summary
     assert summary["completedToday"] == 1, summary
     assert summary["totalCopies"] == 1, summary
+
+    assert AppController._is_wifi_receiver_insufficient_storage_failure(
+        "INSUFFICIENT_STORAGE: Not enough free space"
+    )
+    assert AppController._is_wifi_receiver_insufficient_storage_failure(
+        "No space left on device (ENOSPC)"
+    )
+    assert not AppController._is_wifi_receiver_insufficient_storage_failure(
+        "[WinError 6] The handle is invalid"
+    )
+    assert "def retryBreakCopy(self, serial)" in (
+        ROOT.joinpath("app_qml.py").read_text(encoding="utf-8")
+    )
 
     print("BREAK WINDOW MEDIA COPY SIMULATION: PASS")
 

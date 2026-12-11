@@ -106,6 +106,8 @@ Item {
     }
 
     function statusColor(status, hasError) {
+        if (status === "مساحة غير كافية")
+            return "#F1C75B"
         if (hasError || String(status || "").indexOf("فشل") >= 0)
             return "#FF8C8C"
         if (status === "اكتمل" || status === "مكتمل" || status === "تم النسخ")
@@ -518,7 +520,8 @@ Item {
                                 && !Boolean(modelData.cancelled)
 
                             width: breakOperationsList.width
-                            height: successfulBreakCopy ? 48 : 82
+                            height: successfulBreakCopy ? 48
+                                    : Boolean(modelData.retryable) ? 106 : 82
                             radius: 9
                             color: successfulBreakCopy ? "#15372F" : "#111722"
                             border.width: 1
@@ -592,7 +595,9 @@ Item {
                                                     : String(modelData.operation || modelData.status || "")
                                                       + " • " + String(modelData.speed || "--")
                                                       + " • ETA " + String(modelData.eta || "--")
-                                            color: modelData.error ? "#F0A36B" : "#8996AA"
+                                            color: modelData.status === "مساحة غير كافية"
+                                                   ? "#F1C75B"
+                                                   : modelData.error ? "#F0A36B" : "#8996AA"
                                             font.pixelSize: 9
                                             elide: Text.ElideRight
                                         }
@@ -667,10 +672,39 @@ Item {
                                             }
                                         }
 
+                                        Button {
+                                            visible: Boolean(modelData.retryable)
+                                                     && Boolean(modelData.completed)
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 23
+                                            text: "إعادة المحاولة"
+                                            onClicked: {
+                                                if (appController)
+                                                    appController.retryBreakCopy(
+                                                        String(modelData.serial || "")
+                                                    )
+                                            }
+                                            background: Rectangle {
+                                                radius: 6
+                                                color: parent.pressed ? "#69531F" : "#4B3D1C"
+                                                border.color: "#B99436"
+                                            }
+                                            contentItem: Text {
+                                                text: "إعادة المحاولة"
+                                                color: "#FFE39A"
+                                                font.pixelSize: 9
+                                                font.bold: true
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+
                                         Text {
                                             Layout.fillWidth: true
                                             visible: Boolean(modelData.cancelled)
-                                                     || (Boolean(modelData.completed) && Boolean(modelData.error))
+                                                     || (Boolean(modelData.completed)
+                                                         && Boolean(modelData.error)
+                                                         && !Boolean(modelData.retryable))
                                             text: modelData.cancelled ? "ملغي" : "فشل"
                                             color: "#F0A36B"
                                             font.pixelSize: 9
