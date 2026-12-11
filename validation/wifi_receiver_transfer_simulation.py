@@ -157,20 +157,21 @@ class ReceiverHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         temporary = directory / ("." + candidate.name + "." + uuid.uuid4().hex + ".part")
         remaining = length
-        with temporary.open("wb") as output:
-            if ReceiverHandler.drop_next_upload:
-                ReceiverHandler.drop_next_upload = False
+        if ReceiverHandler.drop_next_upload:
+            ReceiverHandler.drop_next_upload = False
+            with temporary.open("wb") as output:
                 partial = min(length, 8192)
                 chunk = self.rfile.read(partial)
                 output.write(chunk)
                 output.flush()
-                temporary.unlink(missing_ok=True)
-                try:
-                    self.connection.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-                self.close_connection = True
-                return
+            temporary.unlink(missing_ok=True)
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.close_connection = True
+            return
+        with temporary.open("wb") as output:
             while remaining:
                 chunk = self.rfile.read(min(65536, remaining))
                 if not chunk:
