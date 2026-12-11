@@ -221,6 +221,19 @@ def _upload_receiver_file_once(
             transfer_id, transfer_total_bytes, transfer_completed_bytes,
             transfer_file_index, transfer_file_count,
         )
+    available_bytes = check.get("free_bytes")
+    if available_bytes is not None:
+        try:
+            available_bytes = max(0, int(available_bytes))
+        except (TypeError, ValueError) as exc:
+            raise WifiReceiverTransferError(
+                "أرسل الهاتف قيمة غير صالحة للمساحة المتاحة."
+            ) from exc
+        if available_bytes < length:
+            raise WifiReceiverInsufficientStorageError(
+                "INSUFFICIENT_STORAGE: Not enough free space "
+                f"(needed {length} bytes, available {available_bytes} bytes)"
+            )
 
     connection = http.client.HTTPConnection(host, port, timeout=120)
     sent = 0

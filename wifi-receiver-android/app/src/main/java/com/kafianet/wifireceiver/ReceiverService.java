@@ -704,6 +704,7 @@ public final class ReceiverService extends Service {
                 result.put("exists", destination.exists());
                 result.put("name", safeName);
                 result.put("path", destination.getAbsolutePath());
+                result.put("free_bytes", directory.getUsableSpace());
                 writeJson(output, 200, result);
                 return;
             }

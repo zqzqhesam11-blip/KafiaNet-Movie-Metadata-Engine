@@ -90,6 +90,7 @@ class ReceiverHandler(BaseHTTPRequestHandler):
                 "exists": candidate.exists(),
                 "name": candidate.name,
                 "path": str(candidate),
+                "free_bytes": 0 if self.storage_full else 1024 * 1024 * 1024,
             })
             return
         if parsed.path != "/health":
@@ -338,6 +339,7 @@ def main():
             assert not list((storage / "Resume Check").glob("*.part"))
 
             ReceiverHandler.storage_full = True
+            uploads_before_full = ReceiverHandler.upload_attempts
             try:
                 upload_receiver_file(
                     "127.0.0.1",
@@ -351,6 +353,9 @@ def main():
                 raise AssertionError("507 insufficient storage was not classified")
             finally:
                 ReceiverHandler.storage_full = False
+            assert ReceiverHandler.upload_attempts == uploads_before_full, (
+                "low-storage preflight must stop before streaming file bytes"
+            )
 
             # An existing nested folder is reused rather than recreated.
             nested_dir = existing / "الترجمات"
@@ -405,6 +410,7 @@ def main():
     assert "if (!destination.exists() && !destination.mkdirs())" in receiver_source
     assert "uniqueDestination(directory, safeName)" not in receiver_source
     assert '"/upload/check"' in receiver_source
+    assert 'result.put("free_bytes", directory.getUsableSpace())' in receiver_source
     assert 'skipped.put("skipped", true)' in receiver_source
     assert 'publishTransferProgress(transferId, 0L, true)' in receiver_source
     assert 'finishTransfer(transferId, true, "")' in receiver_source
