@@ -749,6 +749,25 @@ public final class ReceiverService extends Service {
                 synchronized (this) {
                     if (destination.exists()) {
                         drainExactly(input, contentLength);
+                        String requestedId = headers.get("x-cnph-transfer-id");
+                        transferId = requestedId == null ? "" : requestedId.replaceAll("[^A-Za-z0-9_-]", "");
+                        if (transferId.isEmpty()) transferId = UUID.randomUUID().toString();
+                        long totalBytes = parsePositiveLong(
+                                headers.get("x-cnph-transfer-total-bytes"), 0L
+                        );
+                        long completedBytes = parsePositiveLong(
+                                headers.get("x-cnph-transfer-completed-bytes"), 0L
+                        );
+                        completedBytes = Math.min(completedBytes, totalBytes);
+                        int fileIndex = parsePositiveInt(headers.get("x-cnph-transfer-file-index"), 1);
+                        int fileCount = parsePositiveInt(headers.get("x-cnph-transfer-file-count"), 1);
+                        fileIndex = Math.min(fileIndex, fileCount);
+                        beginTransfer(
+                                transferId, safeName, folderName,
+                                android.text.TextUtils.join("/", subfolders),
+                                totalBytes, completedBytes, fileIndex, fileCount
+                        );
+                        transferStarted = true;
                         JSONObject skipped = new JSONObject();
                         skipped.put("ok", true);
                         skipped.put("skipped", true);
@@ -759,6 +778,11 @@ public final class ReceiverService extends Service {
                         skipped.put("relative_subfolder", android.text.TextUtils.join("/", subfolders));
                         writeJson(output, 200, skipped);
                         responseStarted = true;
+                        publishTransferProgress(transferId, 0L, true);
+                        if (fileIndex >= fileCount) {
+                            finishTransfer(transferId, true, "");
+                            transferFinished = true;
+                        }
                         return;
                     }
                     if (contentLength > directory.getUsableSpace()) {

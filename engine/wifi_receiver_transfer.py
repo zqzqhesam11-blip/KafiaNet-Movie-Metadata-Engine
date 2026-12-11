@@ -121,6 +121,87 @@ def _request_destination_check(host, port, query):
         connection.close()
 
 
+def _transfer_headers(
+    transfer_id,
+    length,
+    transfer_total_bytes,
+    transfer_completed_bytes,
+    transfer_file_index,
+    transfer_file_count,
+):
+    headers = {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": str(length),
+        "Connection": "close",
+    }
+    if transfer_id:
+        safe_transfer_id = "".join(
+            character for character in str(transfer_id)
+            if character.isalnum() or character in "-_"
+        )[:80]
+        if not safe_transfer_id:
+            raise WifiReceiverTransferError("معرّف جلسة النقل غير صالح.")
+        total = max(length, int(transfer_total_bytes or length))
+        completed = max(0, min(total, int(transfer_completed_bytes or 0)))
+        count = max(1, int(transfer_file_count or 1))
+        index = max(1, min(count, int(transfer_file_index or 1)))
+        headers.update({
+            "X-CNPH-Transfer-Id": safe_transfer_id,
+            "X-CNPH-Transfer-Total-Bytes": str(total),
+            "X-CNPH-Transfer-Completed-Bytes": str(completed),
+            "X-CNPH-Transfer-File-Index": str(index),
+            "X-CNPH-Transfer-File-Count": str(count),
+        })
+    return headers
+
+
+def _confirm_existing_file_skipped(
+    host, port, query, folder, nested, source_name,
+    transfer_id, transfer_total_bytes, transfer_completed_bytes,
+    transfer_file_index, transfer_file_count,
+):
+    connection = http.client.HTTPConnection(host, port, timeout=30)
+    try:
+        headers = _transfer_headers(
+            transfer_id, 0, transfer_total_bytes, transfer_completed_bytes,
+            transfer_file_index, transfer_file_count,
+        )
+        try:
+            connection.request(
+                "POST", "/upload?" + query, body=b"", headers=headers
+            )
+            response = connection.getresponse()
+        except (OSError, http.client.HTTPException, TimeoutError) as exc:
+            raise WifiReceiverConnectionError(
+                "انقطع الاتصال بالهاتف أثناء تأكيد تخطي الملف الموجود."
+            ) from exc
+        payload = _decode_json_response(response)
+        if _storage_failure(response.status, payload):
+            raise WifiReceiverInsufficientStorageError(
+                "INSUFFICIENT_STORAGE: "
+                + str(payload.get("error") or "Not enough free space")
+            )
+        if response.status == 404:
+            raise WifiReceiverTransferError(
+                "تطبيق الاستقبال على الهاتف قديم. حدّث CN PlayHub Wi-Fi Receiver."
+            )
+        if response.status not in (200, 201) or payload.get("ok") is not True:
+            raise WifiReceiverTransferError(
+                str(payload.get("error") or f"تعذر تأكيد تخطي الملف (HTTP {response.status}).")
+            )
+        return {
+            "ok": True,
+            "skipped": True,
+            "name": str(payload.get("name") or source_name),
+            "bytes": 0,
+            "path": str(payload.get("path") or ""),
+            "folder": folder,
+            "relative_subfolder": nested,
+        }
+    finally:
+        connection.close()
+
+
 def _upload_receiver_file_once(
     host, port, source, folder, nested, cancel_event, progress_callback,
     transfer_id, transfer_total_bytes, transfer_completed_bytes,
@@ -135,12 +216,11 @@ def _upload_receiver_file_once(
     query = urlencode({"folder": folder, "subfolder": nested, "name": source.name})
     check = _request_destination_check(host, port, query)
     if check.get("exists"):
-        return {
-            "ok": True, "skipped": True,
-            "name": str(check.get("name") or source.name),
-            "bytes": 0, "path": str(check.get("path") or ""),
-            "folder": folder, "relative_subfolder": nested,
-        }
+        return _confirm_existing_file_skipped(
+            host, port, query, folder, nested, source.name,
+            transfer_id, transfer_total_bytes, transfer_completed_bytes,
+            transfer_file_index, transfer_file_count,
+        )
 
     connection = http.client.HTTPConnection(host, port, timeout=120)
     sent = 0
@@ -148,25 +228,11 @@ def _upload_receiver_file_once(
         if cancel_event is not None and cancel_event.is_set():
             raise WifiReceiverTransferCancelled("تم إلغاء الإرسال.")
         connection.putrequest("POST", "/upload?" + query)
-        connection.putheader("Content-Type", "application/octet-stream")
-        connection.putheader("Content-Length", str(length))
-        if transfer_id:
-            safe_transfer_id = "".join(
-                character for character in str(transfer_id)
-                if character.isalnum() or character in "-_"
-            )[:80]
-            if not safe_transfer_id:
-                raise WifiReceiverTransferError("معرّف جلسة النقل غير صالح.")
-            total = max(length, int(transfer_total_bytes or length))
-            completed = max(0, min(total, int(transfer_completed_bytes or 0)))
-            count = max(1, int(transfer_file_count or 1))
-            index = max(1, min(count, int(transfer_file_index or 1)))
-            connection.putheader("X-CNPH-Transfer-Id", safe_transfer_id)
-            connection.putheader("X-CNPH-Transfer-Total-Bytes", str(total))
-            connection.putheader("X-CNPH-Transfer-Completed-Bytes", str(completed))
-            connection.putheader("X-CNPH-Transfer-File-Index", str(index))
-            connection.putheader("X-CNPH-Transfer-File-Count", str(count))
-        connection.putheader("Connection", "close")
+        for header, value in _transfer_headers(
+            transfer_id, length, transfer_total_bytes,
+            transfer_completed_bytes, transfer_file_index, transfer_file_count,
+        ).items():
+            connection.putheader(header, value)
         try:
             connection.endheaders()
         except (OSError, http.client.HTTPException, TimeoutError) as exc:

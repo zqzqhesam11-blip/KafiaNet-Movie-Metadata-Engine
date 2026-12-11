@@ -35,6 +35,8 @@ class ReceiverHandler(BaseHTTPRequestHandler):
     upload_attempts = 0
     drop_next_upload = False
     storage_full = False
+    skipped_markers = []
+    finished_markers = []
 
     def log_message(self, format, *args):
         return
@@ -130,6 +132,11 @@ class ReceiverHandler(BaseHTTPRequestHandler):
         if directory is None:
             return
         if candidate.exists():
+            file_index = int(self.headers.get("X-CNPH-Transfer-File-Index") or 1)
+            file_count = int(self.headers.get("X-CNPH-Transfer-File-Count") or 1)
+            ReceiverHandler.skipped_markers.append((file_index, file_count))
+            if file_index >= file_count:
+                ReceiverHandler.finished_markers.append(True)
             self._json(200, {
                 "ok": True, "skipped": True, "name": candidate.name,
                 "bytes": 0, "path": str(candidate), "folder": folder,
@@ -211,6 +218,8 @@ def main():
         ReceiverHandler.upload_attempts = 0
         ReceiverHandler.drop_next_upload = False
         ReceiverHandler.storage_full = False
+        ReceiverHandler.skipped_markers = []
+        ReceiverHandler.finished_markers = []
         server = ThreadingHTTPServer(("127.0.0.1", 0), ReceiverHandler)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -305,6 +314,8 @@ def main():
             assert second["name"] == "3.mp4"
             assert second["bytes"] == 0
             assert ReceiverHandler.upload_attempts == uploads_before_skip
+            assert ReceiverHandler.skipped_markers[-1] == (1, 1)
+            assert ReceiverHandler.finished_markers[-1] is True
             assert Path(result["path"]).read_bytes() == b"episode-one-payload"
 
             interrupted_source = temp_root / "resume-current.bin"
@@ -395,6 +406,8 @@ def main():
     assert "uniqueDestination(directory, safeName)" not in receiver_source
     assert '"/upload/check"' in receiver_source
     assert 'skipped.put("skipped", true)' in receiver_source
+    assert 'publishTransferProgress(transferId, 0L, true)' in receiver_source
+    assert 'finishTransfer(transferId, true, "")' in receiver_source
     assert "drainExactly(input, contentLength)" in receiver_source
     assert 'json.put("code", "INSUFFICIENT_STORAGE")' in receiver_source
     assert 'json.put("version", "0.7.0")' in receiver_source
