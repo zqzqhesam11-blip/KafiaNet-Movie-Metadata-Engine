@@ -68,6 +68,16 @@ def main():
             "date": _stamp(0),
         },
         {
+            "id": "today-unknown-game",
+            "kind": "نسخ",
+            "status": "اكتمل",
+            "target_type": "android",
+            "serial": "DEVICE-E",
+            "game": "Bird in Hand 2025",
+            "units": 9,
+            "date": _stamp(0),
+        },
+        {
             "id": "today-failed",
             "kind": "نسخ",
             "status": "فشل",
@@ -80,6 +90,7 @@ def main():
     ]
     fake_controller = SimpleNamespace(
         _transfer_history=history,
+        _is_game_or_card_history_entry=AppController._is_game_or_card_history_entry,
         _copy_entry_units=AppController._copy_entry_units,
         _is_insufficient_storage_failure=AppController._is_insufficient_storage_failure,
     )
