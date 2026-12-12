@@ -3915,7 +3915,10 @@ def test_paths_and_ui():
     assert "ProgressBar {" in break_window_qml
     assert "function breakOperationRows()" in break_window_qml
     assert 'String(rows[i].kind || "") === "break_copy"' in break_window_qml
-    assert "height: successfulBreakCopy ? 48 : 82" in break_window_qml
+    # Successful rows use a compact card; retryable failures reserve
+    # additional height for the retry action, while ordinary rows stay 82px.
+    assert "height: successfulBreakCopy ? 48" in break_window_qml
+    assert "Boolean(modelData.retryable) ? 106 : 82" in break_window_qml
     assert 'color: successfulBreakCopy ? "#15372F" : "#111722"' in break_window_qml
     assert 'border.color: successfulBreakCopy' in break_window_qml
     assert 'visible: successfulBreakCopy' in break_window_qml
