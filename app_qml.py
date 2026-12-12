@@ -3063,7 +3063,7 @@ class AppController(QObject):
         today = datetime.now().astimezone().date()
         copy_entries = [
             item for item in self._transfer_history
-            if item.get("kind") == "نسخ"
+            if self._is_game_or_card_history_entry(item)
             and str(item.get("target_type") or "android") != "usb_storage"
         ]
 
