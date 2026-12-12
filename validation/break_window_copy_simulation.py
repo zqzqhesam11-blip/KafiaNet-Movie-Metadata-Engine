@@ -99,14 +99,17 @@ def main():
         ], season_folder_plan
         top_level_season = root / "S1"
         top_level_season.mkdir()
-        # The temporary directory is only the test harness root, not a real
-        # series folder. Mark that boundary as generic so this case models a
-        # season directory selected directly from the media source root.
+        # The temporary directory and its ancestors are test-harness
+        # infrastructure, not media-series names. Treat the complete path
+        # above this selected top-level season as the source-root boundary.
+        fixture_ancestor_names = {root.name, *(parent.name for parent in root.parents)}
         is_generic_parent = AppController._is_generic_break_parent_name
         with patch.object(
             AppController,
             "_is_generic_break_parent_name",
-            side_effect=lambda value: str(value) == root.name or is_generic_parent(value),
+            side_effect=lambda value: (
+                str(value) in fixture_ancestor_names or is_generic_parent(value)
+            ),
         ):
             assert AppController._suggest_break_folder_name(top_level_season) == "ملفات مختارة"
 
