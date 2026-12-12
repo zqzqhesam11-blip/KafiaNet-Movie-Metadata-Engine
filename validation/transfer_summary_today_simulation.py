@@ -23,7 +23,7 @@ def main():
             "status": "اكتمل",
             "target_type": "android",
             "serial": "DEVICE-A",
-            "game": "Fortnite",
+            "game": "PUBG Mobile",
             "units": 2,
             "date": _stamp(0),
         },
@@ -43,7 +43,7 @@ def main():
             "status": "اكتمل",
             "target_type": "android",
             "serial": "DEVICE-A",
-            "game": "Fortnite",
+            "game": "PUBG Mobile",
             "units": 2,
             "date": _stamp(0),
         },
@@ -85,8 +85,8 @@ def main():
     )
     summary = AppController._build_transfer_summary(fake_controller)
 
-    assert summary["completed"] == 5, summary
-    assert summary["completedToday"] == 2, summary
+    assert summary["completed"] == 7, summary
+    assert summary["completedToday"] == 4, summary
     assert summary["continue"] == 1, summary
     assert summary["failed"] == 1, summary
     assert summary["totalCopies"] == 9, summary
