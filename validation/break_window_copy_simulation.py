@@ -488,6 +488,7 @@ def main():
             },
         ],
         _copy_entry_units=AppController._copy_entry_units,
+        _is_game_or_card_history_entry=AppController._is_game_or_card_history_entry,
         _is_insufficient_storage_failure=AppController._is_insufficient_storage_failure,
     )
     summary = AppController._build_transfer_summary(fake)
