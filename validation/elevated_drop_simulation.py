@@ -125,7 +125,10 @@ check(
 )
 check(
     "Break Window successful phones reuse the exact Transfer History card geometry and style, scoped to break_copy",
-    'height: successfulBreakCopy ? 48 : 82' in qml_source
+    # Successful copies use the compact 48px history-style card; retryable
+    # failures retain a taller 106px card for the retry action, other rows 82px.
+    'height: successfulBreakCopy ? 48' in qml_source
+    and 'Boolean(modelData.retryable) ? 106 : 82' in qml_source
     and 'color: successfulBreakCopy ? "#15372F" : "#111722"' in qml_source
     and '"#24644D"' in qml_source
     and 'String(modelData.model || "Android")' in qml_source
