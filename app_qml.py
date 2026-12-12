@@ -3060,7 +3060,6 @@ class AppController(QObject):
         continue_serials = set()
         continue_legacy_count = 0
         insufficient_space = 0
-        completed_keys = set()
         today = datetime.now().astimezone().date()
         copy_entries = [
             item for item in self._transfer_history
@@ -3072,29 +3071,26 @@ class AppController(QObject):
             status = str(item.get("status") or "")
             raw_message = item.get("raw_message") or item.get("message") or ""
             if status == "اكتمل":
-                serial = str(item.get("serial") or "")
-                game = str(item.get("game") or "")
-                key = (serial, game) if serial and game else ("legacy-entry", str(item.get("id") or id(item)))
-                if key not in completed_keys:
-                    units = self._copy_entry_units(item)
-                    completed += units
-                    completed_keys.add(key)
+                # Count each completed copy-history row, matching the Transfer History
+                # page. The same phone may legitimately copy the same game again later.
+                units = self._copy_entry_units(item)
+                completed += units
 
-                    # Persisted ISO timestamps include the original local UTC offset.
-                    # Convert to this computer's local timezone before comparing dates.
-                    recorded_at = str(item.get("date") or "").strip()
-                    try:
-                        recorded_datetime = datetime.fromisoformat(
-                            recorded_at.replace("Z", "+00:00")
-                        )
-                        if recorded_datetime.tzinfo is None:
-                            recorded_datetime = recorded_datetime.astimezone()
-                        if recorded_datetime.astimezone().date() == today:
-                            completed_today += units
-                    except (TypeError, ValueError, OverflowError):
-                        # Legacy or malformed timestamps stay in lifetime totals,
-                        # but are not assigned to today's count without reliable dates.
-                        pass
+                # Persisted ISO timestamps include the original local UTC offset.
+                # Convert to this computer's local timezone before comparing dates.
+                recorded_at = str(item.get("date") or "").strip()
+                try:
+                    recorded_datetime = datetime.fromisoformat(
+                        recorded_at.replace("Z", "+00:00")
+                    )
+                    if recorded_datetime.tzinfo is None:
+                        recorded_datetime = recorded_datetime.astimezone()
+                    if recorded_datetime.astimezone().date() == today:
+                        completed_today += units
+                except (TypeError, ValueError, OverflowError):
+                    # Legacy or malformed timestamps stay in lifetime totals,
+                    # but are not assigned to today's count without reliable dates.
+                    pass
             elif status == "تكملة":
                 identity = str(
                     item.get("physical_id") or item.get("serial") or ""
