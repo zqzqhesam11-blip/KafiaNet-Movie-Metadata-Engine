@@ -516,11 +516,11 @@ def test_copy_history_retry_and_explicit_continue_counters():
     assert summary["failed"] == 0
     assert summary["completed"] == 1
 
-    # Re-copying after a format or update is normal success by default.
+    # Re-copying the same game creates another completed history row.
     finish_copy("SERIAL_A", True, "repeat copy without continuation")
     assert controller.getTransferHistory()[0]["status"] == "اكتمل"
     summary = controller.getTransferSummary()
-    assert summary["completed"] == 1
+    assert summary["completed"] == 2
     assert summary["continue"] == 0
 
     # Only the explicit per-phone opt-in produces a continuation row.
@@ -530,7 +530,7 @@ def test_copy_history_retry_and_explicit_continue_counters():
     )
     assert controller.getTransferHistory()[0]["status"] == "تكملة"
     summary = controller.getTransferSummary()
-    assert summary["completed"] == 1
+    assert summary["completed"] == 2
     assert summary["continue"] == 1
 
     finish_copy("SERIAL_B", False, "adb: failed to copy: No space left on device")
@@ -541,7 +541,7 @@ def test_copy_history_retry_and_explicit_continue_counters():
     finish_copy("SERIAL_B", True, "copy complete after freeing space")
     summary = controller.getTransferSummary()
     assert summary["insufficientSpace"] == 0
-    assert summary["completed"] == 2
+    assert summary["completed"] == 3
 
     controller._transfer_history.extend([
         {
@@ -976,7 +976,7 @@ def test_pubg_source_size_selects_sibling_folder():
         assert all(entry["status"] == "اكتمل" for entry in history)
 
         summary = controller.getTransferSummary()
-        assert summary["completed"] == 1
+        assert summary["completed"] == 3
         assert summary["continue"] == 0
         # The legacy summary key remains a compatibility alias only.
         assert summary["review"] == summary["continue"]
@@ -1025,12 +1025,12 @@ def test_legacy_history_migration_separates_installs_retries_and_duplicates():
     assert entries[0]["status"] == "تم التثبيت"
     assert entries[1]["status"] == "تمت المعالجة"
     assert entries[2]["status"] == "اكتمل"
-    # Historical repeat copies are not newly classified; only legacy review
-    # rows are renamed to the explicit "تكملة" label.
+    # Historical repeat copies remain separate completed records; only legacy
+    # review rows are renamed to the explicit "تكملة" label.
     assert entries[3]["status"] == "اكتمل"
     assert entries[4]["status"] == "تكملة"
     summary = controller.getTransferSummary()
-    assert summary["completed"] == 1
+    assert summary["completed"] == 2
     assert summary["failed"] == 0
     assert summary["continue"] == 1
 
