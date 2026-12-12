@@ -4,6 +4,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -98,7 +99,16 @@ def main():
         ], season_folder_plan
         top_level_season = root / "S1"
         top_level_season.mkdir()
-        assert AppController._suggest_break_folder_name(top_level_season) == "ملفات مختارة"
+        # The temporary directory is only the test harness root, not a real
+        # series folder. Mark that boundary as generic so this case models a
+        # season directory selected directly from the media source root.
+        is_generic_parent = AppController._is_generic_break_parent_name
+        with patch.object(
+            AppController,
+            "_is_generic_break_parent_name",
+            side_effect=lambda value: str(value) == root.name or is_generic_parent(value),
+        ):
+            assert AppController._suggest_break_folder_name(top_level_season) == "ملفات مختارة"
 
         movie_file = root / "Film 2026.mkv"
         movie_file.write_bytes(b"media")
