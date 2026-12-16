@@ -5,8 +5,16 @@ import hashlib
 import tempfile
 import unittest
 import zipfile
+import sys
 from pathlib import Path
 from unittest.mock import patch
+
+# When invoked as `python validation\\gta_iv_auto_install_simulation.py`,
+# Python puts only the validation directory on sys.path. Add the repository
+# root explicitly so the engine namespace package resolves on Windows CI.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from engine.gta_iv_auto_install import (
     GTA_IV_DEVICE_FREE_MULTIPLIER,
