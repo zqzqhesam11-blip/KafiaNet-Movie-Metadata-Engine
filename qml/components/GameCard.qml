@@ -9,6 +9,7 @@ Item {
     property string gameColor: "#00D9FF"
     property string sourcePath: ""
     property bool isCustom: false
+    property bool isPrivateInstaller: gameName === "GTA IV"
     property bool hasVersions: !isCustom && (gameName === "eFootball" || gameName === "Grand Theft Auto")
     property string selectedVersion: ""
     property real cardScale: Math.max(0.72, Math.min(1.0, root.width / 245))
@@ -314,6 +315,7 @@ Item {
                     Row {
                         width: parent.width
                         spacing: 7 * root.cardScale
+                        visible: !root.isPrivateInstaller
 
                         Button {
                             width: (parent.width - 7 * root.cardScale) / 2
