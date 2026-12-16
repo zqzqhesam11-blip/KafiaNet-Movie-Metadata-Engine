@@ -662,7 +662,8 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $gtaBadging -notmatch "package: name='com\.kafianet\.libertyrecomp' versionCode='19' versionName='0\.5\.9\.3-KafiaNet\.1'") {
             throw "Bundled KafiaNet GTA IV package/version mismatch: $gtaBadging"
           }
-          Write-Host 'Verified Shizuku, Wi-Fi Receiver and KafiaNet GTA IV APKs inside _internal/android_support.' -ForegroundColor Green          Write-Host 'STATIC BUNDLE CHECK: PASS' -ForegroundColor Green
+          Write-Host 'Verified Shizuku, Wi-Fi Receiver and KafiaNet GTA IV APKs inside _internal/android_support.' -ForegroundColor Green
+          Write-Host 'STATIC BUNDLE CHECK: PASS' -ForegroundColor Green
 
       - name: Run frozen Qt startup smoke test
         shell: pwsh
