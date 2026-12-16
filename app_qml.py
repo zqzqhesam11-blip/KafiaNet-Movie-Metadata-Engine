@@ -341,6 +341,7 @@ from engine.transfer_engine import TransferEngine
 from engine.adb_engine import ADBEngine
 from engine.red_dead_shizuku_install import prepare_red_dead_shizuku_bridge, run_red_dead_shizuku_install
 from engine.red_dead_turnip_profile import RED_DEAD_PACKAGE
+from engine.gta_iv_auto_install import resolve_gta_iv_sources, run_gta_iv_private_install
 from engine.efootball_saf_engine import EFootballSAFEngine
 from engine.path_manager import PathManager
 from engine.game_config import (
@@ -383,6 +384,7 @@ ADB_PACKAGE_IDS = {
     "PUBG Mobile": "com.tencent.ig",
     "PUBG Mobile Flash": "com.tencent.igfit",
     "Call of Duty Mobile": "com.activision.callofduty.shooter",
+    "GTA IV": "com.kafianet.libertyrecomp",
 }
 
 ADB_GAME_DESTINATIONS = {
@@ -465,6 +467,10 @@ def build_wifi_receiver_apk_path():
 
 def build_shizuku_helper_apk_path():
     return BASE_DIR / "android_support" / "CNPlayHubShizukuBridge.apk"
+
+
+def build_kafianet_gta_iv_apk_path():
+    return BASE_DIR / "android_support" / "KafiaNetGTAIV.apk"
 
 
 def build_efootball_saf_helper_apk_path():
@@ -3803,6 +3809,61 @@ class AppController(QObject):
 
 
     @staticmethod
+    def _is_gta_iv_install(operation):
+        name = str((operation or {}).get("game") or "").strip().casefold()
+        compact = re.sub(r"[\W_]+", "", name)
+        return compact in {"gtaiv", "grandtheftautoiv"}
+
+    def _start_gta_iv_private_install(self, serial, operation, engine):
+        """Run the KafiaNet app installer after read-only preflight and ADB staging."""
+        try:
+            config = get_game("GTA IV") or {}
+            configured_source = str(config.get("source") or "").strip()
+            source_root = Path(configured_source).expanduser() if configured_source else Path(r"D:\\Grand Theft Auto IV (2008)\\Grand Theft Auto IV")
+            if not source_root.is_absolute():
+                source_root = Path(self.source_root) / source_root
+            sources = resolve_gta_iv_sources(source_root)
+            apk_path = build_kafianet_gta_iv_apk_path()
+            if not apk_path.is_file():
+                raise FileNotFoundError("ملف KafiaNet GTA IV APK غير موجود داخل حزمة CN PlayHub: " + str(apk_path))
+        except Exception as exc:
+            operation["phase"] = "final"
+            self._finished_for_device(serial, False, "تعذر تجهيز مصادر GTA IV: " + str(exc))
+            return
+
+        operation.update({
+            "phase": "gta_iv_private_install",
+            "gta_iv_source_iso": sources.iso_path,
+            "gta_iv_source_update": sources.update_path,
+            "gta_iv_bundled_apk": str(apk_path),
+        })
+        self._update_operation(
+            serial,
+            percent=0,
+            status="جاري فحص توافق الهاتف وتجهيز GTA IV",
+            operation_text="فحص الجهاز ثم تثبيت GTA IV في التخزين المحمي",
+            speed="--",
+            eta="--",
+            error="",
+        )
+        try:
+            threading.Thread(
+                target=run_gta_iv_private_install,
+                kwargs={
+                    "engine": engine,
+                    "device": serial,
+                    "source_iso": sources.iso_path,
+                    "source_update": sources.update_path,
+                    "bundled_apk": str(apk_path),
+                },
+                name="KafiaNet-GTAIV-PrivateInstall-" + str(serial),
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            operation["phase"] = "final"
+            self._finished_for_device(serial, False, "تعذر بدء تثبيت GTA IV: " + str(exc))
+
+    @staticmethod
     def _is_red_dead_install(operation):
         """Route only Red Dead game cards to the dedicated Shizuku installer."""
         name = str((operation or {}).get("game") or "").strip().casefold()
@@ -3946,7 +4007,9 @@ class AppController(QObject):
             eta="--"
         )
 
-        if is_install and self._is_red_dead_install(operation):
+        if is_install and self._is_gta_iv_install(operation):
+            self._start_gta_iv_private_install(serial, operation, engine)
+        elif is_install and self._is_red_dead_install(operation):
             self._start_red_dead_shizuku_install(serial, operation, engine)
         elif is_install:
             if operation.get("install_type") == "batch":
@@ -4124,6 +4187,11 @@ class AppController(QObject):
 
         phase = operation.get("phase", "normal")
         engine = operation.get("engine")
+
+        if phase == "gta_iv_private_install":
+            operation["phase"] = "final"
+            self._finished_for_device(serial, success, message)
+            return
 
         if phase == "red_dead_shizuku_prepare":
             if not success:
@@ -7048,6 +7116,43 @@ class AppController(QObject):
         """Install a random sample on the one primary selected Android phone."""
         return self._install_games_by_amount(amount_text, selected_only=True)
 
+    def _install_gta_iv_from_pc_source(self, game_name, target_devices):
+        """Create one guarded private-storage install operation per selected phone."""
+        self.currentGame = game_name
+        started = 0
+        for serial in target_devices:
+            existing = self._active_operations.get(serial)
+            if existing and not existing.get("completed", False):
+                self.messageChanged.emit("الهاتف لديه عملية أخرى قيد التنفيذ: " + str(serial))
+                continue
+            info = self._device_info.get(serial, {})
+            self._start_operation({
+                "serial": serial,
+                "model": info.get("display_name") or info.get("name") or info.get("model") or serial,
+                "game": "GTA IV",
+                "game_version": "Liberty Recompiled 0.5.9.3-KafiaNet.1",
+                "kind": "install",
+                "install_type": "gta_iv_private",
+                "status": "جاري فحص التوافق قبل إرسال ملفات GTA IV",
+                "percent": 0,
+                "operation": "فحص الهاتف ثم تثبيت اللعبة في التخزين المحمي",
+                "speed": "--",
+                "eta": "--",
+                "error": "",
+                "completed": False,
+                "cancelled": False,
+                "history_recorded": False,
+                "source_label": self._source_label(),
+                "source_root": str(get_game("GTA IV").get("source") or ""),
+            })
+            started += 1
+        if started:
+            self.messageChanged.emit(
+                f"بدأ فحص GTA IV وتجهيز تثبيتها تلقائيًا على {started} هاتف. "
+                "لن تُحذف مصادر الكمبيوتر، ولن تُستبدل نسخة Liberty Recompiled الأصلية."
+            )
+        return started > 0
+
     def _install_red_dead_from_device_packages(self, game_name, target_devices):
         """Red Dead-only fallback: acquire the installed APK set on the PC."""
         self.currentGame = game_name
@@ -7107,6 +7212,10 @@ class AppController(QObject):
             self._reject_operation(
                 "يرجى تحديد هاتف واحد على الأقل قبل بدء التثبيت."
             )
+            return
+
+        if self._is_gta_iv_install({"game": game_name}):
+            self._install_gta_iv_from_pc_source(game_name, target_devices)
             return
 
         selected_source_root = (
