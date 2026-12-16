@@ -55,8 +55,6 @@ class GtaIvSources:
     update_path: str
     iso_size: int
     update_size: int
-    iso_sha256: str
-    update_sha256: str
 
 
 @dataclass(frozen=True)
@@ -148,8 +146,6 @@ def resolve_gta_iv_sources(source_root: str | Path) -> GtaIvSources:
         update_path=str(update),
         iso_size=iso_size,
         update_size=update_size,
-        iso_sha256=_sha256(iso),
-        update_sha256=_sha256(update),
     )
 
 
@@ -580,8 +576,6 @@ def run_gta_iv_private_install(
             update_path=str(update),
             iso_size=iso.stat().st_size,
             update_size=update.stat().st_size,
-            iso_sha256=_sha256(iso),
-            update_sha256=_sha256(update),
         )
         profile = _read_profile(adb, sources)
         engine.statusChanged.emit(
