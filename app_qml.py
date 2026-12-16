@@ -3819,7 +3819,7 @@ class AppController(QObject):
         try:
             config = get_game("GTA IV") or {}
             configured_source = str(config.get("source") or "").strip()
-            source_root = Path(configured_source).expanduser() if configured_source else Path(r"D:\\Grand Theft Auto IV (2008)\\Grand Theft Auto IV")
+            source_root = Path(configured_source).expanduser() if configured_source else Path(r"D:\Grand Theft Auto IV (2008)\Grand Theft Auto IV")
             if not source_root.is_absolute():
                 source_root = Path(self.source_root) / source_root
             sources = resolve_gta_iv_sources(source_root)
