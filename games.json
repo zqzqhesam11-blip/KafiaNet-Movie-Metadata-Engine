@@ -40,5 +40,11 @@
         "destination": "Grand Theft Auto",
         "versioned": true,
         "install": true
+    },
+    "GTA IV": {
+        "source": "D:\\Grand Theft Auto IV (2008)\\Grand Theft Auto IV",
+        "destination": "GTA IV",
+        "install": true,
+        "privateInstaller": true
     }
 }
