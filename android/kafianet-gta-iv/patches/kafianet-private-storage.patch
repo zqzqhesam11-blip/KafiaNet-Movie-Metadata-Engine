@@ -1,0 +1,275 @@
+diff --git a/os/android/app/build.gradle.kts b/os/android/app/build.gradle.kts
+index edf46fc..db845dc 100644
+--- a/os/android/app/build.gradle.kts
++++ b/os/android/app/build.gradle.kts
+@@ -19,15 +19,15 @@ val sdlJavaDir = rootProject.file(
+ android {
+     namespace   = "com.libertyrecomp"
+     compileSdk  = 35
+-    ndkVersion  = "29.0.14206865"
++    // Native libraries are reused from the hash-verified upstream release APK in CI.
+ 
+     defaultConfig {
+-        applicationId = "com.libertyrecomp"
++        applicationId = "com.kafianet.libertyrecomp"
+         // 28: ASharedMemory (26) for guest memory and AAudio (27) for audio.
+         minSdk        = 29
+         targetSdk     = 35
+-        versionCode   = 18
+-        versionName   = "0.5.9.3"
++        versionCode   = 19
++        versionName   = "0.5.9.3-KafiaNet.1"
+ 
+         ndk {
+             abiFilters += listOf("arm64-v8a")
+diff --git a/os/android/app/src/main/AndroidManifest.xml b/os/android/app/src/main/AndroidManifest.xml
+index d57f8ea..acf8d31 100644
+--- a/os/android/app/src/main/AndroidManifest.xml
++++ b/os/android/app/src/main/AndroidManifest.xml
+@@ -50,7 +50,7 @@
+              driver must be chosen before the game loads native code, so it
+              is a plain Android screen in the main process. -->
+         <activity
+-            android:name=".LauncherActivity"
++            android:name="com.libertyrecomp.LauncherActivity"
+             android:exported="true"
+             android:theme="@style/LauncherTheme"
+             android:screenOrientation="sensorLandscape"
+@@ -67,7 +67,7 @@
+              its own process so every Play starts it with the chosen driver
+              (the driver proxy is set up once per process). -->
+         <activity
+-            android:name=".LibertyActivity"
++            android:name="com.libertyrecomp.LibertyActivity"
+             android:exported="false"
+             android:process=":game"
+             android:launchMode="singleTask"
+diff --git a/os/android/app/src/main/java/com/libertyrecomp/DriverBridge.java b/os/android/app/src/main/java/com/libertyrecomp/DriverBridge.java
+index f3ab38a..b88c717 100644
+--- a/os/android/app/src/main/java/com/libertyrecomp/DriverBridge.java
++++ b/os/android/app/src/main/java/com/libertyrecomp/DriverBridge.java
+@@ -173,7 +173,7 @@ final class DriverBridge {
+         if (name.isEmpty() || name.contains("/") || name.contains("..")) {
+             throw new IOException("bad custom driver name: " + name);
+         }
+-        File source = new File(context.getExternalFilesDir(null), "drivers/" + name);
++        File source = new File(new File(context.getFilesDir(), "drivers"), name);
+         File[] files = source.listFiles();
+         if (files == null || files.length == 0) {
+             throw new IOException("no custom driver files in " + source);
+diff --git a/os/android/app/src/main/java/com/libertyrecomp/LauncherActivity.java b/os/android/app/src/main/java/com/libertyrecomp/LauncherActivity.java
+index e72269d..62292a5 100644
+--- a/os/android/app/src/main/java/com/libertyrecomp/LauncherActivity.java
++++ b/os/android/app/src/main/java/com/libertyrecomp/LauncherActivity.java
+@@ -105,8 +105,8 @@ public class LauncherActivity extends Activity {
+             finish();
+             return;
+         }
+-        File external = getExternalFilesDir(null);
+-        mDataRoot = external != null ? external : getFilesDir();
++        // KafiaNet edition: keep the installed game, saves, settings and driver packages private.
++        mDataRoot = getFilesDir();
+         setContentView(buildLayout());
+         hideSystemBars();
+         mPlay.requestFocus();
+@@ -229,6 +229,7 @@ public class LauncherActivity extends Activity {
+         TextView version = text(versionLine(), 13, R.color.picker_muted);
+         version.setGravity(Gravity.CENTER);
+         left.addView(version, matchWrap(dp(6)));
++        left.addView(buildKafiaDeviceCard(), matchWrap(dp(8)));
+ 
+         mStatus = text("", 15, R.color.picker_text);
+         mStatus.setGravity(Gravity.CENTER);
+@@ -268,9 +269,8 @@ public class LauncherActivity extends Activity {
+         perfParams.topMargin = dp(10);
+         left.addView(perfTest, perfParams);
+ 
+-        TextView debugNote = text("The debug log is saved to Android/data/" + getPackageName()
+-                + "/files/" + DebugLog.DIRECTORY + "/. Attach the newest one when you open an issue "
+-                + "on GitHub.", 11, R.color.picker_muted);
++        TextView debugNote = text("Debug logs are saved inside KafiaNet protected app storage ("
++                + DebugLog.DIRECTORY + ").", 11, R.color.picker_muted);
+         debugNote.setGravity(Gravity.CENTER);
+         left.addView(debugNote, matchWrap(dp(6)));
+ 
+@@ -352,6 +352,53 @@ public class LauncherActivity extends Activity {
+                 + (gpu != null ? "  ┬╖  " + gpu : "");
+     }
+ 
++
++    /** KafiaNet device/storage summary. DriverBridge validates Vulkan at launch. */
++    private View buildKafiaDeviceCard() {
++        LinearLayout card = new LinearLayout(this);
++        card.setOrientation(LinearLayout.VERTICAL);
++        card.setPadding(dp(12), dp(8), dp(12), dp(8));
++        card.setBackground(rounded(color(R.color.picker_card), dp(10)));
++
++        TextView heading = text("KAFIANET DEVICE CHECK", 12, R.color.picker_text);
++        heading.setTypeface(Typeface.DEFAULT_BOLD);
++        card.addView(heading, matchWrap(dp(3)));
++
++        String soc = Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : null;
++        String gpu = readFirstLine(new File("/sys/class/kgsl/kgsl-3d0/gpu_model"));
++        String abi = Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "unknown";
++        long freeBytes = 0;
++        try {
++            android.os.StatFs stats = new android.os.StatFs(getFilesDir().getAbsolutePath());
++            freeBytes = stats.getAvailableBytes();
++        } catch (RuntimeException ignored) {
++        }
++        String gpuText = gpu == null || gpu.trim().isEmpty()
++                ? "GPU: not identified by KGSL" : "GPU: " + gpu.trim();
++        String socText = soc == null || soc.isEmpty() || "unknown".equalsIgnoreCase(soc)
++                ? "SoC: " + Build.HARDWARE : "SoC: " + soc;
++        String details = "Device: " + Build.MODEL + "\n" + socText + "\n" + gpuText
++                + "\nABI: " + abi + "\nPrivate storage available: " + formatStorage(freeBytes);
++        TextView facts = text(details, 11, R.color.picker_muted);
++        facts.setGravity(Gravity.CENTER);
++        card.addView(facts, matchWrap(dp(3)));
++
++        String family = gpu == null ? "" : gpu.toLowerCase(Locale.ROOT);
++        String assessment = family.contains("adreno")
++                ? "Adreno detected. Vulkan 1.2 is validated before starting the game."
++                : "GPU family not confirmed here. The launcher will validate Vulkan before starting.";
++        TextView note = text(assessment, 10, R.color.picker_muted);
++        note.setGravity(Gravity.CENTER);
++        card.addView(note, matchWrap(0));
++        return card;
++    }
++
++    private static String formatStorage(long bytes) {
++        if (bytes <= 0) return "unavailable";
++        double gib = bytes / (1024.0 * 1024.0 * 1024.0);
++        return String.format(Locale.ROOT, "%.1f GB", gib);
++    }
++
+     // ------------------------------------------------------------- game state
+ 
+     private void refreshStatus() {
+@@ -363,7 +410,7 @@ public class LauncherActivity extends Activity {
+         if (installedNow) {
+             mStatus.setText("Game installed. Press Play.");
+         } else {
+-            File[] sources = new File(mDataRoot, "install").listFiles();
++            File[] sources = installSourceDir().listFiles();
+             boolean disc = false;
+             boolean update = false;
+             for (File file : sources != null ? sources : new File[0]) {
+@@ -442,8 +489,8 @@ public class LauncherActivity extends Activity {
+                     mCrashCard.setVisibility(View.GONE);
+                     return;
+                 }
+-                mCrashText.setText(report.headline + "\n\nSaved to Android/data/" + getPackageName()
+-                        + "/files/crash_reports/" + report.file.getName()
++                mCrashText.setText(report.headline + "\n\nSaved inside KafiaNet protected app storage: "
++                        + report.file.getName()
+                         + "\nPlease attach it to an issue on GitHub (vaduur/LibertyRecompAndroid), "
+                         + "or press Share report to send it from here.");
+                 mCrashCard.setVisibility(View.VISIBLE);
+@@ -557,10 +604,9 @@ public class LauncherActivity extends Activity {
+         actions.addView(mCancelInstall, cancelParams);
+         mInstallBody.addView(actions, matchWrap(dp(12)));
+ 
+-        mInstallBody.addView(text("Files can be picked anywhere on the device storage or an "
+-                + "SD card (the app asks for file access once). Alternatively copy them into "
+-                + "Android/data/" + getPackageName() + "/files/install/ - they are picked up "
+-                + "automatically.", 12, R.color.picker_muted), matchWrap(dp(10)));
++        mInstallBody.addView(text("Choose your own ISO and Title Update 8 from accessible "
++                + "device storage. The installed game, saves, settings and drivers are kept "
++                + "inside KafiaNet protected app storage.", 12, R.color.picker_muted), matchWrap(dp(10)));
+         card.addView(mInstallBody, matchWrap(0));
+         return card;
+     }
+@@ -632,10 +678,16 @@ public class LauncherActivity extends Activity {
+         mPlay.setAlpha(mInstalled && !running ? 1f : 0.5f);
+     }
+ 
+-    /** Sources found in files/install/ fill empty rows: the first .iso and the largest other file. */
++    /** Source files are kept outside protected app data so they can be copied over USB. */
++    private File installSourceDir() {
++        File external = getExternalFilesDir("install");
++        return external != null ? external : new File(getFilesDir(), "install");
++    }
++
++    /** Sources found in the install source folder fill empty rows: first .iso and largest other file. */
+     private void preselectFromInstallFolder() {
+         if (mSources[SOURCE_GAME] != null || mSources[SOURCE_UPDATE] != null) return;
+-        File[] files = new File(mDataRoot, "install").listFiles();
++        File[] files = installSourceDir().listFiles();
+         if (files == null) return;
+         File disc = null;
+         File update = null;
+diff --git a/os/android/app/src/main/java/com/libertyrecomp/LibertyActivity.java b/os/android/app/src/main/java/com/libertyrecomp/LibertyActivity.java
+index a05ae52..fa91aca 100644
+--- a/os/android/app/src/main/java/com/libertyrecomp/LibertyActivity.java
++++ b/os/android/app/src/main/java/com/libertyrecomp/LibertyActivity.java
+@@ -37,10 +37,9 @@ import java.util.Locale;
+  * loads libmain.so this class only prepares what the runtime reads from the
+  * environment:</p>
+  * <ul>
+- *   <li>{@code XDG_DATA_HOME} - the app's external files directory. The title
+- *       keeps everything under {@code LibertyRecomp/} there, so the game is
+- *       pushed to {@code /sdcard/Android/data/com.libertyrecomp/files/LibertyRecomp/game}
+- *       without any storage permission.</li>
++ *   <li>{@code XDG_DATA_HOME} - KafiaNet protected internal app storage from {@code getFilesDir()}.
++ *       The title keeps everything under {@code LibertyRecomp/} there, including the installed game,
++ *       saves, settings, runtime logs and shader cache.</li>
+  *   <li>{@code REX_RESOURCES_DIR} - fonts, button prompts and the RPF key,
+  *       copied out of the APK on the first launch of each install.</li>
+  *   <li>{@code args.txt} next to {@code LibertyRecomp/} - one cvar per line,
+@@ -117,8 +116,8 @@ public class LibertyActivity extends SDLActivity {
+         if (reason != null) {
+             throw new UnsatisfiedLinkError(reason
+                     + "\n\nSupported GPUs: Qualcomm Adreno 6xx and 7xx, ARM Mali (experimental)."
+-                    + "\nA report was saved to Android/data/" + getPackageName()
+-                    + "/files/" + LAUNCH_REPORT + ".");
++                    + "\nThe report is saved inside KafiaNet protected app storage ("
++                    + LAUNCH_REPORT + ").");
+         }
+         super.loadLibraries();
+     }
+@@ -245,8 +244,8 @@ public class LibertyActivity extends SDLActivity {
+     }
+ 
+     private void prepareEnvironment() {
+-        File external = getExternalFilesDir(null);
+-        File dataRoot = external != null ? external : getFilesDir();
++        // KafiaNet edition: the runtime uses the same private root as the launcher and installer.
++        File dataRoot = getFilesDir();
+         mDataRoot = dataRoot;
+         File resources = new File(getFilesDir(), RESOURCES);
+         try {
+@@ -297,7 +296,9 @@ public class LibertyActivity extends SDLActivity {
+             arguments.add("--diagnostics=true");
+             arguments.add("--diagnostics_categories=logging");
+         }
+-        addInstallSources(new File(dataRoot, "install"), arguments);
++        // Only the ISO and title-update source files stay in the app-specific external folder.
++        File installSources = getExternalFilesDir("install");
++        addInstallSources(installSources != null ? installSources : new File(dataRoot, "install"), arguments);
+         for (int i = arguments.size() - 1; i >= 0; --i) {
+             String argument = arguments.get(i);
+             if (!argument.startsWith(SURFACE_ARGUMENT)) continue;
+diff --git a/os/android/app/src/main/res/values/strings.xml b/os/android/app/src/main/res/values/strings.xml
+index a4ab427..92b885d 100644
+--- a/os/android/app/src/main/res/values/strings.xml
++++ b/os/android/app/src/main/res/values/strings.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="app_name">Liberty Recompiled</string>
++    <string name="app_name">KafiaNet GTA IV</string>
+ </resources>
+diff --git a/os/android/gradlew.bat b/os/android/gradlew.bat
+index c4bdd3a..9990173 100644
+--- a/os/android/gradlew.bat
++++ b/os/android/gradlew.bat
+@@ -73,7 +73,7 @@ goto fail
+ 
+ 
+ @rem Execute Gradle
+-"%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -jar "%APP_HOME%\gradle\wrapper\gradle-wrapper.jar" %*
++"%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -classpath "%APP_HOME%\gradle\wrapper\gradle-wrapper.jar" org.gradle.wrapper.GradleWrapperMain %*
+ 
+ :end
+ @rem End local scope for the variables with windows NT shell
