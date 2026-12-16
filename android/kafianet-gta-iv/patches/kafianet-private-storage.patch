@@ -93,7 +93,7 @@ index e72269d..62292a5 100644
          left.addView(debugNote, matchWrap(dp(6)));
  
 @@ -352,6 +352,53 @@ public class LauncherActivity extends Activity {
-                 + (gpu != null ? "  ┬╖  " + gpu : "");
+                 + (gpu != null ? "  ·  " + gpu : "");
      }
  
 +
