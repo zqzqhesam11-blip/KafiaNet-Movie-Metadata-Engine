@@ -18,6 +18,7 @@ on:
       - fix/red-dead-repeat-install-handles-20261208
       - feature/break-window-wifi-receiver-smart-folder-20261208
       - fix/break-window-wifi-resume-skip-storage-20261211
+      - feature/kafianet-gta-iv-desktop-auto-install-20261216
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -32,6 +33,8 @@ on:
       - 'platform-tools/**'
       - 'validation/**'
       - 'wifi-receiver-android/**'
+      - 'android/kafianet-gta-iv/**'
+      - 'scripts/**'
   workflow_dispatch:
 
 concurrency:
@@ -234,6 +237,27 @@ jobs:
           Get-FileHash -Algorithm SHA256 -LiteralPath $receiverApk | Format-List
           Write-Host 'Standalone Wi-Fi Receiver copied into build/android_support.' -ForegroundColor Green
 
+      - name: Set up JDK 21 for KafiaNet GTA IV Android launcher
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build and bundle KafiaNet GTA IV Android installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\scripts\build_kafianet_gta_iv_android.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'KafiaNet GTA IV Android launcher build script failed.' }
+          $gtaApk = 'build\android_support\KafiaNetGTAIV.apk'
+          if (-not (Test-Path -LiteralPath $gtaApk -PathType Leaf)) {
+            throw 'Verified KafiaNet GTA IV APK was not copied into build/android_support.'
+          }
+          if (-not (Test-Path -LiteralPath ($gtaApk + '.sha256') -PathType Leaf)) {
+            throw 'KafiaNet GTA IV APK checksum sidecar is missing.'
+          }
+          Write-Host 'KAFIANET GTA IV ANDROID INSTALLER READY FOR PYINSTALLER.' -ForegroundColor Green
+
       - name: Download official Google Android SDK Platform-Tools
         shell: pwsh
         run: |
@@ -324,6 +348,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC workspace acquisition simulation failed.' }
           python validation\red_dead_turnip_patcher_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC Turnip APK patcher simulation failed.' }
+          python validation\gta_iv_auto_install_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'KafiaNet GTA IV source/device/private-install simulation failed.' }
           python validation\dashboard_artwork_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
           python validation\device_behavior_simulation.py
@@ -362,6 +388,11 @@ jobs:
             'engine\red_dead_pc_workspace.py',
             'engine\red_dead_turnip_patcher.py',
             'engine\red_dead_shizuku_install.py',
+            'engine\gta_iv_auto_install.py',
+            'validation\gta_iv_auto_install_simulation.py',
+            'scripts\build_kafianet_gta_iv_android.ps1',
+            'android\kafianet-gta-iv\patches\kafianet-private-storage.patch',
+            'android\kafianet-gta-iv\README.md',
             'android-helper\reddead-bootstrap\build.gradle',
             'android-helper\reddead-bootstrap\src\main\AndroidManifest.xml',
             'android-helper\reddead-bootstrap\src\main\java\com\kafianet\reddead\bootstrap\RedDeadTurnipAppComponentFactory.java',
@@ -408,6 +439,7 @@ jobs:
           import PySide6, psutil, qrcode
           from engine.adb_engine import ADBEngine
           from engine.red_dead_turnip_patcher import prepare_red_dead_turnip_install_set
+          from engine.gta_iv_auto_install import resolve_gta_iv_sources, run_gta_iv_private_install
           from engine.red_dead_pc_workspace import pull_installed_red_dead_apks
           from engine.wireless_pairing import build_adb_pairing_qr_payload, parse_adb_mdns_services
           from engine.iphone_transfer import IPhoneTransferService
@@ -595,7 +627,7 @@ jobs:
           Write-Host 'NO EXTERNAL PYTHON RUNTIME PATH REQUIRED' -ForegroundColor Green
           Write-Host ("EXE SHA256: {0}" -f (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)
           $androidSupport = Join-Path $bundleDir '_internal\android_support'
-          foreach ($supportFile in @('Shizuku.apk', 'CNPlayHubShizukuBridge.apk', 'CNPlayHubWiFiReceiver.apk')) {
+          foreach ($supportFile in @('Shizuku.apk', 'CNPlayHubShizukuBridge.apk', 'CNPlayHubWiFiReceiver.apk', 'KafiaNetGTAIV.apk', 'KafiaNetGTAIV.apk.sha256')) {
             $supportPath = Join-Path $androidSupport $supportFile
             if (-not (Test-Path -LiteralPath $supportPath -PathType Leaf)) {
               throw "Bundled Android support file is missing: $supportFile"
@@ -604,6 +636,8 @@ jobs:
               'Shizuku.apk' { 1000000 }
               'CNPlayHubShizukuBridge.apk' { 10000 }
               'CNPlayHubWiFiReceiver.apk' { 20000 }
+              'KafiaNetGTAIV.apk' { 5MB }
+              'KafiaNetGTAIV.apk.sha256' { 64 }
             }
             if ((Get-Item -LiteralPath $supportPath).Length -lt $minimumSize) {
               throw "Bundled Android support file looks incomplete: $supportFile"
@@ -617,8 +651,18 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $bundledReceiverBadging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='7' versionName='0.7.0'") {
             throw "Bundled CN PlayHub Wi-Fi Receiver identity/version mismatch: $bundledReceiverBadging"
           }
-          Write-Host 'Verified Shizuku, unified assistant, and CN PlayHub Wi-Fi Receiver APKs inside _internal/android_support.' -ForegroundColor Green
-          Write-Host 'STATIC BUNDLE CHECK: PASS' -ForegroundColor Green
+          $gtaApk = Join-Path $androidSupport 'KafiaNetGTAIV.apk'
+          $gtaHashLine = (Get-Content -LiteralPath ($gtaApk + '.sha256') -Raw).Trim()
+          $gtaExpectedHash = ($gtaHashLine -split '\s+')[0].ToLowerInvariant()
+          $gtaActualHash = (Get-FileHash -LiteralPath $gtaApk -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($gtaExpectedHash -ne $gtaActualHash) { throw 'Bundled KafiaNet GTA IV APK SHA-256 does not match its sidecar.' }
+          $aapt35 = Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\aapt.exe'
+          if (-not (Test-Path -LiteralPath $aapt35 -PathType Leaf)) { throw 'Android build-tools 35 aapt.exe is missing.' }
+          $gtaBadging = (& $aapt35 dump badging $gtaApk | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $gtaBadging -notmatch "package: name='com\.kafianet\.libertyrecomp' versionCode='19' versionName='0\.5\.9\.3-KafiaNet\.1'") {
+            throw "Bundled KafiaNet GTA IV package/version mismatch: $gtaBadging"
+          }
+          Write-Host 'Verified Shizuku, Wi-Fi Receiver and KafiaNet GTA IV APKs inside _internal/android_support.' -ForegroundColor Green          Write-Host 'STATIC BUNDLE CHECK: PASS' -ForegroundColor Green
 
       - name: Run frozen Qt startup smoke test
         shell: pwsh
@@ -977,7 +1021,8 @@ jobs:
           $isIPhoneFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/ios-vlc-nplayer-transfer-20261207'
           $isRedDeadRepeatFixBranch = $env:GITHUB_REF -eq 'refs/heads/fix/red-dead-repeat-install-handles-20261208'
           $isBreakWindowWifiFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/break-window-wifi-receiver-smart-folder-20261208'
-          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch
+          $isGtaIvFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-gta-iv-desktop-auto-install-20261216'
+          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch
           $prereleaseValue = $isExperimentalFeatureBranch.ToString().ToLowerInvariant()
           $makeLatestValue = if ($isExperimentalFeatureBranch) { 'false' } else { 'true' }
           $tag = "cn-playhub-windows-$shortSha-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
@@ -989,6 +1034,8 @@ jobs:
             $releaseTitle = "CN PlayHub - Red Dead Repeat Install Fix Experimental $shortSha"
           } elseif ($isBreakWindowWifiFeatureBranch) {
             $releaseTitle = "CN PlayHub - Break Window Wi-Fi Experimental $shortSha"
+          } elseif ($isGtaIvFeatureBranch) {
+            $releaseTitle = "CN PlayHub - GTA IV Private Storage Auto-Install Experimental $shortSha"
           } else {
             $releaseTitle = "CN PlayHub - Windows $shortSha"
           }
@@ -1021,6 +1068,8 @@ jobs:
             $releaseNotes = 'Experimental iPhone transfer build for VLC Wi-Fi multipart upload and nPlayer read-only WebDAV download. This is a feature-branch pre-release, not a stable release. Built and simulated by GitHub Actions; actual iPhone app interoperability still requires on-device testing.'
           } elseif ($isBreakWindowWifiFeatureBranch) {
             $releaseNotes = 'Experimental Break Window Wi-Fi receiver integration and smart destination-folder naming. Includes a standalone Android receiver APK and Windows installer. Actual LAN discovery and file transfer require testing on the target local network.'
+          } elseif ($isGtaIvFeatureBranch) {
+            $releaseNotes = 'Experimental CN PlayHub GTA IV private-storage installer. Bundles a dedicated KafiaNet Android launcher, checks Android API/ARM64/Adreno/storage, stages ISO and Title Update 8 through ADB, and drives the app internal installer. It refuses mismatched installed app versions and does not overwrite original Liberty Recompiled data. Actual game runtime and Vulkan/Turnip compatibility still require on-device gameplay testing.'
           } else {
             $releaseNotes = 'CN PlayHub self-contained Windows installer and portable package. Android Shizuku helper APK is bundled in the Windows package. Built and smoke-tested by GitHub Actions.'
           }
@@ -1152,6 +1201,8 @@ jobs:
               Write-Host 'IPHONE TRANSFER FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } elseif ($isRedDeadRepeatFixBranch) {
               Write-Host 'RED DEAD REPEAT-INSTALL FIX PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
+            } elseif ($isGtaIvFeatureBranch) {
+              Write-Host 'GTA IV PRIVATE-STORAGE AUTO-INSTALL FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } else {
               Write-Host 'RED DEAD FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             }
