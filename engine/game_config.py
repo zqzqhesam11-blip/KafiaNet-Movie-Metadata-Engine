@@ -145,12 +145,13 @@ DASHBOARD_GAME_VISUALS = {
     "PUBG Mobile Flash": {"color": "#28A8F4"},
     "Call of Duty Mobile": {"color": "#FF4D4D"},
     "Grand Theft Auto": {"color": "#9B59B6"},
+    "GTA IV": {"color": "#C45B43"},
 }
 
 DASHBOARD_GAME_ORDER = (
     "Fortnite", "Genshin Impact", "eFootball", "Free Fire",
     "PUBG Mobile", "PUBG Mobile Flash", "Call of Duty Mobile",
-    "Grand Theft Auto",
+    "Grand Theft Auto", "GTA IV",
 )
 
 _DISCOVERY_IGNORED_FOLDERS = {
