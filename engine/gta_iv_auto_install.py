@@ -802,8 +802,12 @@ def run_gta_iv_private_install(
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت GTA IV بعد إرسال Title Update 8.")
 
-        # Re-open the launcher so onResume refreshes the app-specific install folder
-        # and auto-selects exactly the staged ISO and TU8.
+        # Restart only the launcher process so onCreate/onResume re-scan the
+        # app-specific external install folder and auto-select the staged files.
+        _require_ok(
+            adb.run(["shell", "am", "force-stop", GTA_IV_PACKAGE], timeout=30),
+            "تعذر إغلاق مشغّل KafiaNet قبل إعادة فحص مصادر GTA IV",
+        )
         _require_ok(
             adb.run(["shell", "am", "start", "-W", "-n",
                      GTA_IV_PACKAGE + "/" + GTA_IV_ACTIVITY], timeout=60),
