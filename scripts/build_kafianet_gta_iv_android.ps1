@@ -42,8 +42,9 @@ if ($LASTEXITCODE -ne 0 -or $upstreamSha -ne $expectedUpstream) {
 
 Write-Host 'Checking out the exact SDL Android Java source revision...'
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $sdlDir) | Out-Null
-& git clone --no-checkout https://github.com/libsdl-org/SDL.git $sdlDir
+& git clone --depth 1 --filter=blob:none --no-checkout https://github.com/libsdl-org/SDL.git $sdlDir
 if ($LASTEXITCODE -ne 0) { throw 'Could not clone the pinned SDL source repository.' }
+Invoke-GitChecked -Arguments @('fetch', '--depth', '1', 'origin', $expectedSdl) -WorkingDirectory $sdlDir
 Invoke-GitChecked -Arguments @('checkout', '--detach', $expectedSdl) -WorkingDirectory $sdlDir
 $sdlSha = (& git -C $sdlDir rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $sdlSha -ne $expectedSdl) {
@@ -74,6 +75,7 @@ if (Test-Path -LiteralPath $resourcesDir) {
 New-Item -ItemType Directory -Force -Path $resourcesDir | Out-Null
 
 Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.ZipFile
 $archive = [System.IO.Compression.ZipFile]::OpenRead($baseApk)
 try {
     $nativeEntries = @($archive.Entries | Where-Object {
