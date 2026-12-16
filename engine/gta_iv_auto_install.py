@@ -387,6 +387,106 @@ class _SafeGtaIvAdb:
             with self.engine._process_lock:
                 if self.engine._current_process is process:
                     self.engine._current_process = None
+    def run_push_with_progress(
+        self,
+        args: list[str],
+        timeout: int,
+        progress_callback: Any = None,
+    ) -> subprocess.CompletedProcess:
+        command = self._command(args)
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                creationflags=self._creation_flags(),
+                close_fds=True,
+                shell=False,
+            )
+        except OSError as exc:
+            raise RuntimeError(
+                f"تعذر بدء نقل GTA IV عبر ADB ({type(exc).__name__}: {exc})."
+            ) from exc
+
+        with self.engine._process_lock:
+            self.engine._current_process = process
+        captured: list[str] = []
+        recent = ""
+        last_percent = -1
+
+        def read_progress() -> None:
+            nonlocal recent, last_percent
+            stream = process.stdout
+            if stream is None:
+                return
+            while True:
+                character = stream.read(1)
+                if not character:
+                    break
+                captured.append(character)
+                recent = (recent + character)[-256:]
+                if progress_callback is not None:
+                    matches = re.findall(r"(\d{1,3})%", recent)
+                    if matches:
+                        percent = max(0, min(100, int(matches[-1])))
+                        if percent > last_percent:
+                            last_percent = percent
+                            try:
+                                progress_callback(percent)
+                            except Exception:
+                                pass
+
+        reader = threading.Thread(
+            target=read_progress,
+            name="KafiaNetGtaIvAdbPushProgress",
+            daemon=True,
+        )
+        reader.start()
+        timed_out = False
+        try:
+            deadline = time.monotonic() + max(1, int(timeout))
+            while process.poll() is None:
+                if self.engine._cancel_event.is_set():
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
+                    break
+                time.sleep(0.2)
+            process.wait()
+            reader.join(timeout=15)
+            if reader.is_alive() and process.stdout is not None:
+                process.stdout.close()
+                reader.join(timeout=2)
+            output = "".join(captured)
+            return subprocess.CompletedProcess(
+                command,
+                1 if timed_out else process.returncode,
+                output,
+                "ADB push timed out" if timed_out else "",
+            )
+        except OSError as exc:
+            raise RuntimeError(
+                f"انقطع نقل GTA IV عبر ADB ({type(exc).__name__}: {exc})."
+            ) from exc
+        finally:
+            if process.stdout is not None and not process.stdout.closed:
+                process.stdout.close()
+            with self.engine._process_lock:
+                if self.engine._current_process is process:
+                    self.engine._current_process = None
+
 
 
 def _result_text(result: subprocess.CompletedProcess) -> str:
@@ -503,7 +603,22 @@ def _push_one(
         f"({expected_size / (1024**3):.2f} GiB عند الحاجة)..."
     )
     engine.progressChanged.emit(percent_start, "--", "--")
-    result = adb.run_long(["push", "-p", local_path, remote_path], timeout=4 * 60 * 60)
+    last_mapped = percent_start
+
+    def on_push_progress(local_percent: int) -> None:
+        nonlocal last_mapped
+        mapped = percent_start + int((percent_end - percent_start) * local_percent / 100)
+        mapped = max(percent_start, min(percent_end, mapped))
+        if mapped > last_mapped:
+            last_mapped = mapped
+            engine.progressChanged.emit(mapped, "--", "--")
+            engine.statusChanged.emit(f"إرسال {label}: {local_percent}%")
+
+    result = adb.run_push_with_progress(
+        ["push", "-p", local_path, remote_path],
+        timeout=4 * 60 * 60,
+        progress_callback=on_push_progress,
+    )
     output = _result_text(result)
     if result.returncode != 0:
         raise RuntimeError(
