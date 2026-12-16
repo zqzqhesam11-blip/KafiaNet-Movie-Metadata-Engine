@@ -31,6 +31,7 @@ GTA_IV_REMOTE_ISO = GTA_IV_EXTERNAL_INSTALL_ROOT + "/CNPlayHub_GTAIV.iso"
 GTA_IV_REMOTE_TU8 = GTA_IV_EXTERNAL_INSTALL_ROOT + "/CNPlayHub_GTAIV_TU8.bin"
 GTA_IV_UI_DUMP = "/sdcard/cnplayhub_gtaiv_ui.xml"
 GTA_IV_REQUIRED_FREE_MARGIN = 8 * 1024 * 1024 * 1024
+GTA_IV_MIN_ISO_BYTES = 1024 * 1024 * 1024
 GTA_IV_DEVICE_FREE_MULTIPLIER = 2
 GTA_IV_INSTALL_TIMEOUT_SECONDS = 2 * 60 * 60
 
@@ -135,7 +136,7 @@ def resolve_gta_iv_sources(source_root: str | Path) -> GtaIvSources:
     update = _safe_file(update_candidates[0], root)
     iso_size = iso.stat().st_size
     update_size = update.stat().st_size
-    if iso_size < 1024 * 1024 * 1024:
+    if iso_size < GTA_IV_MIN_ISO_BYTES:
         raise ValueError(f"ملف ISO صغير بصورة غير متوقعة: {iso_size} bytes.")
     if update_size < 64 * 1024:
         raise ValueError(f"ملف Title Update 8 صغير أو فارغ: {update_size} bytes.")
