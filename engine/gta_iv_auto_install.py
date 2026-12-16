@@ -43,7 +43,7 @@ _SOC_TO_ADRENO = {
     "SM8550": 740,
     "SM8650": 750,
 }
-_ADRENO_RE = re.compile(r"(?i)\badreno\s*(?:\(tm\)\s*)?([0-9]{3})\b")
+_ADRENO_RE = re.compile(r"(?i)\badreno\s*(?:\(tm\)\s*)?([0-9]{3})(?:v[0-9]+)?\b")
 _SOC_RE = re.compile(r"(?i)\b(SM[0-9]{4,5}|SDM[0-9]{3,4}|MSM[0-9]{4,5})\b")
 _BOUNDS_RE = re.compile(r"^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$")
 
@@ -224,19 +224,28 @@ def parse_uiautomator_xml(xml_text: str) -> tuple[list[str], tuple[int, int] | N
 def parse_df_available_bytes(output: str, mount_hint: str = "/data") -> int:
     """Parse the Available KiB column from Android toybox df -k output."""
     candidates: list[int] = []
-    for line in str(output or "").splitlines():
-        if mount_hint not in line:
+    lines = str(output or "").splitlines()
+    for line in lines:
+        tokens = line.split()
+        if mount_hint not in line or len(tokens) < 5:
             continue
-        numbers = re.findall(r"(?<![A-Za-z])\d+(?![A-Za-z])", line)
-        if len(numbers) >= 3:
-            # Standard df columns: 1K-blocks, Used, Available, Use%.
-            candidates.append(int(numbers[2]) * 1024)
+        # toybox df: Filesystem 1K-blocks Used Available Use% Mounted on
+        if tokens[-2].endswith("%"):
+            try:
+                candidates.append(int(tokens[-3]) * 1024)
+            except (TypeError, ValueError):
+                continue
     if not candidates:
-        # Some Android df builds omit the mount path from wrapped output.
-        for line in str(output or "").splitlines()[1:]:
-            numbers = re.findall(r"(?<![A-Za-z])\d+(?![A-Za-z])", line)
-            if len(numbers) >= 3:
-                candidates.append(int(numbers[2]) * 1024)
+        # Some Android builds wrap the mount column. Never parse digits from a
+        # /dev/block/dm-N path as one of the numeric columns.
+        for line in lines[1:]:
+            tokens = line.split()
+            if len(tokens) < 5 or not tokens[-2].endswith("%"):
+                continue
+            try:
+                candidates.append(int(tokens[-3]) * 1024)
+            except (TypeError, ValueError):
+                continue
     if not candidates:
         raise ValueError("تعذر قراءة المساحة الحرة في التخزين الداخلي للهاتف.")
     return max(candidates)
@@ -417,7 +426,7 @@ def _read_profile(adb: _SafeGtaIvAdb, sources: GtaIvSources) -> GtaIvDeviceProfi
         ["shell", "cat", "/sys/class/kgsl/kgsl-3d0/gpu_model"], timeout=10
     )
     gpu = str(gpu_result.stdout or "").strip() if gpu_result.returncode == 0 else ""
-    df_text = _shell_text(adb, "shell", "df", "-k", "/data")
+    df_text = _shell_text(adb, "df", "-k", "/data")
     free_bytes = parse_df_available_bytes(df_text, "/data")
     return classify_gta_iv_device(
         serial=adb.device,
