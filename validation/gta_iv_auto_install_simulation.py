@@ -125,8 +125,8 @@ class GtaIvAutoInstallSimulation(unittest.TestCase):
             with patch("engine.gta_iv_auto_install.GTA_IV_MIN_ISO_BYTES", len(b"ISO-DISC")):
                 sources = resolve_gta_iv_sources(root)
 
-            self.assertEqual(Path(sources.iso_path), iso)
-            self.assertEqual(Path(sources.update_path), update)
+            self.assertTrue(Path(sources.iso_path).samefile(iso))
+            self.assertTrue(Path(sources.update_path).samefile(update))
             self.assertEqual(sources.iso_size, len(b"ISO-DISC"))
             self.assertEqual(sources.update_size, 64 * 1024)
             self.assertEqual(iso.read_bytes(), b"ISO-DISC")
