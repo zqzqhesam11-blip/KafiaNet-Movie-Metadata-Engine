@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import subprocess
+import threading
 import time
 import xml.etree.ElementTree as ET
 import zipfile
@@ -552,11 +553,14 @@ def _package_version(adb: _SafeGtaIvAdb) -> tuple[bool, str, str]:
 def _remote_files(adb: _SafeGtaIvAdb) -> set[str]:
     result = adb.run(["shell", "ls", "-1", GTA_IV_EXTERNAL_INSTALL_ROOT], timeout=20)
     if result.returncode != 0:
-        output = _result_text(result).casefold()
-        if "no such file" in output or "not found" in output:
+        output = _result_text(result)
+        lowered = output.casefold()
+        if "no such file" in lowered or "not found" in lowered:
             return set()
-        # The folder can be absent before the first app launch.
-        return set()
+        raise RuntimeError(
+            "تعذر قراءة محتويات مجلد مصادر GTA IV المؤقت؛ أوقفت العملية بدل افتراض أن المجلد فارغ: "
+            + (output or "ADB ls failed")
+        )
     return {
         item.strip()
         for item in str(result.stdout or "").splitlines()
