@@ -3101,7 +3101,7 @@ def test_dashboard_discovers_new_source_folders_without_duplicate_known_cards():
         (custom / "Data").mkdir()
 
         cards = discover_dashboard_games(source_root, flash_source_root=source_root)
-        assert len([item for item in cards if not item["isCustom"]]) == 8
+        assert len([item for item in cards if not item["isCustom"]]) == 9  # eight existing games plus GTA IV
         discovered = [item for item in cards if item["isCustom"]]
         assert len(discovered) == 1
         assert discovered[0]["name"] == "لعبة تجريبية"
