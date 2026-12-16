@@ -32,6 +32,8 @@ jobs:
           repository: vaduur/LibertyRecompAndroid
           ref: v0.5.9.3
           path: _work/LibertyRecompAndroid
+          sparse-checkout: os/android
+          filter: blob:none
           persist-credentials: false
 
       - name: Checkout the exact SDL Android Java source revision
