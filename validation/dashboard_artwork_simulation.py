@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from engine.game_config import discover_dashboard_games
+from engine.game_config import DASHBOARD_GAME_ORDER, discover_dashboard_games
 
 
 def _make_file(path):
@@ -51,7 +51,7 @@ def main():
         assert by_name["PUBG Mobile Flash"]["imageSource"] == flash_image.resolve().as_uri()
         assert by_name["Genshin Impact"]["imageSource"] == ""
         assert by_name["My Custom Game"]["imageSource"] == custom_image.resolve().as_uri()
-        assert len(cards) == 9  # Eight fixed cards plus the discovered custom folder.
+        assert len(cards) == len(DASHBOARD_GAME_ORDER) + 1  # Fixed cards plus one discovered custom folder.
         assert sum(bool(item.get("isCustom")) for item in cards) == 1
 
         # Fixed cards stay in the dashboard even when their folders are absent,
