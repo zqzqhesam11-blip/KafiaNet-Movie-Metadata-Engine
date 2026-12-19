@@ -185,10 +185,9 @@ index e72269d..62292a5 100644
      }
  
 -    /** Sources found in files/install/ fill empty rows: the first .iso and the largest other file. */
-+    /** Source files are kept outside protected app data so they can be copied over USB. */
++    /** ISO and TU8 are received directly inside this app's protected files directory. */
 +    private File installSourceDir() {
-+        File external = getExternalFilesDir("install");
-+        return external != null ? external : new File(getFilesDir(), "install");
++        return new File(getFilesDir(), "install");
 +    }
 +
 +    /** Sources found in the install source folder fill empty rows: first .iso and largest other file. */
@@ -244,9 +243,8 @@ index a05ae52..fa91aca 100644
              arguments.add("--diagnostics_categories=logging");
          }
 -        addInstallSources(new File(dataRoot, "install"), arguments);
-+        // Only the ISO and title-update source files stay in the app-specific external folder.
-+        File installSources = getExternalFilesDir("install");
-+        addInstallSources(installSources != null ? installSources : new File(dataRoot, "install"), arguments);
++        // The installer reads ISO and TU8 from the app's protected private files directory.
++        addInstallSources(new File(dataRoot, "install"), arguments);
          for (int i = arguments.size() - 1; i >= 0; --i) {
              String argument = arguments.get(i);
              if (!argument.startsWith(SURFACE_ARGUMENT)) continue;
