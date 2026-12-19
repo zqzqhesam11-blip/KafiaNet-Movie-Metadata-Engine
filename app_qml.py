@@ -1237,19 +1237,22 @@ class AppController(QObject):
     def _version_entry_path(self, game_name, game_root, entry):
         if not entry:
             return None
-        candidate = Path(str(entry.get("path") or ""))
+        # Preserve the caller's original Windows path spelling (including short
+        # 8.3 paths such as RUNNER~1). Resolve only for containment checks; using
+        # the resolved path as the returned source breaks exact-path routing.
+        candidate = Path(str(entry.get("path") or "")).expanduser()
         try:
-            candidate = candidate.resolve(strict=True)
-            if not candidate.is_dir():
+            resolved_candidate = candidate.resolve(strict=True)
+            if not resolved_candidate.is_dir():
                 return None
             root = Path(game_root).resolve(strict=True)
-            candidate.relative_to(root)
+            resolved_candidate.relative_to(root)
             return candidate
         except (OSError, RuntimeError, ValueError):
             if game_name == "Grand Theft Auto" and entry.get("installType") == "gta_iv_private":
                 configured = self._configured_gta_iv_source()
                 try:
-                    if configured and candidate == configured.resolve(strict=True):
+                    if configured and candidate.resolve(strict=True) == configured.resolve(strict=True):
                         return candidate
                 except (OSError, RuntimeError, ValueError):
                     pass
@@ -1436,13 +1439,23 @@ class AppController(QObject):
 
         def append_version(folder, display_name=None, external_private=False):
             try:
-                folder = Path(folder).resolve(strict=True)
+                # Keep the source path exactly as discovered by the library
+                # scanner. resolved_folder is used for trust/duplicate checks only.
+                folder = Path(folder).expanduser()
+                resolved_folder = folder.resolve(strict=True)
                 children = list(folder.iterdir())
             except (OSError, RuntimeError):
                 return
-            if not folder.is_dir() or str(folder).casefold() in seen_paths:
+            if folder.is_symlink() or not resolved_folder.is_dir():
                 return
-            seen_paths.add(str(folder).casefold())
+            if not external_private:
+                try:
+                    resolved_folder.relative_to(Path(game_root).resolve(strict=True))
+                except (OSError, RuntimeError, ValueError):
+                    return
+            if str(resolved_folder).casefold() in seen_paths:
+                return
+            seen_paths.add(str(resolved_folder).casefold())
             apk = self._find_version_apk(folder)
             image_candidates = sorted(
                 (
