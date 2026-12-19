@@ -142,9 +142,11 @@ public final class PrivateGameReceiverService extends Service {
 
     private void handleClient(Socket socket) {
         File partial = null;
-        try (Socket client = socket) {
-            InputStream input = client.getInputStream();
-            OutputStream output = client.getOutputStream();
+        OutputStream responseOutput = null;
+        try {
+            InputStream input = socket.getInputStream();
+            OutputStream output = socket.getOutputStream();
+            responseOutput = output;
             String requestLine = readLine(input);
             if (requestLine == null) {
                 respond(output, 400, error("Empty request"));
@@ -327,11 +329,14 @@ public final class PrivateGameReceiverService extends Service {
                 partial.delete();
             }
             try {
-                OutputStream output = socket.getOutputStream();
-                respond(output, error instanceof SecurityException ? 403
-                        : error instanceof IllegalArgumentException ? 400 : 500,
-                        error(safeMessage(error)));
+                if (responseOutput != null) {
+                    respond(responseOutput, error instanceof SecurityException ? 403
+                            : error instanceof IllegalArgumentException ? 400 : 500,
+                            error(safeMessage(error)));
+                }
             } catch (Exception ignored) { }
+        } finally {
+            try { socket.close(); } catch (IOException ignored) { }
         }
     }
 
