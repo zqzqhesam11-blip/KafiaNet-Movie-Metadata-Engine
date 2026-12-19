@@ -81,6 +81,7 @@ $application = $manifestRoot.SelectSingleNode('application')
 if ($null -eq $application) { throw 'GTA IV Android manifest has no application node.' }
 
 foreach ($permission in @(
+    'android.permission.INTERNET',
     'android.permission.WAKE_LOCK',
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_DATA_SYNC'
