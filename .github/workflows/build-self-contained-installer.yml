@@ -21,6 +21,7 @@ on:
       - feature/kafianet-gta-iv-desktop-auto-install-20261216
       - feature/kafianet-fc27-private-storage-20261219
       - feature/unified-android-game-storage-20261220
+      - feature/game-private-direct-ingest-20261220
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -36,6 +37,7 @@ on:
       - 'validation/**'
       - 'wifi-receiver-android/**'
       - 'android/kafianet-gta-iv/**'
+      - 'android/private-game-receiver/**'
       - 'scripts/**'
   workflow_dispatch:
 
@@ -91,6 +93,13 @@ jobs:
         with:
           gradle-version: '8.10.2'
           cache-provider: basic
+
+      - name: Build shared in-app private game receiver DEX
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\scripts\build_private_game_receiver.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'In-app private game receiver DEX build failed.' }
 
       - name: Build Android assistant and Red Dead native bootstrap
         shell: pwsh
