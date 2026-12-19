@@ -82,6 +82,13 @@ class AndroidGameStorageSimulation(unittest.TestCase):
         )
         self.assertEqual(
             detect_android_storage_mode(
+                "com.kafianet.libertyrecomp",
+                "0.5.9.3-KafiaNet.2",
+            ),
+            "gta_iv_private",
+        )
+        self.assertEqual(
+            detect_android_storage_mode(
                 "com.ea.gp.fifaworld1",
                 "3.2.113645",
                 fifa_root_patched=True,
