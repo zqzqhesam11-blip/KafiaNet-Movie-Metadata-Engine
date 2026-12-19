@@ -1329,13 +1329,17 @@ def run_fifa_fc27_private_install(
             private_root="AndUnpr",
         )
         health = transfer.start()
-        expected_root = "/data/user/0/" + FIFA_FC27_PACKAGE + "/files/AndUnpr"
         actual_root = str(health.get("root") or "").replace("\\", "/")
-        if actual_root != expected_root:
+        expected_roots = {
+            "/data/user/0/" + FIFA_FC27_PACKAGE + "/files/AndUnpr",
+            "/data/data/" + FIFA_FC27_PACKAGE + "/files/AndUnpr",
+        }
+        if actual_root not in expected_roots:
             raise RuntimeError(
                 "مستقبل FIFA أكد جذرًا داخليًا غير متوقع؛ لم نرسل أي ملف: "
                 + actual_root
             )
+        expected_root = actual_root
         engine.statusChanged.emit(
             "مستقبل FIFA جاهز داخل التخزين المحمي. يبدأ الآن استقبال الملفات في وجهاتها النهائية دون مجلد وسيط."
         )
