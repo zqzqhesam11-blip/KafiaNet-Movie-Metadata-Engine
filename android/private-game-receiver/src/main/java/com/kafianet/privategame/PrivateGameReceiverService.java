@@ -3,8 +3,8 @@ package com.kafianet.privategame;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.os.Build;
@@ -23,7 +23,6 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -247,6 +246,16 @@ public final class PrivateGameReceiverService extends Service {
             }
             if (destination.exists()) {
                 drainExactly(input, length);
+                if (!destination.isFile() || destination.length() != length) {
+                    JSONObject conflict = new JSONObject();
+                    conflict.put("ok", false);
+                    conflict.put("code", "DESTINATION_CONFLICT");
+                    conflict.put("error", "An existing private game file has a different size; it was preserved.");
+                    conflict.put("name", destination.getName());
+                    conflict.put("size", destination.isFile() ? destination.length() : -1L);
+                    respond(output, 409, conflict.toString());
+                    return;
+                }
                 JSONObject skipped = new JSONObject();
                 skipped.put("ok", true);
                 skipped.put("skipped", true);
@@ -284,12 +293,16 @@ public final class PrivateGameReceiverService extends Service {
                 //noinspection ResultOfMethodCallIgnored
                 partial.delete();
                 partial = null;
-                drainExactly(input, 0L);
+                if (!destination.isFile() || destination.length() != length) {
+                    respond(output, 409, error("An existing private game file has a different size; it was preserved."));
+                    return;
+                }
                 JSONObject skipped = new JSONObject();
                 skipped.put("ok", true);
                 skipped.put("skipped", true);
                 skipped.put("name", destination.getName());
                 skipped.put("bytes", 0L);
+                skipped.put("size", destination.length());
                 skipped.put("path", destination.getAbsolutePath());
                 respond(output, 200, skipped.toString());
                 return;
@@ -506,7 +519,7 @@ public final class PrivateGameReceiverService extends Service {
 
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
         NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID, "Private game file transfer",
@@ -529,7 +542,7 @@ public final class PrivateGameReceiverService extends Service {
     }
 
     private void updateNotification(String detail) {
-        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager != null) {
             manager.notify(NOTIFICATION_ID, notification(detail));
         }
@@ -537,7 +550,7 @@ public final class PrivateGameReceiverService extends Service {
 
     private void acquireWakeLock() {
         try {
-            PowerManager manager = (PowerManager) getSystemService(POWER_SERVICE);
+            PowerManager manager = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (manager == null) return;
             PowerManager.WakeLock lock = manager.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK,
