@@ -1132,12 +1132,14 @@ def _is_dex_root_patched(apk_path: Path) -> bool:
         with zipfile.ZipFile(apk_path, "r") as archive:
             dex = archive.read("classes.dex")
             receiver_dex = archive.read("classes3.dex")
-        return _dex_uses_files_dir(dex) and receiver_dex.startswith(b"dex\\n")
+        return _dex_uses_files_dir(dex) and receiver_dex.startswith(b"dex\n")
     except (OSError, KeyError, zipfile.BadZipFile):
         return False
 
 def _ensure_fifa_apk_installed(
-    adb: _SafeGtaIvAdb,    engine: Any,    patched_apk: Path,
+    adb: _SafeGtaIvAdb,
+    engine: Any,
+    patched_apk: Path,
     tools: FifaFc27SdkTools,
 ) -> None:
     package = _package_status(adb)
