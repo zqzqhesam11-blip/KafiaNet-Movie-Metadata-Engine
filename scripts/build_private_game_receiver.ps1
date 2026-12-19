@@ -43,7 +43,7 @@ if (Test-Path -LiteralPath $workDir) {
 New-Item -ItemType Directory -Force -Path $classDir, $dexDir, $outputDir | Out-Null
 
 Write-Host 'Compiling target-app private receiver Java sources against Android API 35...'
-& $javac -source 8 -target 8 -Xlint:-options -bootclasspath $androidJar -d $classDir @javaSources
+& $javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath $androidJar -d $classDir @javaSources
 if ($LASTEXITCODE -ne 0) {
     throw 'Private game receiver javac compilation failed.'
 }
