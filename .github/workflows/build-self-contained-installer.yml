@@ -674,10 +674,25 @@ jobs:
           $aapt35 = Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\aapt.exe'
           if (-not (Test-Path -LiteralPath $aapt35 -PathType Leaf)) { throw 'Android build-tools 35 aapt.exe is missing.' }
           $gtaBadging = (& $aapt35 dump badging $gtaApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $gtaBadging -notmatch "package: name='com\.kafianet\.libertyrecomp' versionCode='19' versionName='0\.5\.9\.3-KafiaNet\.1'") {
+          if ($LASTEXITCODE -ne 0 -or $gtaBadging -notmatch "package: name='com\.kafianet\.libertyrecomp' versionCode='20' versionName='0\.5\.9\.3-KafiaNet\.2'") {
             throw "Bundled KafiaNet GTA IV package/version mismatch: $gtaBadging"
           }
-          Write-Host 'Verified Shizuku, Wi-Fi Receiver and KafiaNet GTA IV APKs inside _internal/android_support.' -ForegroundColor Green
+          $gtaManifest = (& $aapt35 dump xmltree $gtaApk AndroidManifest.xml | Out-String)
+          foreach ($requiredReceiverEntry in @(
+            'com.kafianet.privategame.PrivateGameControlActivity',
+            'com.kafianet.privategame.PrivateGameReceiverService',
+            'com.kafianet.privategame.ROOT'
+          )) {
+            if ($gtaManifest -notmatch [regex]::Escape($requiredReceiverEntry)) {
+              throw "Bundled GTA IV APK is missing private receiver entry: $requiredReceiverEntry"
+            }
+          }
+          $privateReceiverDex = Join-Path $androidSupport 'private_game_receiver\classes.dex'
+          if (-not (Test-Path -LiteralPath $privateReceiverDex -PathType Leaf) -or
+              (Get-Item -LiteralPath $privateReceiverDex).Length -lt 4096) {
+            throw 'Shared in-app private receiver DEX is missing from the bundled Android support assets.'
+          }
+          Write-Host 'Verified target-app private receiver DEX and KafiaNet GTA IV APK inside _internal/android_support.' -ForegroundColor Green
           Write-Host 'STATIC BUNDLE CHECK: PASS' -ForegroundColor Green
 
       - name: Run frozen Qt startup smoke test
@@ -1040,7 +1055,8 @@ jobs:
           $isGtaIvFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-gta-iv-desktop-auto-install-20261216'
           $isFifaFc27FeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-fc27-private-storage-20261219'
           $isUnifiedAndroidStorageBranch = $env:GITHUB_REF -eq 'refs/heads/feature/unified-android-game-storage-20261220'
-          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch -or $isFifaFc27FeatureBranch -or $isUnifiedAndroidStorageBranch
+          $isPrivateGameDirectIngestBranch = $env:GITHUB_REF -eq 'refs/heads/feature/game-private-direct-ingest-20261220'
+          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch -or $isFifaFc27FeatureBranch -or $isUnifiedAndroidStorageBranch -or $isPrivateGameDirectIngestBranch
           $prereleaseValue = $isExperimentalFeatureBranch.ToString().ToLowerInvariant()
           $makeLatestValue = if ($isExperimentalFeatureBranch) { 'false' } else { 'true' }
 
@@ -1088,6 +1104,8 @@ jobs:
             $releaseTitle = "CN PlayHub - FC 27 V2.2 Private Storage Experimental $shortSha"
           } elseif ($isUnifiedAndroidStorageBranch) {
             $releaseTitle = "CN PlayHub - Unified Android Game Storage Experimental $shortSha"
+          } elseif ($isPrivateGameDirectIngestBranch) {
+            $releaseTitle = "CN PlayHub - In-App Private Game Direct Transfer Experimental $shortSha"
           } else {
             $releaseTitle = "CN PlayHub - Windows $shortSha"
           }
@@ -1126,6 +1144,8 @@ jobs:
             $releaseNotes = 'Experimental CN PlayHub FIFA 16 MOD FC 27 V2.2 private-storage installer. Creates a separate APK with the external-storage root redirected to the FC 27 package app-specific external files directory, then stages the already-extracted DATA 1, DATA 2 and OBB folders and verifies them before promotion. The original APK and source folders are retained. Actual installation and gameplay still require testing on the target Android device.'
           } elseif ($isUnifiedAndroidStorageBranch) {
             $releaseNotes = 'Experimental unified Android game storage build. GTA IV appears as a Grand Theft Auto library version and uses the app-owned private installer; FC 27 is discovered only when its full configured source exists. Standard installed games are checked by Package Manager and copied to their official Android/data and Android/obb package roots. Actual phone transfer and gameplay still require device testing.'
+          } elseif ($isPrivateGameDirectIngestBranch) {
+            $releaseNotes = 'Experimental direct in-app private game transfer for FIFA FC 27 and KafiaNet GTA IV. CN PlayHub streams files over ADB Forward to a receiver embedded in each target APK; the target app writes directly into its own protected filesDir. FIFA DATA/OBB go directly to files/AndUnpr; GTA IV ISO/TU8 go directly to files/install and the native installer extracts the final game to files/LibertyRecomp/game. No Android/data staging, companion receiver app, generic Wi-Fi receiver changes, or Break Window changes. Actual device transfer and gameplay still require on-device testing.'
           } else {
             $releaseNotes = 'CN PlayHub self-contained Windows installer and portable package. Android Shizuku helper APK is bundled in the Windows package. Built and smoke-tested by GitHub Actions.'
           }
@@ -1263,6 +1283,8 @@ jobs:
               Write-Host 'FIFA FC 27 PRIVATE-STORAGE FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } elseif ($isUnifiedAndroidStorageBranch) {
               Write-Host 'UNIFIED ANDROID GAME STORAGE FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
+            } elseif ($isPrivateGameDirectIngestBranch) {
+              Write-Host 'IN-APP PRIVATE GAME DIRECT TRANSFER FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } else {
               Write-Host 'RED DEAD FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             }
