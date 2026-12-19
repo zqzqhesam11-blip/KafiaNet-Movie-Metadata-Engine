@@ -211,6 +211,7 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 node.attrib.get("{" + android_ns + "}name")
                 for node in root.findall("uses-permission")
             }
+            self.assertIn("android.permission.INTERNET", permissions)
             self.assertIn("android.permission.FOREGROUND_SERVICE", permissions)
             self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", permissions)
             metadata = next(
