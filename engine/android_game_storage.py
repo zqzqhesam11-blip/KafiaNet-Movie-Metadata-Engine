@@ -1,8 +1,7 @@
 """Central Android storage-layout resolver for official and KafiaNet-patched games.
 
-The resolver is deliberately data-only: it never writes to Android. Callers
-inspect the installed package first, choose a known mode, then use these
-canonical paths for staging and promotion.
+Private game payloads are received by code running inside the target package;
+the Windows process never writes directly to protected app data.
 """
 from __future__ import annotations
 
@@ -23,6 +22,7 @@ class AndroidGameStorageLayout:
     mode: str
     app_external_root: str
     app_files_root: str
+    app_private_root: str
     data_root: str
     obb_root: str
     stage_parent: str = ""
@@ -58,11 +58,11 @@ def resolve_android_game_storage_layout(
       Android/data/<package> and Android/obb/<package>.
 
     fifa_fc27_private:
-      App-specific external files/AndUnpr with a separate staging directory.
+      DATA and OBB are received directly under Context.getFilesDir()/AndUnpr.
 
     gta_iv_private:
-      ISO/TU8 are staged in app-specific external files; the Android app's
-      own installer writes the final game under Context.getFilesDir().
+      ISO/TU8 are received by the app into Context.getFilesDir()/install; the
+      app's own installer extracts the final game under Context.getFilesDir().
     """
     package = str(package_id or "").strip()
     selected_mode = str(mode or "official").strip().casefold()
@@ -71,6 +71,7 @@ def resolve_android_game_storage_layout(
 
     app_external_root = "/sdcard/Android/data/" + package
     app_files_root = app_external_root + "/files"
+    app_private_root = "/data/user/0/" + package + "/files"
 
     if selected_mode in {"official", "official_external", "android_data_obb"}:
         return AndroidGameStorageLayout(
@@ -78,42 +79,45 @@ def resolve_android_game_storage_layout(
             mode="official",
             app_external_root=app_external_root,
             app_files_root=app_files_root,
+            app_private_root=app_private_root,
             data_root=app_external_root,
             obb_root="/sdcard/Android/obb/" + package,
         )
 
-    if selected_mode in {"fifa_fc27_private", "app_external_andunpr"}:
+    if selected_mode in {"fifa_fc27_private", "app_private_andunpr"}:
         if package != FIFA_FC27_PACKAGE:
             raise ValueError("مسار FC 27 الخاص لا يطابق Package ID المثبت.")
-        final_root = app_files_root + "/AndUnpr"
-        stage_parent = app_files_root + "/CNPlayHubInstall/FIFA27"
-        stage_root = stage_parent + "/AndUnpr"
+        final_root = app_private_root + "/AndUnpr"
         return AndroidGameStorageLayout(
             package_id=package,
             mode="fifa_fc27_private",
             app_external_root=app_external_root,
             app_files_root=app_files_root,
+            app_private_root=app_private_root,
             data_root=final_root + "/data",
             obb_root=final_root + "/obb",
-            stage_parent=stage_parent,
-            stage_root=stage_root,
+            stage_parent="",
+            stage_root="",
             final_root=final_root,
+            protected_files_root=app_private_root,
         )
 
     if selected_mode in {"gta_iv_private", "private_installer"}:
         if package != GTA_IV_PACKAGE:
             raise ValueError("مسار GTA IV المحمي لا يطابق Package ID المثبت.")
-        protected_files_root = "/data/user/0/" + package + "/files"
+        protected_files_root = app_private_root
         final_root = protected_files_root + "/LibertyRecomp/game"
+        private_install_root = protected_files_root + "/install"
         return AndroidGameStorageLayout(
             package_id=package,
             mode="gta_iv_private",
             app_external_root=app_external_root,
             app_files_root=app_files_root,
+            app_private_root=app_private_root,
             data_root="",
             obb_root="",
-            stage_parent=app_files_root + "/install",
-            stage_root=app_files_root + "/install",
+            stage_parent=private_install_root,
+            stage_root=private_install_root,
             final_root=final_root,
             protected_files_root=protected_files_root,
             installer_managed=True,
