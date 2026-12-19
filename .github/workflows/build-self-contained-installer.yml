@@ -1026,9 +1026,40 @@ jobs:
           $isRedDeadRepeatFixBranch = $env:GITHUB_REF -eq 'refs/heads/fix/red-dead-repeat-install-handles-20261208'
           $isBreakWindowWifiFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/break-window-wifi-receiver-smart-folder-20261208'
           $isGtaIvFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-gta-iv-desktop-auto-install-20261216'
-          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch
+          $isFifaFc27FeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-fc27-private-storage-20261219'
+          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch -or $isFifaFc27FeatureBranch
           $prereleaseValue = $isExperimentalFeatureBranch.ToString().ToLowerInvariant()
           $makeLatestValue = if ($isExperimentalFeatureBranch) { 'false' } else { 'true' }
+
+          # Run #521 accidentally published this FC 27 feature build as stable.
+          # Repair that exact historical release once, then verify it no longer
+          # owns the repository's stable /releases/latest pointer.
+          if ($isFifaFc27FeatureBranch) {
+            $misclassifiedFifaReleaseId = '489388064'
+            $misclassifiedFifaReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/$misclassifiedFifaReleaseId"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read the previous FC 27 feature release for classification repair.' }
+            $misclassifiedFifaRelease = $misclassifiedFifaReleaseRaw | ConvertFrom-Json
+            if ([string]$misclassifiedFifaRelease.target_commitish -ne '9e9fbca9303e509c387cd75ff053dfad4bbc13e5') {
+              throw 'The historical FC 27 release ID points to an unexpected commit; refusing to change it.'
+            }
+            if (-not [bool]$misclassifiedFifaRelease.prerelease) {
+              gh api --silent --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/$misclassifiedFifaReleaseId" -F prerelease=true -F make_latest=false
+              if ($LASTEXITCODE -ne 0) { throw 'Could not mark the previous FC 27 feature release as a pre-release.' }
+            }
+            $repairedFifaReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/$misclassifiedFifaReleaseId"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not verify the repaired FC 27 feature release.' }
+            $repairedFifaRelease = $repairedFifaReleaseRaw | ConvertFrom-Json
+            if (-not [bool]$repairedFifaRelease.prerelease -or [bool]$repairedFifaRelease.draft) {
+              throw 'The historical FC 27 release is not correctly marked as a published pre-release.'
+            }
+            $stableLatestRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not verify the stable latest release after FC 27 repair.' }
+            $stableLatest = $stableLatestRaw | ConvertFrom-Json
+            if ([string]$stableLatest.id -eq $misclassifiedFifaReleaseId) {
+              throw 'The FC 27 experimental release still owns the stable latest pointer.'
+            }
+            Write-Host "FC 27 PRE-RELEASE REPAIR: verified; stable latest is $($stableLatest.tag_name)." -ForegroundColor Green
+          }
           $tag = "cn-playhub-windows-$shortSha-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if ($isRedDeadFeatureBranch) {
             $releaseTitle = "CN PlayHub - Red Dead Turnip Experimental $shortSha"
@@ -1040,6 +1071,8 @@ jobs:
             $releaseTitle = "CN PlayHub - Break Window Wi-Fi Experimental $shortSha"
           } elseif ($isGtaIvFeatureBranch) {
             $releaseTitle = "CN PlayHub - GTA IV Private Storage Auto-Install Experimental $shortSha"
+          } elseif ($isFifaFc27FeatureBranch) {
+            $releaseTitle = "CN PlayHub - FC 27 V2.2 Private Storage Experimental $shortSha"
           } else {
             $releaseTitle = "CN PlayHub - Windows $shortSha"
           }
@@ -1074,6 +1107,8 @@ jobs:
             $releaseNotes = 'Experimental Break Window Wi-Fi receiver integration and smart destination-folder naming. Includes a standalone Android receiver APK and Windows installer. Actual LAN discovery and file transfer require testing on the target local network.'
           } elseif ($isGtaIvFeatureBranch) {
             $releaseNotes = 'Experimental CN PlayHub GTA IV private-storage installer. Bundles a dedicated KafiaNet Android launcher, checks Android API/ARM64/Adreno/storage, stages ISO and Title Update 8 through ADB, and drives the app internal installer. It refuses mismatched installed app versions and does not overwrite original Liberty Recompiled data. Actual game runtime and Vulkan/Turnip compatibility still require on-device gameplay testing.'
+          } elseif ($isFifaFc27FeatureBranch) {
+            $releaseNotes = 'Experimental CN PlayHub FIFA 16 MOD FC 27 V2.2 private-storage installer. Creates a separate APK with the external-storage root redirected to the FC 27 package app-specific external files directory, then stages the already-extracted DATA 1, DATA 2 and OBB folders and verifies them before promotion. The original APK and source folders are retained. Actual installation and gameplay still require testing on the target Android device.'
           } else {
             $releaseNotes = 'CN PlayHub self-contained Windows installer and portable package. Android Shizuku helper APK is bundled in the Windows package. Built and smoke-tested by GitHub Actions.'
           }
@@ -1207,6 +1242,8 @@ jobs:
               Write-Host 'RED DEAD REPEAT-INSTALL FIX PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } elseif ($isGtaIvFeatureBranch) {
               Write-Host 'GTA IV PRIVATE-STORAGE AUTO-INSTALL FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
+            } elseif ($isFifaFc27FeatureBranch) {
+              Write-Host 'FIFA FC 27 PRIVATE-STORAGE FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } else {
               Write-Host 'RED DEAD FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             }
