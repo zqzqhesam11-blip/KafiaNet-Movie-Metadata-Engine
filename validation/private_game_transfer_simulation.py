@@ -139,7 +139,6 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertIn("PRIVATE_GAME_RECEIVER_ACTIVITY", source)
         self.assertIn("adb", source.casefold())
         self.assertIn('["forward", "tcp:0"', source)
-        self.assertNotIn("adb", "")  # Keep test focused on path behaviour, not subprocess internals.
         self.assertNotIn("Android/data", source.split("def upload_file(", 1)[1].split("def upload_tree(", 1)[0])
         self.assertNotIn("push", source.split("def upload_file(", 1)[1].split("def upload_tree(", 1)[0])
 
