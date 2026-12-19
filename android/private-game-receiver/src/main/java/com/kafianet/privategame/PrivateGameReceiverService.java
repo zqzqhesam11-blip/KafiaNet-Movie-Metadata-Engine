@@ -182,6 +182,33 @@ public final class PrivateGameReceiverService extends Service {
                 return;
             }
 
+            if ("GET".equals(method) && "/tree/summary".equals(route)) {
+                if (!destination.isDirectory()) {
+                    respond(output, 404, error("Private game directory does not exist"));
+                    return;
+                }
+                long[] totals = new long[] {0L, 0L};
+                summarizeTree(destination, totals);
+                JSONObject summary = new JSONObject();
+                summary.put("ok", true);
+                summary.put("files", totals[0]);
+                summary.put("bytes", totals[1]);
+                summary.put("path", destination.getAbsolutePath());
+                respond(output, 200, summary.toString());
+                return;
+            }
+
+            if ("DELETE".equals(method) && "/file".equals(route)) {
+                boolean deleted = !destination.exists() || (destination.isFile() && destination.delete());
+                JSONObject result = new JSONObject();
+                result.put("ok", deleted);
+                result.put("deleted", deleted && !destination.exists());
+                result.put("path", destination.getAbsolutePath());
+                if (!deleted) result.put("error", "Could not delete private game input file");
+                respond(output, deleted ? 200 : 500, result.toString());
+                return;
+            }
+
             if ("GET".equals(method) && "/upload/check".equals(route)) {
                 File parent = destination.getParentFile();
                 if (parent != null && !parent.exists() && !parent.mkdirs()) {
@@ -347,6 +374,19 @@ public final class PrivateGameReceiverService extends Service {
             return destination;
         } catch (Exception error) {
             return null;
+        }
+    }
+
+    private static void summarizeTree(File directory, long[] totals) throws IOException {
+        File[] entries = directory.listFiles();
+        if (entries == null) throw new IOException("Cannot enumerate private game directory");
+        for (File entry : entries) {
+            if (entry.isDirectory()) {
+                summarizeTree(entry, totals);
+            } else if (entry.isFile() && !entry.getName().endsWith(".cnph-part")) {
+                totals[0]++;
+                totals[1] += entry.length();
+            }
         }
     }
 
