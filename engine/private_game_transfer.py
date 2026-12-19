@@ -155,8 +155,11 @@ class PrivateGameTransferSession:
                 "هوية مستقبل اللعبة أو حزمة Android أو جذر التخزين المحمي غير مطابق."
             )
         root = str(payload.get("root") or "").replace("\\", "/")
-        suffix = "/files/" + self.private_root
-        if not root.endswith(suffix) or ("/" + self.package_id + "/") not in root:
+        expected_roots = {
+            "/data/user/0/" + self.package_id + "/files/" + self.private_root,
+            "/data/data/" + self.package_id + "/files/" + self.private_root,
+        }
+        if root not in expected_roots:
             raise PrivateGameTransferError(
                 "مستقبل اللعبة لا يكتب في filesDir المحمي المتوقع: " + root
             )
