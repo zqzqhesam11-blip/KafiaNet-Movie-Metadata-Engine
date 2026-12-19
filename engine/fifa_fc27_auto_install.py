@@ -1219,6 +1219,16 @@ def _ensure_fifa_apk_installed(
     engine.statusChanged.emit("تم تأكيد APK FIFA المعدّل وتوقيعه ومسار الحزمة.")
 
 
+def _tree_summary_matches(
+    summary: tuple[int, int] | None,
+    local_stats: FifaFc27TreeStats,
+) -> bool:
+    if summary is None:
+        return False
+    file_count, total_bytes = summary
+    return file_count >= local_stats.file_count and total_bytes >= local_stats.total_bytes
+
+
 def _private_tree_matches(
     transfer: PrivateGameTransferSession,
     relative_directory: str,
