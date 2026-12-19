@@ -1,10 +1,9 @@
 """Safe CN PlayHub installer for FIFA 16 MOD FC 27 V2.2.
 
 The original APK is never modified. CN PlayHub creates a separate, re-signed
-APK that redirects Fastman92's external-storage root to the game's own
-Context.getExternalFilesDir(None), then stages the already-extracted DATA/OBB
-folders inside that same app-specific external directory and atomically moves
-the staged AndUnpr directory into place.
+APK whose Fastman92 data root uses Context.getFilesDir(). Its embedded receiver
+writes every DATA/OBB file directly into the target app's protected
+files/AndUnpr tree; no Android/data staging or second promotion pass is used.
 
 No companion Android helper app is installed. The only package installed or
 updated on the phone is com.ea.gp.fifaworld1 itself.
@@ -20,6 +19,8 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
+import xml.etree.ElementTree as ET
 import tempfile
 import threading
 import time
@@ -51,7 +52,7 @@ FIFA_FC27_REQUIRED_FREE_MARGIN = 1024 * 1024 * 1024
 _AOSP_TEST_KEY_LOCK = threading.Lock()
 FIFA_FC27_APK_PATCH_OFFSET = 0x38304A
 FIFA_FC27_APK_OLD_INSTRUCTION = bytes.fromhex("71 00 b2 03 00 00")
-FIFA_FC27_APK_NEW_INSTRUCTION = bytes.fromhex("6e 20 82 01 08 00")  # {context=v8, null=v0}
+FIFA_FC27_APK_NEW_INSTRUCTION_PREFIX = bytes.fromhex("6e 10")  # invoke-virtual {v8}, Context.getFilesDir()
 FIFA_FC27_TEST_CERT_SHA256 = "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc"
 FIFA_FC27_TEST_KEY_URL = (
     "https://android.googlesource.com/platform/build/+/refs/heads/main/"
@@ -128,6 +129,8 @@ class FifaFc27SdkTools:
     zipalign: str
     apksigner: str
     java_home: str
+    apktool_jar: str
+    receiver_dex: str
 
 
 def _normalise_sha256(value: str) -> str:
@@ -234,8 +237,145 @@ def resolve_fifa_fc27_sources(source_root: str | Path) -> FifaFc27Sources:
     )
 
 
+def _read_uleb128(data: bytes | bytearray, offset: int) -> tuple[int, int]:
+    value = 0
+    shift = 0
+    for _ in range(5):
+        if offset >= len(data):
+            raise ValueError("DEX ULEB128 خرج عن حدود الملف.")
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7F) << shift
+        if (byte & 0x80) == 0:
+            return value, offset
+        shift += 7
+    raise ValueError("DEX ULEB128 أطول من الحد المسموح.")
+
+
+def _dex_strings(data: bytes | bytearray) -> list[str]:
+    if len(data) < 112 or not data.startswith(b"dex\n"):
+        raise ValueError("ملف classes.dex لا يحمل ترويسة DEX صالحة.")
+    count, offset = struct.unpack_from("<II", data, 56)
+    if count > 2_000_000 or offset + count * 4 > len(data):
+        raise ValueError("DEX string_ids غير صالحة.")
+    values: list[str] = []
+    for index in range(count):
+        string_offset = struct.unpack_from("<I", data, offset + index * 4)[0]
+        _, cursor = _read_uleb128(data, string_offset)
+        end = data.find(b"\0", cursor)
+        if end < 0:
+            raise ValueError("DEX string_data غير منتهية.")
+        # The strings used for framework class/method identities are ASCII.
+        values.append(bytes(data[cursor:end]).decode("utf-8", errors="replace"))
+    return values
+
+
+def _dex_method_index(
+    dex_bytes: bytes | bytearray,
+    *,
+    class_descriptor: str,
+    method_name: str,
+    return_descriptor: str,
+    parameter_descriptors: tuple[str, ...] = (),
+) -> int:
+    """Resolve an existing framework method ID instead of hard-coding DEX indexes."""
+    data = dex_bytes
+    if len(data) < 112 or not data.startswith(b"dex\n"):
+        raise ValueError("ملف classes.dex لا يحمل ترويسة DEX صالحة.")
+    strings = _dex_strings(data)
+
+    type_count, type_offset = struct.unpack_from("<II", data, 64)
+    if type_count > 2_000_000 or type_offset + type_count * 4 > len(data):
+        raise ValueError("DEX type_ids غير صالحة.")
+    descriptors = []
+    for index in range(type_count):
+        string_index = struct.unpack_from("<I", data, type_offset + index * 4)[0]
+        if string_index >= len(strings):
+            raise ValueError("DEX type_id يشير إلى string غير موجود.")
+        descriptors.append(strings[string_index])
+
+    proto_count, proto_offset = struct.unpack_from("<II", data, 72)
+    if proto_count > 2_000_000 or proto_offset + proto_count * 12 > len(data):
+        raise ValueError("DEX proto_ids غير صالحة.")
+    protos: list[tuple[str, tuple[str, ...]]] = []
+    for index in range(proto_count):
+        _, return_type_index, parameters_offset = struct.unpack_from(
+            "<III", data, proto_offset + index * 12
+        )
+        if return_type_index >= len(descriptors):
+            raise ValueError("DEX proto return type غير صالح.")
+        parameters: list[str] = []
+        if parameters_offset:
+            if parameters_offset + 4 > len(data):
+                raise ValueError("DEX proto parameters خارج حدود الملف.")
+            parameter_count = struct.unpack_from("<I", data, parameters_offset)[0]
+            if parameter_count > 65535 or parameters_offset + 4 + parameter_count * 2 > len(data):
+                raise ValueError("DEX proto parameter list غير صالحة.")
+            for parameter_index in range(parameter_count):
+                type_index = struct.unpack_from(
+                    "<H", data, parameters_offset + 4 + parameter_index * 2
+                )[0]
+                if type_index >= len(descriptors):
+                    raise ValueError("DEX proto parameter type غير صالح.")
+                parameters.append(descriptors[type_index])
+        protos.append((descriptors[return_type_index], tuple(parameters)))
+
+    method_count, method_offset = struct.unpack_from("<II", data, 88)
+    if method_count > 2_000_000 or method_offset + method_count * 8 > len(data):
+        raise ValueError("DEX method_ids غير صالحة.")
+    matches: list[int] = []
+    for index in range(method_count):
+        class_index, proto_index, name_index = struct.unpack_from(
+            "<HHI", data, method_offset + index * 8
+        )
+        if (
+            class_index >= len(descriptors)
+            or proto_index >= len(protos)
+            or name_index >= len(strings)
+        ):
+            raise ValueError("DEX method_id يحتوي فهرسًا خارج الحدود.")
+        if (
+            descriptors[class_index] == class_descriptor
+            and strings[name_index] == method_name
+            and protos[proto_index]
+            == (return_descriptor, tuple(parameter_descriptors))
+        ):
+            matches.append(index)
+    if len(matches) != 1:
+        raise ValueError(
+            "تعذر تحديد method_id وحيد لـ "
+            + class_descriptor + "->" + method_name
+            + "(" + ",".join(parameter_descriptors) + ")" + return_descriptor
+            + f" داخل DEX (matches={len(matches)})."
+        )
+    return matches[0]
+
+
+def _fifa_files_dir_instruction(dex_bytes: bytes | bytearray) -> bytes:
+    method_index = _dex_method_index(
+        dex_bytes,
+        class_descriptor="Landroid/content/Context;",
+        method_name="getFilesDir",
+        return_descriptor="Ljava/io/File;",
+        parameter_descriptors=(),
+    )
+    if method_index > 0xFFFF:
+        raise ValueError("DEX method_id لـ Context.getFilesDir تجاوز 16-bit.")
+    # invoke-virtual {v8}, method@idx: 35c format, one receiver register.
+    return bytes((0x6E, 0x10)) + struct.pack("<H", method_index) + bytes((0x08, 0x00))
+
+
+def _dex_uses_files_dir(dex_bytes: bytes | bytearray) -> bool:
+    try:
+        expected = _fifa_files_dir_instruction(dex_bytes)
+        offset = FIFA_FC27_APK_PATCH_OFFSET
+        return bytes(dex_bytes[offset:offset + len(expected)]) == expected
+    except (ValueError, struct.error):
+        return False
+
+
 def patch_fifa_fc27_dex(dex_bytes: bytes) -> bytes:
-    """Change only the external-storage root source in the pinned FC 27 DEX."""
+    """Change the pinned FC 27 root call to Context.getFilesDir()."""
     data = bytearray(dex_bytes)
     if len(data) <= FIFA_FC27_APK_PATCH_OFFSET + len(FIFA_FC27_APK_OLD_INSTRUCTION):
         raise ValueError("classes.dex أصغر من موضع تعديل مسار FC 27.")
@@ -244,7 +384,8 @@ def patch_fifa_fc27_dex(dex_bytes: bytes) -> bytes:
 
     offset = FIFA_FC27_APK_PATCH_OFFSET
     current = bytes(data[offset:offset + len(FIFA_FC27_APK_OLD_INSTRUCTION)])
-    if current == FIFA_FC27_APK_NEW_INSTRUCTION:
+    replacement = _fifa_files_dir_instruction(data)
+    if current == replacement:
         return bytes(data)
     if current != FIFA_FC27_APK_OLD_INSTRUCTION:
         raise ValueError(
@@ -252,9 +393,7 @@ def patch_fifa_fc27_dex(dex_bytes: bytes) -> bytes:
             f"0x{offset:X}؛ لم نعدّل أي بايت."
         )
 
-    data[offset:offset + len(FIFA_FC27_APK_OLD_INSTRUCTION)] = (
-        FIFA_FC27_APK_NEW_INSTRUCTION
-    )
+    data[offset:offset + len(replacement)] = replacement
     # DEX header: SHA-1 signature at [12:32], Adler-32 checksum at [8:12].
     data[12:32] = hashlib.sha1(data[32:]).digest()
     data[8:12] = struct.pack("<I", zlib.adler32(data[12:]) & 0xFFFFFFFF)
