@@ -20,6 +20,7 @@ on:
       - fix/break-window-wifi-resume-skip-storage-20261211
       - feature/kafianet-gta-iv-desktop-auto-install-20261216
       - feature/kafianet-fc27-private-storage-20261219
+      - feature/unified-android-game-storage-20261220
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -351,6 +352,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC Turnip APK patcher simulation failed.' }
           python validation\gta_iv_auto_install_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'KafiaNet GTA IV source/device/private-install simulation failed.' }
+          python validation\android_game_storage_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Official/private Android game storage layout simulation failed.' }
           python validation\fifa_fc27_auto_install_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'FIFA FC 27 V2.2 source, APK patch, ABI, and private-storage simulation failed.' }
           python validation\dashboard_artwork_simulation.py
@@ -1027,7 +1030,8 @@ jobs:
           $isBreakWindowWifiFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/break-window-wifi-receiver-smart-folder-20261208'
           $isGtaIvFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-gta-iv-desktop-auto-install-20261216'
           $isFifaFc27FeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-fc27-private-storage-20261219'
-          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch -or $isFifaFc27FeatureBranch
+          $isUnifiedAndroidStorageBranch = $env:GITHUB_REF -eq 'refs/heads/feature/unified-android-game-storage-20261220'
+          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch -or $isFifaFc27FeatureBranch -or $isUnifiedAndroidStorageBranch
           $prereleaseValue = $isExperimentalFeatureBranch.ToString().ToLowerInvariant()
           $makeLatestValue = if ($isExperimentalFeatureBranch) { 'false' } else { 'true' }
 
@@ -1073,6 +1077,8 @@ jobs:
             $releaseTitle = "CN PlayHub - GTA IV Private Storage Auto-Install Experimental $shortSha"
           } elseif ($isFifaFc27FeatureBranch) {
             $releaseTitle = "CN PlayHub - FC 27 V2.2 Private Storage Experimental $shortSha"
+          } elseif ($isUnifiedAndroidStorageBranch) {
+            $releaseTitle = "CN PlayHub - Unified Android Game Storage Experimental $shortSha"
           } else {
             $releaseTitle = "CN PlayHub - Windows $shortSha"
           }
@@ -1109,6 +1115,8 @@ jobs:
             $releaseNotes = 'Experimental CN PlayHub GTA IV private-storage installer. Bundles a dedicated KafiaNet Android launcher, checks Android API/ARM64/Adreno/storage, stages ISO and Title Update 8 through ADB, and drives the app internal installer. It refuses mismatched installed app versions and does not overwrite original Liberty Recompiled data. Actual game runtime and Vulkan/Turnip compatibility still require on-device gameplay testing.'
           } elseif ($isFifaFc27FeatureBranch) {
             $releaseNotes = 'Experimental CN PlayHub FIFA 16 MOD FC 27 V2.2 private-storage installer. Creates a separate APK with the external-storage root redirected to the FC 27 package app-specific external files directory, then stages the already-extracted DATA 1, DATA 2 and OBB folders and verifies them before promotion. The original APK and source folders are retained. Actual installation and gameplay still require testing on the target Android device.'
+          } elseif ($isUnifiedAndroidStorageBranch) {
+            $releaseNotes = 'Experimental unified Android game storage build. GTA IV appears as a Grand Theft Auto library version and uses the app-owned private installer; FC 27 is discovered only when its full configured source exists. Standard installed games are checked by Package Manager and copied to their official Android/data and Android/obb package roots. Actual phone transfer and gameplay still require device testing.'
           } else {
             $releaseNotes = 'CN PlayHub self-contained Windows installer and portable package. Android Shizuku helper APK is bundled in the Windows package. Built and smoke-tested by GitHub Actions.'
           }
@@ -1244,6 +1252,8 @@ jobs:
               Write-Host 'GTA IV PRIVATE-STORAGE AUTO-INSTALL FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } elseif ($isFifaFc27FeatureBranch) {
               Write-Host 'FIFA FC 27 PRIVATE-STORAGE FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
+            } elseif ($isUnifiedAndroidStorageBranch) {
+              Write-Host 'UNIFIED ANDROID GAME STORAGE FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } else {
               Write-Host 'RED DEAD FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             }

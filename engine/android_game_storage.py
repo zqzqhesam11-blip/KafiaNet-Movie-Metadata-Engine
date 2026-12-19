@@ -38,7 +38,7 @@ def detect_android_storage_mode(
     *,
     fifa_root_patched: bool = False,
 ) -> str:
-    """Classify only known KafiaNet layouts; unknown packages stay standard."""
+    """Classify known private builds explicitly; never guess a mismatched private package."""
     package = str(package_id or "").strip()
     version = str(version_name or "").strip()
     if package == GTA_IV_PACKAGE and version == GTA_IV_VERSION_NAME:

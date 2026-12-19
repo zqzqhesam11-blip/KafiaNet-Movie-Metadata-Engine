@@ -341,7 +341,17 @@ from engine.transfer_engine import TransferEngine
 from engine.adb_engine import ADBEngine
 from engine.red_dead_shizuku_install import prepare_red_dead_shizuku_bridge, run_red_dead_shizuku_install
 from engine.red_dead_turnip_profile import RED_DEAD_PACKAGE
-from engine.gta_iv_auto_install import resolve_gta_iv_sources, run_gta_iv_private_install
+from engine.gta_iv_auto_install import (
+    GTA_IV_GAME_ROOT,
+    GTA_IV_PACKAGE,
+    resolve_gta_iv_sources,
+    run_gta_iv_private_install,
+)
+from engine.android_game_storage import (
+    detect_android_storage_mode,
+    parse_installed_package_identity,
+    resolve_android_game_storage_layout,
+)
 from engine.fifa_fc27_auto_install import (
     FIFA_FC27_GAME_NAME,
     FIFA_FC27_FINAL_ROOT,
@@ -1198,9 +1208,58 @@ class AppController(QObject):
         )
         return candidates[0] if candidates else None
 
+    def _configured_gta_iv_source(self):
+        config = get_game("GTA IV") or {}
+        configured_source = str(config.get("source") or "").strip()
+        if not configured_source:
+            return None
+        source = Path(configured_source).expanduser()
+        if not source.is_absolute():
+            source = Path(self.source_root) / source
+        return source
+
+    @staticmethod
+    def _gta_iv_source_info(source_root):
+        try:
+            return resolve_gta_iv_sources(source_root)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return None
+
+    def _game_version_entry(self, game_name, version_name):
+        wanted = str(version_name or "").strip().casefold()
+        if not wanted:
+            return None
+        for entry in self.getGameVersions(game_name):
+            if str(entry.get("name") or "").strip().casefold() == wanted:
+                return entry
+        return None
+
+    def _version_entry_path(self, game_name, game_root, entry):
+        if not entry:
+            return None
+        candidate = Path(str(entry.get("path") or ""))
+        try:
+            candidate = candidate.resolve(strict=True)
+            if not candidate.is_dir():
+                return None
+            root = Path(game_root).resolve(strict=True)
+            candidate.relative_to(root)
+            return candidate
+        except (OSError, RuntimeError, ValueError):
+            if game_name == "Grand Theft Auto" and entry.get("installType") == "gta_iv_private":
+                configured = self._configured_gta_iv_source()
+                try:
+                    if configured and candidate == configured.resolve(strict=True):
+                        return candidate
+                except (OSError, RuntimeError, ValueError):
+                    pass
+            return None
+
     def _package_id_for_version(self, game_name, version_root):
         if game_name == "eFootball":
             return ADB_PACKAGE_IDS.get("eFootball", "")
+        if game_name == "Grand Theft Auto" and self._gta_iv_source_info(version_root):
+            return GTA_IV_PACKAGE
         apk = self._find_version_apk(version_root)
         return _extract_apk_package_name(apk) if apk else ""
 
@@ -1214,16 +1273,62 @@ class AppController(QObject):
                     "افتح بطاقة " + game_name + " واختر الإصدار قبل تنفيذ العملية."
                 )
             return None
-        selected_folder = self._find_case_insensitive_child_directory(
-            Path(game_root), selected_name
-        ) if game_root else None
+        entry = self._game_version_entry(game_name, selected_name)
+        selected_folder = self._version_entry_path(game_name, game_root, entry)
         if selected_folder is None:
             if notify:
                 self.messageChanged.emit(
-                    "الإصدار المحدد لم يعد موجودًا في مجلد اللعبة: " + selected_name
+                    "الإصدار المحدد لم يعد موجودًا أو خرج عن مصدر اللعبة: " + selected_name
                 )
             return None
         return selected_folder
+
+    def _read_installed_android_game_layout(self, serial, package_id):
+        """Read the installed package identity before choosing official Android folders."""
+        package_id = str(package_id or "").strip()
+        if not package_id:
+            raise ValueError("Package ID فارغ.")
+
+        pm_result = self.adb_engine._run(
+            ["-s", str(serial), "shell", "pm", "path", package_id],
+            timeout=25,
+        )
+        pm_text = "\n".join(
+            str(getattr(pm_result, key, "") or "")
+            for key in ("stdout", "stderr")
+        ).strip()
+        dumpsys_result = self.adb_engine._run(
+            ["-s", str(serial), "shell", "dumpsys", "package", package_id],
+            timeout=30,
+        )
+        dumpsys_text = "\n".join(
+            str(getattr(dumpsys_result, key, "") or "")
+            for key in ("stdout", "stderr")
+        ).strip()
+        identity = parse_installed_package_identity(pm_text, dumpsys_text)
+        if identity.get("installed") != "true":
+            raise ValueError(
+                "التطبيق غير مثبت على الهاتف (pm path لم يُرجع base.apk). "
+                "Package ID: " + package_id
+            )
+        expected_data_dir = "/data/user/0/" + package_id
+        expected_data_dir_user_de = "/data/user_de/0/" + package_id
+        if identity.get("data_dir") not in (expected_data_dir, expected_data_dir_user_de):
+            raise ValueError(
+                "مسار بيانات التطبيق لا يطابق Package ID؛ رفضنا التخمين: "
+                + str(identity.get("data_dir") or "غير معروف")
+            )
+        mode = detect_android_storage_mode(
+            package_id,
+            identity.get("version_name") or "",
+        )
+        layout = resolve_android_game_storage_layout(package_id, mode)
+        if layout.installer_managed:
+            raise ValueError(
+                "هذا التطبيق يملك مُثبّتًا خاصًا يكتب إلى التخزين المحمي؛ "
+                "لا يجوز دفع الملفات مباشرة عبر ADB."
+            )
+        return layout
 
     def _discovered_folder_package_id(self, game_name):
         """Resolve an unconfigured card's app ID from APK metadata in its own folder."""
@@ -1327,11 +1432,17 @@ class AppController(QObject):
             return (int(years[-1]) if years else -1, folder.name.casefold())
 
         result = []
-        for folder in sorted(folders, key=version_sort_key, reverse=True):
+        seen_paths = set()
+
+        def append_version(folder, display_name=None, external_private=False):
             try:
+                folder = Path(folder).resolve(strict=True)
                 children = list(folder.iterdir())
-            except OSError:
-                children = []
+            except (OSError, RuntimeError):
+                return
+            if not folder.is_dir() or str(folder).casefold() in seen_paths:
+                return
+            seen_paths.add(str(folder).casefold())
             apk = self._find_version_apk(folder)
             image_candidates = sorted(
                 (
@@ -1347,18 +1458,54 @@ class AppController(QObject):
             image_path = image_candidates[0] if image_candidates else None
             data_folder = self._find_case_insensitive_child_directory(folder, "data")
             obb_folder = self._find_case_insensitive_child_directory(folder, "obb")
-            package_id = self._package_id_for_version(game_name, folder)
+            gta_iv_sources = (
+                self._gta_iv_source_info(folder)
+                if game_name == "Grand Theft Auto" else None
+            )
+            install_type = "gta_iv_private" if gta_iv_sources else (
+                "apk" if apk else "unknown"
+            )
+            package_id = (
+                GTA_IV_PACKAGE if gta_iv_sources
+                else self._package_id_for_version(game_name, folder)
+            )
             result.append({
-                "name": folder.name,
+                "name": display_name or folder.name,
                 "path": str(folder),
                 "image": QUrl.fromLocalFile(str(image_path)).toString() if image_path else "",
                 "apkName": apk.name if apk else "",
                 "hasApk": bool(apk),
-                "hasData": data_folder is not None,
-                "hasObb": obb_folder is not None,
+                "hasData": data_folder is not None and any(data_folder.iterdir()),
+                "hasObb": obb_folder is not None and any(obb_folder.iterdir()),
+                "hasIso": bool(gta_iv_sources),
+                "hasTitleUpdate": bool(gta_iv_sources),
+                "sourceLabel": "ISO + Title Update 8" if gta_iv_sources else "",
+                "installType": install_type,
                 "packageId": package_id,
+                "externalSource": bool(external_private),
             })
+
+        for folder in sorted(folders, key=version_sort_key, reverse=True):
+            append_version(folder)
+
+        # GTA IV is an installable private-storage edition of the Grand Theft
+        # Auto library. Its configured source may live outside the GTA folder;
+        # expose it as another version tile instead of a separate dashboard card.
+        if game_name == "Grand Theft Auto":
+            configured_gta_iv = self._configured_gta_iv_source()
+            if configured_gta_iv and self._gta_iv_source_info(configured_gta_iv):
+                append_version(
+                    configured_gta_iv,
+                    display_name="GTA IV",
+                    external_private=True,
+                )
         return result
+
+    @Slot(str, result="QVariantMap")
+    def getSelectedGameVersionDetails(self, game_name):
+        selected = self.getSelectedGameVersion(game_name)
+        entry = self._game_version_entry(str(game_name or ""), selected)
+        return dict(entry or {})
 
     @Slot(str, result=str)
     def getSelectedGameVersion(self, game_name):
@@ -1372,15 +1519,14 @@ class AppController(QObject):
             self.messageChanged.emit("اختيار اللعبة أو الإصدار غير صالح.")
             return False
         game_root = find_game_folder(self.source_root, game_name)
-        version_root = self._find_case_insensitive_child_directory(
-            game_root, version_name
-        ) if game_root else None
+        entry = self._game_version_entry(game_name, version_name)
+        version_root = self._version_entry_path(game_name, game_root, entry)
         if version_root is None:
             self.messageChanged.emit(
                 "لم يتم العثور على الإصدار المطلوب داخل مكتبة اللعبة: " + version_name
             )
             return False
-        selected_name = version_root.name
+        selected_name = str(entry.get("name") or version_root.name)
         self._selected_game_versions[game_name] = selected_name
         self._save_settings()
         self.selectedGameVersionChanged.emit(game_name, selected_name)
@@ -3886,10 +4032,12 @@ class AppController(QObject):
         return compact in {"gtaiv", "grandtheftautoiv"}
 
     def _start_gta_iv_private_install(self, serial, operation, engine):
-        """Run the KafiaNet app installer after read-only preflight and ADB staging."""
+        """Run the KafiaNet app installer using the selected GTA IV edition source."""
         try:
-            config = get_game("GTA IV") or {}
-            configured_source = str(config.get("source") or "").strip()
+            configured_source = str(operation.get("gta_iv_source_root") or "").strip()
+            if not configured_source:
+                config = get_game("GTA IV") or {}
+                configured_source = str(config.get("source") or "").strip()
             source_root = Path(configured_source).expanduser() if configured_source else Path(r"D:\Grand Theft Auto IV (2008)\Grand Theft Auto IV")
             if not source_root.is_absolute():
                 source_root = Path(self.source_root) / source_root
@@ -6166,6 +6314,15 @@ class AppController(QObject):
                 return
             source = selected_version_root
         selected_game_version = selected_version_root.name if selected_version_root else ""
+        if (
+            game_name == "Grand Theft Auto"
+            and selected_version_root is not None
+            and self._gta_iv_source_info(selected_version_root)
+        ):
+            self.messageChanged.emit(
+                "إصدار GTA IV يُثبت عبر مُثبّت التخزين المحمي؛ لا يُنسخ كبيانات Android عادية."
+            )
+            return
 
         game = get_game(game_name)
 
@@ -6235,10 +6392,16 @@ class AppController(QObject):
                     + "؛ أوقفنا النسخ حتى لا نكتب إلى مجلد Android غير صحيح."
                 )
                 return
+            if game_name == "Grand Theft Auto" and self._gta_iv_source_info(source):
+                self.messageChanged.emit(
+                    "إصدار GTA IV يستخدم مُثبّت التخزين المحمي؛ استخدم زر تثبيت من بطاقة Grand Theft Auto."
+                )
+                return
             target_package = package_id
-            for child_name, destination_root, label in (
-                ("data", "/sdcard/Android/data/", "بيانات اللعبة"),
-                ("obb", "/sdcard/Android/obb/", "ملفات OBB"),
+            default_layout = resolve_android_game_storage_layout(package_id, "official")
+            for child_name, label, storage_key in (
+                ("data", "بيانات اللعبة", "data_root"),
+                ("obb", "ملفات OBB", "obb_root"),
             ):
                 child_folder = self._find_case_insensitive_child_directory(
                     source, child_name
@@ -6251,7 +6414,8 @@ class AppController(QObject):
                         child_folder = package_child
                     copy_parts.append({
                         "source": str(child_folder),
-                        "destination": destination_root + package_id + "/",
+                        "destination": getattr(default_layout, storage_key) + "/",
+                        "storage_key": storage_key,
                         "label": label,
                     })
             if not copy_parts:
@@ -6517,6 +6681,26 @@ class AppController(QObject):
                 )
                 continue
 
+            device_copy_parts = [dict(part) for part in copy_parts]
+            device_destination = str(adb_destination)
+            if game_name == "Grand Theft Auto" and device_copy_parts:
+                try:
+                    installed_layout = self._read_installed_android_game_layout(
+                        serial, target_package
+                    )
+                    for part in device_copy_parts:
+                        storage_key = str(part.get("storage_key") or "")
+                        if storage_key not in ("data_root", "obb_root"):
+                            raise ValueError("مفتاح مسار Android غير معروف.")
+                        part["destination"] = getattr(installed_layout, storage_key) + "/"
+                    device_destination = device_copy_parts[0]["destination"]
+                except Exception as exc:
+                    self.messageChanged.emit(
+                        "تعذر تحديد مسار تخزين الإصدار الرسمي على الهاتف "
+                        + device_name + ": " + str(exc)
+                    )
+                    continue
+
             operation = {
                 "serial": serial,
                 "model": device_name,
@@ -6529,9 +6713,9 @@ class AppController(QObject):
                 "game_version": selected_game_version,
                 "kind": "copy",
                 "continue_requested": serial in self._continue_devices,
-                "source": str(copy_parts[0]["source"]) if copy_parts else push_source,
-                "destination": str(copy_parts[0]["destination"]) if copy_parts else adb_destination,
-                "copy_parts": copy_parts,
+                "source": str(device_copy_parts[0]["source"]) if device_copy_parts else push_source,
+                "destination": str(device_copy_parts[0]["destination"]) if device_copy_parts else device_destination,
+                "copy_parts": device_copy_parts,
                 "copy_part_index": 0,
                 "status": "جاري التجهيز",
                 "percent": 0,
@@ -6663,7 +6847,16 @@ class AppController(QObject):
             return FIFA_FC27_FINAL_ROOT + "/"
         if game_name in VERSIONED_GAME_NAMES:
             package_id = self._selected_game_package_id(game_name)
-            return "/sdcard/Android/data/" + package_id + "/" if package_id else ""
+            if not package_id:
+                return ""
+            try:
+                layout = resolve_android_game_storage_layout(
+                    package_id,
+                    "gta_iv_private" if package_id == GTA_IV_PACKAGE else "official",
+                )
+                return (layout.final_root if layout.installer_managed else layout.data_root) + "/"
+            except ValueError:
+                return ""
         return str(ADB_GAME_DESTINATIONS.get(game_name) or "")
 
     @Slot(str, result=str)
@@ -7236,8 +7429,14 @@ class AppController(QObject):
         """Install a random sample on the one primary selected Android phone."""
         return self._install_games_by_amount(amount_text, selected_only=True)
 
-    def _install_gta_iv_from_pc_source(self, game_name, target_devices):
-        """Create one guarded private-storage install operation per selected phone."""
+    def _install_gta_iv_from_pc_source(
+        self, game_name, target_devices, source_root=None, version_label="GTA IV"
+    ):
+        """Queue a private-storage install from the GTA IV edition selected in the GTA card."""
+        configured_source = str(source_root or "").strip()
+        if not configured_source:
+            config = get_game("GTA IV") or {}
+            configured_source = str(config.get("source") or "").strip()
         self.currentGame = game_name
         started = 0
         for serial in target_devices:
@@ -7250,9 +7449,10 @@ class AppController(QObject):
                 "serial": serial,
                 "model": info.get("display_name") or info.get("name") or info.get("model") or serial,
                 "game": "GTA IV",
-                "game_version": "Liberty Recompiled 0.5.9.3-KafiaNet.1",
+                "game_version": str(version_label or "GTA IV") + " / Liberty Recompiled 0.5.9.3-KafiaNet.1",
                 "kind": "install",
                 "install_type": "gta_iv_private",
+                "gta_iv_source_root": configured_source,
                 "status": "جاري فحص التوافق قبل إرسال ملفات GTA IV",
                 "percent": 0,
                 "operation": "فحص الهاتف ثم تثبيت اللعبة في التخزين المحمي",
@@ -7263,7 +7463,7 @@ class AppController(QObject):
                 "cancelled": False,
                 "history_recorded": False,
                 "source_label": self._source_label(),
-                "source_root": str(get_game("GTA IV").get("source") or ""),
+                "source_root": configured_source,
             })
             started += 1
         if started:
@@ -7395,6 +7595,15 @@ class AppController(QObject):
                 return
             source = selected_version_root
         selected_game_version = selected_version_root.name if selected_version_root else ""
+
+        if game_name == "Grand Theft Auto" and self._gta_iv_source_info(source):
+            self._install_gta_iv_from_pc_source(
+                "GTA IV",
+                target_devices,
+                source_root=source,
+                version_label=selected_game_version,
+            )
+            return
 
         # ==========================================
         # FIND APK INSIDE GAME FOLDER ONLY

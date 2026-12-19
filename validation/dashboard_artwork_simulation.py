@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -51,7 +52,9 @@ def main():
         assert by_name["PUBG Mobile Flash"]["imageSource"] == flash_image.resolve().as_uri()
         assert by_name["Genshin Impact"]["imageSource"] == ""
         assert by_name["My Custom Game"]["imageSource"] == custom_image.resolve().as_uri()
-        assert len(cards) == len(DASHBOARD_GAME_ORDER) + 1  # Fixed cards plus one discovered custom folder.
+        assert "GTA IV" not in by_name
+        assert "FIFA 16 MOD FC 27 V2.2" not in by_name
+        assert len(cards) == len(DASHBOARD_GAME_ORDER) + 1  # Core cards plus one discovered custom folder.
         assert sum(bool(item.get("isCustom")) for item in cards) == 1
 
         # Fixed cards stay in the dashboard even when their folders are absent,
@@ -61,6 +64,46 @@ def main():
             not str(item.get("imageSource") or "").startswith("../../assets/games/")
             for item in cards
         )
+
+    with TemporaryDirectory(prefix="kafianet-dashboard-optional-") as temporary:
+        base = Path(temporary)
+        source_root = base / "server-games"
+        optional_root = source_root / "FC Mobile" / "2027"
+        optional_root.mkdir(parents=True)
+        (optional_root / "FC_27_MOBILE.apk").write_bytes(b"apk-placeholder")
+        (optional_root / "com.ea.gp.fifaworld1" / "data").mkdir(parents=True)
+        (optional_root / "com.ea.gp.fifaworld1" / "files").mkdir(parents=True)
+        (optional_root / "com.ea.gp.fifaworld" / "data" / "sceneassets").mkdir(parents=True)
+        (optional_root / "obb" / "com.ea.gp.fifaworld").mkdir(parents=True)
+        optional_config = {
+            "FIFA 16 MOD FC 27 V2.2": {
+                "source": str(optional_root),
+                "dashboardWhenSourceExists": True,
+                "dashboardSourceKind": "fifa_fc27",
+            }
+        }
+        with patch("engine.game_config.get_games", return_value=optional_config):
+            cards = discover_dashboard_games(source_root)
+        by_name = {item["name"]: item for item in cards}
+        optional = by_name["FIFA 16 MOD FC 27 V2.2"]
+        assert optional["optionalConfigured"] is True
+        assert optional["isCustom"] is False
+        assert "FC Mobile" not in by_name  # The configured parent is not duplicated as a custom card.
+
+    with TemporaryDirectory(prefix="kafianet-dashboard-optional-incomplete-") as temporary:
+        source_root = Path(temporary) / "games"
+        optional_root = source_root / "FC Mobile" / "2027"
+        optional_root.mkdir(parents=True)
+        (optional_root / "FC_27_MOBILE.apk").write_bytes(b"apk-placeholder")
+        with patch("engine.game_config.get_games", return_value={
+            "FIFA 16 MOD FC 27 V2.2": {
+                "source": str(optional_root),
+                "dashboardWhenSourceExists": True,
+                "dashboardSourceKind": "fifa_fc27",
+            }
+        }):
+            cards = discover_dashboard_games(source_root)
+        assert all(item["name"] != "FIFA 16 MOD FC 27 V2.2" for item in cards)
 
     print("DASHBOARD ARTWORK DISCOVERY SIMULATION: OK")
 

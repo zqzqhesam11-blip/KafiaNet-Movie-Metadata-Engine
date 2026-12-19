@@ -9,9 +9,13 @@ Item {
     property string gameColor: "#00D9FF"
     property string sourcePath: ""
     property bool isCustom: false
-    property bool isPrivateInstaller: gameName === "GTA IV"
     property bool hasVersions: !isCustom && (gameName === "eFootball" || gameName === "Grand Theft Auto")
     property string selectedVersion: ""
+    property var selectedVersionInfo: ({})
+    property bool isPrivateInstaller: gameName === "GTA IV"
+                                                || gameName === "FIFA 16 MOD FC 27 V2.2"
+                                                || (root.hasVersions
+                                                    && root.selectedVersionInfo.installType === "gta_iv_private")
     property real cardScale: Math.max(0.72, Math.min(1.0, root.width / 245))
 
     function openCustomCopyDialog() {
@@ -21,17 +25,38 @@ Item {
         customCopyDialog.open()
     }
 
+    function refreshSelectedVersionInfo() {
+        root.selectedVersionInfo = ({})
+        if (!root.hasVersions || !appController || !root.selectedVersion)
+            return
+        root.selectedVersionInfo = appController.getSelectedGameVersionDetails(root.gameName) || ({})
+    }
+
     function showVersionPicker() {
         if (!root.hasVersions || !appController)
             return
         root.selectedVersion = appController.getSelectedGameVersion(root.gameName) || ""
         versionPicker.versionItems = appController.getGameVersions(root.gameName) || []
+        root.refreshSelectedVersionInfo()
         versionPicker.open()
     }
 
     Component.onCompleted: {
-        if (root.hasVersions && appController)
+        if (root.hasVersions && appController) {
             root.selectedVersion = appController.getSelectedGameVersion(root.gameName) || ""
+            root.refreshSelectedVersionInfo()
+        }
+    }
+
+    Connections {
+        target: appController
+        ignoreUnknownSignals: true
+        function onSelectedGameVersionChanged(gameName, versionName) {
+            if (gameName === root.gameName) {
+                root.selectedVersion = versionName || ""
+                root.refreshSelectedVersionInfo()
+            }
+        }
     }
 
     width: 245
@@ -939,10 +964,14 @@ Item {
 
                         Text {
                             width: parent.width
-                            text: versionInfo.hasApk
-                                  ? "APK  •  " + versionInfo.apkName
-                                  : "APK غير موجود"
-                            color: versionInfo.hasApk ? "#A8D8C8" : "#E4A2A8"
+                            text: versionInfo.installType === "gta_iv_private"
+                                  ? "ISO  •  Title Update 8"
+                                  : versionInfo.hasApk
+                                    ? "APK  •  " + versionInfo.apkName
+                                    : "APK غير موجود"
+                            color: versionInfo.installType === "gta_iv_private"
+                                   ? "#A8D8C8"
+                                   : versionInfo.hasApk ? "#A8D8C8" : "#E4A2A8"
                             font.pixelSize: 10
                             elide: Text.ElideMiddle
                         }
@@ -951,10 +980,15 @@ Item {
                             width: parent.width
                             spacing: 6
                             Repeater {
-                                model: [
-                                    { "label": "DATA", "ok": versionInfo.hasData },
-                                    { "label": "OBB", "ok": versionInfo.hasObb }
-                                ]
+                                model: versionInfo.installType === "gta_iv_private"
+                                       ? [
+                                           { "label": "ISO", "ok": versionInfo.hasIso },
+                                           { "label": "TU8", "ok": versionInfo.hasTitleUpdate }
+                                         ]
+                                       : [
+                                           { "label": "DATA", "ok": versionInfo.hasData },
+                                           { "label": "OBB", "ok": versionInfo.hasObb }
+                                         ]
                                 delegate: Rectangle {
                                     width: 66
                                     height: 22
@@ -985,6 +1019,7 @@ Item {
                         onClicked: {
                             if (appController.selectGameVersion(root.gameName, versionInfo.name)) {
                                 root.selectedVersion = versionInfo.name
+                                root.selectedVersionInfo = versionInfo
                                 versionPicker.close()
                             }
                         }

@@ -145,14 +145,13 @@ DASHBOARD_GAME_VISUALS = {
     "PUBG Mobile Flash": {"color": "#28A8F4"},
     "Call of Duty Mobile": {"color": "#FF4D4D"},
     "Grand Theft Auto": {"color": "#9B59B6"},
-    "GTA IV": {"color": "#C45B43"},
     "FIFA 16 MOD FC 27 V2.2": {"color": "#3A86FF"},
 }
 
 DASHBOARD_GAME_ORDER = (
     "Fortnite", "Genshin Impact", "eFootball", "Free Fire",
     "PUBG Mobile", "PUBG Mobile Flash", "Call of Duty Mobile",
-    "Grand Theft Auto", "GTA IV", "FIFA 16 MOD FC 27 V2.2",
+    "Grand Theft Auto",
 )
 
 _DISCOVERY_IGNORED_FOLDERS = {
@@ -293,10 +292,12 @@ def _dashboard_folder_sort_timestamp(folder):
 
 
 def discover_dashboard_games(source_root, flash_source_root=None):
-    """Return fixed and discovered cards ordered by their folder modification time.
+    """Return core cards plus configured optional cards only when their sources exist.
 
-    Only top-level source folders are scanned. Fixed cards remain visible when
-    absent, while present folders modified most recently appear first.
+    GTA IV is an edition of the Grand Theft Auto card, not a separate dashboard
+    card. Optional installers such as FC 27 appear only while their complete
+    configured source layout is present; they are never pinned as empty cards.
+    Other top-level folders remain discoverable as custom cards.
     """
     root = Path(source_root)
     flash_root = Path(flash_source_root) if flash_source_root else root
@@ -330,6 +331,63 @@ def discover_dashboard_games(source_root, flash_source_root=None):
         })
         used_names.add(name.casefold())
 
+    # Optional configured installers are not part of the fixed dashboard order.
+    # A card is surfaced only when its source folder and required layout exist.
+    for name, config in game_config.items():
+        if name.casefold() in used_names or not bool(config.get("dashboardWhenSourceExists")):
+            continue
+        configured_source = str(config.get("source") or "").strip()
+        if not configured_source:
+            continue
+        candidate = Path(configured_source).expanduser()
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            if candidate.is_symlink():
+                continue
+            candidate = candidate.resolve(strict=True)
+            if not candidate.is_dir():
+                continue
+        except (OSError, RuntimeError):
+            continue
+
+        source_kind = str(config.get("dashboardSourceKind") or "").casefold()
+        if source_kind == "fifa_fc27":
+            required = (
+                candidate / "FC_27_MOBILE.apk",
+                candidate / "com.ea.gp.fifaworld1" / "data",
+                candidate / "com.ea.gp.fifaworld1" / "files",
+                candidate / "com.ea.gp.fifaworld" / "data" / "sceneassets",
+                candidate / "obb" / "com.ea.gp.fifaworld",
+            )
+            if not all(item.exists() for item in required):
+                continue
+
+        visual = DASHBOARD_GAME_VISUALS.get(
+            name, {"color": _discovered_card_color(name)}
+        )
+        cards.append({
+            "name": name,
+            "imageSource": _dashboard_artwork(candidate),
+            "color": visual["color"],
+            "sourcePath": str(candidate),
+            "isCustom": False,
+            "sourceExists": True,
+            "optionalConfigured": True,
+        })
+        used_names.add(name.casefold())
+        claimed_paths.add(candidate)
+        # If the configured source is nested beneath the selected library,
+        # hide its otherwise-duplicate parent as an unrelated custom card.
+        try:
+            relative = candidate.relative_to(root.resolve())
+            if relative.parts:
+                parent = (root / relative.parts[0]).resolve()
+                if parent != root.resolve():
+                    claimed_paths.add(parent)
+        except (OSError, RuntimeError, ValueError):
+            pass
+
     try:
         discovered_folders = sorted(
             (item for item in root.iterdir() if item.is_dir()),
@@ -346,6 +404,11 @@ def discover_dashboard_games(source_root, flash_source_root=None):
     for folder in discovered_folders:
         name = folder.name.strip()
         if not name or name.casefold() in _DISCOVERY_IGNORED_FOLDERS:
+            continue
+        normalized_name = name.casefold().replace("_", " ").replace("-", " ").strip()
+        # GTA IV is intentionally shown only as a Grand Theft Auto library
+        # edition, never as a second standalone discovered card.
+        if normalized_name.startswith(("gta iv", "grand theft auto iv")):
             continue
         if name.casefold() in used_names:
             continue

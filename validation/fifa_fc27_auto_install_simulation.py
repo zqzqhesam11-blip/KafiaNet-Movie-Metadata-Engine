@@ -21,6 +21,8 @@ from engine.fifa_fc27_auto_install import (
     FIFA_FC27_DATA1_NAME,
     FIFA_FC27_DATA2_NAME,
     FIFA_FC27_OBB_NAME,
+    FifaFc27TreeStats,
+    _tree_summary_matches,
     classify_fifa_fc27_device,
     patch_fifa_fc27_dex,
     resolve_fifa_fc27_sources,
@@ -142,6 +144,18 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             (root / "obb" / FIFA_FC27_OBB_NAME / "patch.26.com.ea.gp.fifaworld.obb").unlink()
             with self.assertRaisesRegex(ValueError, "patch"):
                 resolve_fifa_fc27_sources(root)
+
+    def test_partial_remote_tree_is_never_accepted_at_ninety_percent(self):
+        expected = FifaFc27TreeStats(
+            path="source",
+            file_count=100,
+            total_bytes=10_000,
+        )
+        self.assertFalse(_tree_summary_matches((100, 9_500), expected))
+        self.assertFalse(_tree_summary_matches((99, 10_500), expected))
+        self.assertTrue(_tree_summary_matches((100, 10_000), expected))
+        # du reports allocated blocks, which can exceed the logical byte total.
+        self.assertTrue(_tree_summary_matches((100, 10_240), expected))
 
     def test_device_requires_armeabi_v7a_compatibility(self):
         with self.assertRaisesRegex(ValueError, "armeabi-v7a"):

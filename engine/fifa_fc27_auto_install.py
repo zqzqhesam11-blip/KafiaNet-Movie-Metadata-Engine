@@ -29,6 +29,7 @@ import struct
 import zlib
 from typing import Any
 
+from engine.android_game_storage import resolve_android_game_storage_layout
 from engine.gta_iv_auto_install import (
     _SafeGtaIvAdb,
     _require_ok,
@@ -61,14 +62,13 @@ FIFA_FC27_TEST_CERT_URL = (
     "target/product/security/testkey.x509.pem?format=TEXT"
 )
 
-FIFA_FC27_APP_FILES_ROOT = (
-    "/sdcard/Android/data/com.ea.gp.fifaworld1/files"
+_FIFA_FC27_STORAGE_LAYOUT = resolve_android_game_storage_layout(
+    FIFA_FC27_PACKAGE, "fifa_fc27_private"
 )
-FIFA_FC27_FINAL_ROOT = FIFA_FC27_APP_FILES_ROOT + "/AndUnpr"
-FIFA_FC27_STAGE_PARENT = (
-    FIFA_FC27_APP_FILES_ROOT + "/CNPlayHubInstall/FIFA27"
-)
-FIFA_FC27_STAGE_ROOT = FIFA_FC27_STAGE_PARENT + "/AndUnpr"
+FIFA_FC27_APP_FILES_ROOT = _FIFA_FC27_STORAGE_LAYOUT.app_files_root
+FIFA_FC27_FINAL_ROOT = _FIFA_FC27_STORAGE_LAYOUT.final_root
+FIFA_FC27_STAGE_PARENT = _FIFA_FC27_STORAGE_LAYOUT.stage_parent
+FIFA_FC27_STAGE_ROOT = _FIFA_FC27_STORAGE_LAYOUT.stage_root
 FIFA_FC27_FINAL_DATA1 = FIFA_FC27_FINAL_ROOT + "/data/" + FIFA_FC27_DATA1_NAME
 FIFA_FC27_FINAL_DATA2 = FIFA_FC27_FINAL_ROOT + "/data/" + FIFA_FC27_DATA2_NAME
 FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb/" + FIFA_FC27_OBB_NAME
@@ -929,19 +929,23 @@ def _remote_tree_summary(
     return int(count_match.group(1)), int(size_match.group(1)) * 1024
 
 
+def _tree_summary_matches(
+    summary: tuple[int, int] | None,
+    local_stats: FifaFc27TreeStats,
+) -> bool:
+    """Require every file and at least every source byte; never accept a 90% tree."""
+    if summary is None:
+        return False
+    count, allocated_bytes = summary
+    return count == local_stats.file_count and allocated_bytes >= local_stats.total_bytes
+
+
 def _remote_tree_matches(
     adb: _SafeGtaIvAdb,
     remote_path: str,
     local_stats: FifaFc27TreeStats,
 ) -> bool:
-    summary = _remote_tree_summary(adb, remote_path)
-    if summary is None:
-        return False
-    count, size_bytes = summary
-    return (
-        count == local_stats.file_count
-        and size_bytes >= int(local_stats.total_bytes * 0.90)
-    )
+    return _tree_summary_matches(_remote_tree_summary(adb, remote_path), local_stats)
 
 
 def _verify_remote_obb(adb: _SafeGtaIvAdb, remote_obb: str) -> None:
@@ -961,7 +965,20 @@ def _push_tree(
     label: str,
     percent_start: int,
     percent_end: int,
+    expected_stats: FifaFc27TreeStats,
 ) -> None:
+    remote_target = remote_parent.rstrip("/") + "/" + Path(local_path).name
+    existing_summary = _remote_tree_summary(adb, remote_target)
+    if _tree_summary_matches(existing_summary, expected_stats):
+        engine.progressChanged.emit(percent_end, "--", "--")
+        engine.statusChanged.emit("تم تخطي " + label + "؛ ملفات الاستقبال الموجودة اجتازت التحقق الكامل.")
+        return
+    if existing_summary is not None:
+        engine.statusChanged.emit(
+            "تم العثور على نقل جزئي لـ" + label
+            + "؛ سنعيد مزامنة المجلد نفسه مع إبقاء البيانات المؤقتة إلى أن يكتمل التحقق."
+        )
+
     last_percent = percent_start
 
     def on_progress(local_percent: int) -> None:
@@ -984,7 +1001,15 @@ def _push_tree(
     )
     output = _result_text(result)
     if result.returncode != 0:
-        raise RuntimeError("فشل إرسال " + label + " إلى الهاتف: " + (output or "ADB push failed"))
+        raise RuntimeError(
+            "فشل إرسال " + label + " إلى الهاتف؛ احتفظنا بالمجلد المؤقت لإعادة المزامنة: "
+            + (output or "ADB push failed")
+        )
+    if not _remote_tree_matches(adb, remote_target, expected_stats):
+        raise RuntimeError(
+            "اكتمل أمر ADB لكن التحقق من " + label
+            + " لم يطابق عدد الملفات والحجم الكامل؛ أبقينا الملفات المؤقتة ولم نرقّها إلى AndUnpr."
+        )
     engine.progressChanged.emit(percent_end, "--", "--")
 
 
@@ -1152,9 +1177,10 @@ def run_fifa_fc27_private_install(
             "DATA 1 - com.ea.gp.fifaworld1",
             5,
             29,
+            sources.data1,
         )
         if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء نقل DATA 1؛ بقيت الملفات المؤقتة للاستئناف.")
+            raise RuntimeError("تم إلغاء نقل DATA 1؛ بقيت الملفات المؤقتة لإعادة المزامنة.")
 
         _push_tree(
             adb,
@@ -1164,6 +1190,7 @@ def run_fifa_fc27_private_install(
             "DATA 2 - com.ea.gp.fifaworld",
             29,
             88,
+            sources.data2,
         )
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء نقل DATA 2؛ بقيت الملفات المؤقتة للاستئناف.")
@@ -1176,6 +1203,7 @@ def run_fifa_fc27_private_install(
             "OBB - com.ea.gp.fifaworld",
             88,
             96,
+            sources.obb,
         )
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء نقل OBB؛ بقيت الملفات المؤقتة للاستئناف.")

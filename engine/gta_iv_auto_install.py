@@ -18,16 +18,19 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from engine.android_game_storage import resolve_android_game_storage_layout
+
 
 GTA_IV_PACKAGE = "com.kafianet.libertyrecomp"
 GTA_IV_ACTIVITY = "com.libertyrecomp.LauncherActivity"
 GTA_IV_VERSION_NAME = "0.5.9.3-KafiaNet.1"
 GTA_IV_VERSION_CODE = 19
-GTA_IV_PRIVATE_ROOT = "/data/user/0/com.kafianet.libertyrecomp/files"
-GTA_IV_GAME_ROOT = GTA_IV_PRIVATE_ROOT + "/LibertyRecomp/game"
-GTA_IV_EXTERNAL_INSTALL_ROOT = (
-    "/sdcard/Android/data/com.kafianet.libertyrecomp/files/install"
+_GTA_IV_STORAGE_LAYOUT = resolve_android_game_storage_layout(
+    GTA_IV_PACKAGE, "gta_iv_private"
 )
+GTA_IV_PRIVATE_ROOT = _GTA_IV_STORAGE_LAYOUT.protected_files_root
+GTA_IV_GAME_ROOT = _GTA_IV_STORAGE_LAYOUT.final_root
+GTA_IV_EXTERNAL_INSTALL_ROOT = _GTA_IV_STORAGE_LAYOUT.stage_root
 GTA_IV_REMOTE_ISO = GTA_IV_EXTERNAL_INSTALL_ROOT + "/CNPlayHub_GTAIV.iso"
 GTA_IV_REMOTE_TU8 = GTA_IV_EXTERNAL_INSTALL_ROOT + "/CNPlayHub_GTAIV_TU8.bin"
 GTA_IV_UI_DUMP = "/sdcard/cnplayhub_gtaiv_ui.xml"
