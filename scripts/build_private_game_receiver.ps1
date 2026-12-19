@@ -65,8 +65,8 @@ if (-not (Test-Path -LiteralPath $compiledDex -PathType Leaf)) {
 }
 $dexBytes = [System.IO.File]::ReadAllBytes($compiledDex)
 if ($dexBytes.Length -lt 4096 -or
-    [System.Text.Encoding]::ASCII.GetString($dexBytes, 0, 4) -ne 'dex' -or
-    $dexBytes[4] -ne 10) {
+    [System.Text.Encoding]::ASCII.GetString($dexBytes, 0, 4) -cne ('dex' + [char]10) -or
+    $dexBytes[4] -ne 48 -or $dexBytes[7] -ne 0) {
     throw "Private game receiver DEX is invalid or unexpectedly small: $($dexBytes.Length) bytes"
 }
 Copy-Item -LiteralPath $compiledDex -Destination $outputDex -Force
