@@ -246,8 +246,8 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             apk = Path(temporary) / "patched.apk"
             with zipfile.ZipFile(apk, "w") as archive:
                 archive.writestr("classes.dex", patch_fifa_fc27_dex(_make_test_dex()))
-                archive.writestr("classes2.dex", b"dex\\nsecondary")
-                archive.writestr("classes3.dex", b"dex\\nreceiver")
+                archive.writestr("classes2.dex", b"dex\nsecondary")
+                archive.writestr("classes3.dex", b"dex\nreceiver")
             self.assertTrue(_is_dex_root_patched(apk))
 
             bad_apk = Path(temporary) / "bad-receiver.apk"
