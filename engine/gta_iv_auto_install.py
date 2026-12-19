@@ -743,13 +743,17 @@ def run_gta_iv_private_install(
             private_root="install",
         )
         health = transfer.start()
-        expected_root = "/data/user/0/" + GTA_IV_PACKAGE + "/files/install"
         actual_root = str(health.get("root") or "").replace("\\", "/")
-        if actual_root != expected_root:
+        expected_roots = {
+            "/data/user/0/" + GTA_IV_PACKAGE + "/files/install",
+            "/data/data/" + GTA_IV_PACKAGE + "/files/install",
+        }
+        if actual_root not in expected_roots:
             raise RuntimeError(
                 "مستقبل GTA IV أكد مسارًا داخليًا غير متوقع؛ لم نرسل ISO أو TU8: "
                 + actual_root
             )
+        expected_root = actual_root
 
         total_bytes = sources.iso_size + sources.update_size
         transfer_id = "gtaiv-" + hashlib.sha256(
