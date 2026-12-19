@@ -199,10 +199,12 @@ class PrivateGameTransferSession:
 
     @staticmethod
     def _safe_relative_path(value: str) -> str:
-        normalized = str(value or "").replace("\\", "/").strip("/")
+        normalized = str(value or "").replace("\\", "/")
         parts = normalized.split("/")
         if (
             not normalized
+            or normalized.startswith("/")
+            or normalized.endswith("/")
             or any(part in ("", ".", "..") for part in parts)
             or any("\x00" in part or ":" in part for part in parts)
         ):
