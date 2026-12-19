@@ -680,6 +680,10 @@ jobs:
             throw "Bundled KafiaNet GTA IV package/version mismatch: $gtaBadging"
           }
           $gtaManifest = (& $aapt35 dump xmltree $gtaApk AndroidManifest.xml | Out-String)
+          $gtaPermissions = (& $aapt35 dump permissions $gtaApk | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $gtaPermissions -notmatch 'android.permission.INTERNET') {
+            throw "Bundled GTA IV app does not request INTERNET for its private loopback receiver: $gtaPermissions"
+          }
           foreach ($requiredReceiverEntry in @(
             'com.kafianet.privategame.PrivateGameControlActivity',
             'com.kafianet.privategame.PrivateGameReceiverService',
