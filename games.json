@@ -42,7 +42,7 @@
         "install": true
     },
     "GTA IV": {
-        "source": "D:\\Grand Theft Auto IV (2008)\\Grand Theft Auto IV",
+        "source": "D:\\games\\جراند ثفت اوتو (Grand Theft Auto)\\Grand Theft Auto IV (2008)",
         "destination": "GTA IV",
         "install": true,
         "privateInstaller": true
