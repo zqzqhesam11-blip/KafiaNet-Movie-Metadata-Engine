@@ -397,8 +397,7 @@ def _run_checked_tool(
         if str(value or "").strip()
     )
     if result.returncode != 0:
-        raise RuntimeError(
-            f"فشل Android SDK tool ({Path(executable).name}): "
+        raise RuntimeError(            f"فشل Android SDK tool ({Path(executable).name}): "
             + (output or f"exit={result.returncode}")
         )    return output
 
@@ -797,7 +796,6 @@ def _is_dex_root_patched(apk_path: Path) -> bool:
         == FIFA_FC27_APK_NEW_INSTRUCTION
     )
 
-
 def _ensure_fifa_apk_installed(
     adb: _SafeGtaIvAdb,    engine: Any,
     patched_apk: Path,
@@ -950,7 +948,7 @@ def _push_tree(
     engine.statusChanged.emit("جاري إرسال " + label + " إلى مجلد FIFA المؤقت...")
     engine.progressChanged.emit(percent_start, "--", "--")
     result = adb.run_push_with_progress(
-        ["push", "-p", local_path, remote_parent],
+        ["push", local_path, remote_parent],
         timeout=4 * 60 * 60,
         progress_callback=on_progress,
     )
