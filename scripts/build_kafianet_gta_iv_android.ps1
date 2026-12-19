@@ -275,7 +275,7 @@ if ($LASTEXITCODE -ne 0 -or
 
 $alignedApk = Join-Path $workRoot 'KafiaNetGTAIV.aligned.apk'
 $signedApk = Join-Path $workRoot 'KafiaNetGTAIV.signed.apk'
-& $zipalign -f -p 4 $builtApk $alignedApk
+& $zipalign -f -P 16 4 $builtApk $alignedApk
 if ($LASTEXITCODE -ne 0) { throw 'KafiaNet GTA IV APK zipalign failed.' }
 & $zipalign -c -P 16 4 $alignedApk
 if ($LASTEXITCODE -ne 0) { throw 'KafiaNet GTA IV APK zipalign verification failed.' }
