@@ -23,8 +23,8 @@ from engine.android_game_storage import resolve_android_game_storage_layout
 
 GTA_IV_PACKAGE = "com.kafianet.libertyrecomp"
 GTA_IV_ACTIVITY = "com.libertyrecomp.LauncherActivity"
-GTA_IV_VERSION_NAME = "0.5.9.3-KafiaNet.1"
-GTA_IV_VERSION_CODE = 19
+GTA_IV_VERSION_NAME = "0.5.9.3-KafiaNet.2"
+GTA_IV_VERSION_CODE = 20
 _GTA_IV_STORAGE_LAYOUT = resolve_android_game_storage_layout(
     GTA_IV_PACKAGE, "gta_iv_private"
 )
