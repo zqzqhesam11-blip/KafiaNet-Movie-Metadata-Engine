@@ -399,8 +399,11 @@ def _run_checked_tool(
         if str(value or "").strip()
     )
     if result.returncode != 0:
-        raise RuntimeError(            f"فشل Android SDK tool ({Path(executable).name}): "            + (output or f"exit={result.returncode}")
-        )    return output
+        raise RuntimeError(
+            f"فشل Android SDK tool ({Path(executable).name}): "
+            + (output or f"exit={result.returncode}")
+        )
+    return output
 
 
 def _extract_signer_sha256(output: str) -> str:

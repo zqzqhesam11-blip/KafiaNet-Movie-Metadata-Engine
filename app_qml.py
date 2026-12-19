@@ -2006,7 +2006,9 @@ class AppController(QObject):
 
                 if item_index == 1:
                     transfer_id = secrets.token_hex(16)
-                def wait_for_receiver_reconnect(connection_error):                    if cancel_event.is_set():
+
+                def wait_for_receiver_reconnect(connection_error):
+                    if cancel_event.is_set():
                         raise WifiReceiverTransferCancelled(
                             "تم إلغاء الإرسال أثناء انتظار عودة الهاتف."
                         ) from connection_error
@@ -4108,7 +4110,8 @@ class AppController(QObject):
                 if is_pull
                 else "نسخ ملفات جديدة إلى الفلاشة وتخطي الموجود"
                 if is_usb_target
-                else "نسخ فيلم أو حلقة إلى /sdcard/كافية نت/" + str(operation.get("game") or "")                if is_break_copy
+                else "نسخ فيلم أو حلقة إلى /sdcard/كافية نت/" + str(operation.get("game") or "")
+                if is_break_copy
                 else "نسخ ملفات اللعبة إلى الهاتف"
                 if is_efootball_saf
                 else "محاولة النسخ مباشرة إلى مجلد اللعبة"
