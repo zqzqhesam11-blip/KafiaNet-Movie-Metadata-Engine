@@ -344,6 +344,7 @@ from engine.red_dead_turnip_profile import RED_DEAD_PACKAGE
 from engine.gta_iv_auto_install import (
     GTA_IV_GAME_ROOT,
     GTA_IV_PACKAGE,
+    GTA_IV_VERSION_NAME,
     resolve_gta_iv_sources,
     run_gta_iv_private_install,
 )
@@ -7462,7 +7463,7 @@ class AppController(QObject):
                 "serial": serial,
                 "model": info.get("display_name") or info.get("name") or info.get("model") or serial,
                 "game": "GTA IV",
-                "game_version": str(version_label or "GTA IV") + " / Liberty Recompiled 0.5.9.3-KafiaNet.1",
+                "game_version": str(version_label or "GTA IV") + " / Liberty Recompiled " + GTA_IV_VERSION_NAME,
                 "kind": "install",
                 "install_type": "gta_iv_private",
                 "gta_iv_source_root": configured_source,
