@@ -1,8 +1,8 @@
 """CN PlayHub desktop orchestration for the KafiaNet GTA IV private-storage app.
 
-The desktop app never writes into /data/user/0. It stages the ISO and TU8 in the
-KafiaNet app-specific external install folder, then drives the app's own native
-installer. The Android app writes the installed game under Context.getFilesDir().
+The desktop app never writes into /data/user/0 or Android/data. It streams ISO
+and TU8 through the receiver embedded in the target app; that app writes them
+to its own protected files/install directory and runs its native installer.
 """
 from __future__ import annotations
 
@@ -19,10 +19,16 @@ from pathlib import Path
 from typing import Any
 
 from engine.android_game_storage import resolve_android_game_storage_layout
+from engine.private_game_transfer import (
+    PrivateGameInsufficientStorageError,
+    PrivateGameTransferError,
+    PrivateGameTransferSession,
+)
 
 
 GTA_IV_PACKAGE = "com.kafianet.libertyrecomp"
 GTA_IV_ACTIVITY = "com.libertyrecomp.LauncherActivity"
+GTA_IV_LEGACY_VERSION_NAME = "0.5.9.3-KafiaNet.1"
 GTA_IV_VERSION_NAME = "0.5.9.3-KafiaNet.2"
 GTA_IV_VERSION_CODE = 20
 _GTA_IV_STORAGE_LAYOUT = resolve_android_game_storage_layout(
@@ -30,9 +36,9 @@ _GTA_IV_STORAGE_LAYOUT = resolve_android_game_storage_layout(
 )
 GTA_IV_PRIVATE_ROOT = _GTA_IV_STORAGE_LAYOUT.protected_files_root
 GTA_IV_GAME_ROOT = _GTA_IV_STORAGE_LAYOUT.final_root
-GTA_IV_EXTERNAL_INSTALL_ROOT = _GTA_IV_STORAGE_LAYOUT.stage_root
-GTA_IV_REMOTE_ISO = GTA_IV_EXTERNAL_INSTALL_ROOT + "/CNPlayHub_GTAIV.iso"
-GTA_IV_REMOTE_TU8 = GTA_IV_EXTERNAL_INSTALL_ROOT + "/CNPlayHub_GTAIV_TU8.bin"
+GTA_IV_PRIVATE_INSTALL_ROOT = _GTA_IV_STORAGE_LAYOUT.stage_root
+GTA_IV_INPUT_ISO = "CNPlayHub_GTAIV.iso"
+GTA_IV_INPUT_TU8 = "CNPlayHub_GTAIV_TU8.bin"
 GTA_IV_UI_DUMP = "/sdcard/cnplayhub_gtaiv_ui.xml"
 GTA_IV_REQUIRED_FREE_MARGIN = 8 * 1024 * 1024 * 1024
 GTA_IV_MIN_ISO_BYTES = 1024 * 1024 * 1024
@@ -553,92 +559,6 @@ def _package_version(adb: _SafeGtaIvAdb) -> tuple[bool, str, str]:
     return True, version_match.group(1) if version_match else "", data_match.group(1) if data_match else ""
 
 
-def _remote_files(adb: _SafeGtaIvAdb) -> set[str]:
-    result = adb.run(["shell", "ls", "-1", GTA_IV_EXTERNAL_INSTALL_ROOT], timeout=20)
-    if result.returncode != 0:
-        output = _result_text(result)
-        lowered = output.casefold()
-        if "no such file" in lowered or "not found" in lowered:
-            return set()
-        raise RuntimeError(
-            "تعذر قراءة محتويات مجلد مصادر GTA IV المؤقت؛ أوقفت العملية بدل افتراض أن المجلد فارغ: "
-            + (output or "ADB ls failed")
-        )
-    return {
-        item.strip()
-        for item in str(result.stdout or "").splitlines()
-        if item.strip() and item.strip() not in (".", "..")
-    }
-
-
-def _remote_size(adb: _SafeGtaIvAdb, remote: str) -> int | None:
-    result = adb.run(["shell", "stat", "-c", "%s", remote], timeout=15)
-    if result.returncode == 0:
-        match = re.search(r"\b(\d+)\b", str(result.stdout or ""))
-        if match:
-            return int(match.group(1))
-    fallback = adb.run(["shell", "wc", "-c", remote], timeout=20)
-    if fallback.returncode == 0:
-        match = re.search(r"\b(\d+)\b", str(fallback.stdout or ""))
-        if match:
-            return int(match.group(1))
-    return None
-
-
-def _push_one(
-    adb: _SafeGtaIvAdb,
-    engine: Any,
-    local_path: str,
-    remote_path: str,
-    expected_size: int,
-    label: str,
-    percent_start: int,
-    percent_end: int,
-) -> None:
-    existing_size = _remote_size(adb, remote_path)
-    if existing_size == expected_size:
-        engine.progressChanged.emit(percent_end, "--", "--")
-        engine.statusChanged.emit(f"تم التحقق من الملف الموجود على الهاتف: {label}")
-        return
-    if existing_size is not None:
-        _require_ok(
-            adb.run(["shell", "rm", "-f", remote_path], timeout=30),
-            "تعذر حذف ملف GTA IV المؤقت غير المكتمل",
-        )
-    engine.statusChanged.emit(
-        f"جاري إرسال {label} إلى مجلد GTA IV المؤقت على الهاتف "
-        f"({expected_size / (1024**3):.2f} GiB عند الحاجة)..."
-    )
-    engine.progressChanged.emit(percent_start, "--", "--")
-    last_mapped = percent_start
-
-    def on_push_progress(local_percent: int) -> None:
-        nonlocal last_mapped
-        mapped = percent_start + int((percent_end - percent_start) * local_percent / 100)
-        mapped = max(percent_start, min(percent_end, mapped))
-        if mapped > last_mapped:
-            last_mapped = mapped
-            engine.progressChanged.emit(mapped, "--", "--")
-            engine.statusChanged.emit(f"إرسال {label}: {local_percent}%")
-
-    result = adb.run_push_with_progress(
-        ["push", "-p", local_path, remote_path],
-        timeout=4 * 60 * 60,
-        progress_callback=on_push_progress,
-    )
-    output = _result_text(result)
-    if result.returncode != 0:
-        raise RuntimeError(
-            "فشل إرسال " + label + " إلى الهاتف" + (": " + output if output else ".")
-        )
-    actual_size = _remote_size(adb, remote_path)
-    if actual_size != expected_size:
-        raise RuntimeError(
-            f"حجم {label} على الهاتف لا يطابق المصدر؛ "
-            f"المتوقع {expected_size} bytes، والفعلي {actual_size}."
-        )
-    engine.progressChanged.emit(percent_end, "--", "--")
-
 
 def _dump_ui(adb: _SafeGtaIvAdb) -> tuple[list[str], tuple[int, int] | None, bool]:
     dump = adb.run(["shell", "uiautomator", "dump", GTA_IV_UI_DUMP], timeout=30)
@@ -674,11 +594,11 @@ def run_gta_iv_private_install(
     source_update: str,
     bundled_apk: str,
 ) -> None:
-    """Install/update only the KafiaNet launcher if absent, then use its private installer."""
+    """Update the in-package receiver and let GTA IV install from its private filesDir."""
     adb = _SafeGtaIvAdb(engine, str(device))
     success = False
     message = ""
-    staged = False
+    transfer: PrivateGameTransferSession | None = None
     try:
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت GTA IV قبل البدء.")
@@ -709,47 +629,75 @@ def run_gta_iv_private_install(
             + " / "
             + (profile.gpu_model or f"Adreno {profile.adreno_model}")
             + ". "
-            + f"المساحة الحرة: {profile.data_free_bytes / (1024**3):.1f} GiB."
+            + f"المساحة الحرة في /data: {profile.data_free_bytes / (1024**3):.1f} GiB."
         )
 
         installed, installed_version, data_dir = _package_version(adb)
         if installed:
-            if installed_version != GTA_IV_VERSION_NAME:
+            if installed_version not in {GTA_IV_LEGACY_VERSION_NAME, GTA_IV_VERSION_NAME}:
                 raise RuntimeError(
-                    "تطبيق KafiaNet GTA IV موجود بإصدار مختلف ("
+                    "تطبيق KafiaNet GTA IV موجود بإصدار غير مدعوم ("
                     + (installed_version or "غير معروف")
-                    + "). لم أستبدله حتى لا أخاطر ببياناته أو بتوقيع الحزمة."
+                    + "). لم نستبدله أو نغيّر بياناته."
                 )
-            if data_dir != "/data/user/0/" + GTA_IV_PACKAGE:
+            expected_data_dir = "/data/user/0/" + GTA_IV_PACKAGE
+            if data_dir != expected_data_dir:
                 raise RuntimeError(
                     "مسار بيانات تطبيق KafiaNet GTA IV غير متوقع؛ أوقفت العملية دون تغيير الهاتف: "
                     + (data_dir or "غير معروف")
                 )
+
+            if installed_version != GTA_IV_VERSION_NAME:
+                engine.statusChanged.emit(
+                    "جاري تحديث حزمة GTA IV إلى إصدار المستقبل الداخلي مع الحفاظ على بيانات التطبيق..."
+                )
+                update_result = adb.run_long(
+                    ["install", "-r", str(apk)],
+                    timeout=1800,
+                )
+                update_output = _result_text(update_result)
+                if update_result.returncode != 0 or "success" not in update_output.casefold():
+                    if "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in update_output:
+                        raise RuntimeError(
+                            "توقيع تطبيق GTA IV القديم لا يطابق مفتاح التوقيع الثابت للإصدار الجديد. "
+                            "لم نحذف التطبيق أو بياناته. يلزم قرار يدوي بإعادة تثبيت التطبيق مرة واحدة؛ "
+                            "لن ننفذ إزالة تلقائية."
+                        )
+                    raise RuntimeError(
+                        "تعذر تحديث GTA IV دون إزالة النسخة الحالية: "
+                        + (update_output or "Android Package Manager لم يؤكد التحديث.")
+                    )
         else:
-            engine.statusChanged.emit("جاري تثبيت تطبيق KafiaNet GTA IV المستقل على الهاتف...")
-            install_result = adb.run_long(["install", str(apk)], timeout=3600)
+            engine.statusChanged.emit("جاري تثبيت تطبيق KafiaNet GTA IV الذي يحتوي مستقبل النقل...")
+            install_result = adb.run_long(["install", str(apk)], timeout=1800)
             install_output = _result_text(install_result)
             if install_result.returncode != 0 or "success" not in install_output.casefold():
                 raise RuntimeError(
                     "فشل تثبيت تطبيق KafiaNet GTA IV: "
                     + (install_output or "Android Package Manager لم يؤكد النجاح.")
                 )
-            installed, installed_version, data_dir = _package_version(adb)
-            if (
-                not installed
-                or installed_version != GTA_IV_VERSION_NAME
-                or data_dir != "/data/user/0/" + GTA_IV_PACKAGE
-            ):
-                raise RuntimeError(
-                    "لم يتم تأكيد حزمة KafiaNet GTA IV ومسار بياناتها بعد تثبيت APK."
-                )
 
-        # Bring up the launcher once before staging. If the private install state
-        # already says Game installed, never overwrite or re-run the native installer.
-        engine.statusChanged.emit("جاري فحص حالة GTA IV الحالية على الهاتف...")
+        installed, installed_version, data_dir = _package_version(adb)
+        if (
+            not installed
+            or installed_version != GTA_IV_VERSION_NAME
+            or data_dir != "/data/user/0/" + GTA_IV_PACKAGE
+        ):
+            raise RuntimeError(
+                "لم يتم تأكيد إصدار GTA IV ومسار بيانات التطبيق بعد تحديث APK: "
+                + (installed_version or "غير مثبت")
+                + " / "
+                + (data_dir or "مسار غير معروف")
+            )
+
+        # Start the launcher once to avoid overwriting a game that is already installed.
+        engine.statusChanged.emit("جاري فحص حالة GTA IV الحالية من داخل التطبيق...")
         _require_ok(
-            adb.run(["shell", "am", "start", "-W", "-n",
-                     GTA_IV_PACKAGE + "/" + GTA_IV_ACTIVITY], timeout=60),
+            adb.run(
+                ["shell", "am", "start", "-W", "-n",
+                 GTA_IV_PACKAGE + "/" + GTA_IV_ACTIVITY],
+                timeout=60,
+            ),
             "تعذر فتح مشغّل KafiaNet GTA IV",
         )
         for _ in range(40):
@@ -759,72 +707,123 @@ def run_gta_iv_private_install(
             if already_installed:
                 success = True
                 message = (
-                    "GTA IV مثبتة بالفعل. أكد المشغّل الداخلي حالة GTA IV + Title Update 8؛ "
-                    "لم أعد التثبيت ولم ألمس بيانات اللعبة."
+                    "GTA IV مثبتة بالفعل. أكد التطبيق وجود اللعبة وTitle Update 8؛ "
+                    "لم نكرر النقل أو التثبيت."
                 )
                 engine.progressChanged.emit(100, "--", "0s")
                 engine.statusChanged.emit(message)
                 return
             if any("Installation failed" in text for text in texts):
-                raise RuntimeError("المشغّل يعرض أن التثبيت السابق فشل:\n" + "\n".join(texts[-20:]))
-
-            # The game status screen is ready; the next phase can stage the files.
-            if any(marker in text for text in (
+                raise RuntimeError(
+                    "المشغّل يعرض أن تثبيت GTA IV السابق فشل:\n" + "\n".join(texts[-20:])
+                )
+            if any(marker in text for marker in (
                 "Install the game", "Choose your own ISO", "Title Update 8"
             )):
                 break
             time.sleep(2)
         else:
-            raise RuntimeError("لم تظهر شاشة مثبّت GTA IV؛ أوقفت النقل دون إرسال ملف ISO.")
+            raise RuntimeError("لم تظهر شاشة مثبّت GTA IV؛ أوقفنا النقل قبل استقبال ملفات ISO.")
 
-        other_files = _remote_files(adb) - {
-            Path(GTA_IV_REMOTE_ISO).name,
-            Path(GTA_IV_REMOTE_TU8).name,
-        }
-        if other_files:
-            raise RuntimeError(
-                "مجلد مصادر GTA IV على الهاتف يحتوي ملفات أخرى غير تابعة لهذه العملية؛ "
-                "لم أحذفها أو أستبدلها: " + ", ".join(sorted(other_files)[:12])
-            )
-
-        _require_ok(
-            adb.run(["shell", "mkdir", "-p", GTA_IV_EXTERNAL_INSTALL_ROOT], timeout=30),
-            "تعذر تجهيز مجلد مصادر GTA IV المؤقت",
-        )
-        staged = True
-        _push_one(
-            adb, engine, str(iso), GTA_IV_REMOTE_ISO, sources.iso_size,
-            "قرص GTA IV ISO", 0, 48
-        )
         if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء تثبيت GTA IV بعد إرسال ISO.")
-        _push_one(
-            adb, engine, str(update), GTA_IV_REMOTE_TU8, sources.update_size,
-            "Title Update 8", 48, 55
-        )
-        if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء تثبيت GTA IV بعد إرسال Title Update 8.")
+            raise RuntimeError("تم إلغاء GTA IV قبل استقبال الملفات.")
 
-        # Restart only the launcher process so onCreate/onResume re-scan the
-        # app-specific external install folder and auto-select the staged files.
+        # Ensure the app process is restarted before the private receiver is
+        # started. The receiver service then stays alive while LauncherActivity
+        # rescans filesDir/install and the native installer consumes the sources.
         _require_ok(
             adb.run(["shell", "am", "force-stop", GTA_IV_PACKAGE], timeout=30),
-            "تعذر إغلاق مشغّل KafiaNet قبل إعادة فحص مصادر GTA IV",
+            "تعذر تجهيز عملية GTA IV للاستقبال الداخلي",
         )
+        transfer = PrivateGameTransferSession(
+            engine=engine,
+            adb=adb,
+            device=str(device),
+            package_id=GTA_IV_PACKAGE,
+            private_root="install",
+        )
+        health = transfer.start()
+        expected_root = "/data/user/0/" + GTA_IV_PACKAGE + "/files/install"
+        actual_root = str(health.get("root") or "").replace("\\", "/")
+        if actual_root != expected_root:
+            raise RuntimeError(
+                "مستقبل GTA IV أكد مسارًا داخليًا غير متوقع؛ لم نرسل ISO أو TU8: "
+                + actual_root
+            )
+
+        total_bytes = sources.iso_size + sources.update_size
+        transfer_id = "gtaiv-" + hashlib.sha256(
+            (str(sources.iso_size) + ":" + str(sources.update_size)).encode("ascii")
+        ).hexdigest()[:20]
+
+        def make_progress(start: int, end: int, label: str):
+            def on_progress(sent: int, length: int) -> None:
+                fraction = 0.0 if length <= 0 else max(0.0, min(1.0, sent / length))
+                percent = start + int((end - start) * fraction)
+                engine.progressChanged.emit(percent, "--", "--")
+                engine.statusChanged.emit(
+                    f"استقبال {label} مباشرة داخل GTA IV: {sent / (1024**2):.0f} / "
+                    f"{length / (1024**2):.0f} MiB"
+                )
+            return on_progress
+
+        engine.statusChanged.emit(
+            "بدأ GTA IV استقبال ISO وTitle Update 8 داخل files/install المحمي؛ لا توجد وجهة Android/data."
+        )
+        engine.progressChanged.emit(0, "--", "--")
+        iso_result = transfer.upload_file(
+            iso,
+            GTA_IV_INPUT_ISO,
+            progress_callback=make_progress(0, 48, "ISO"),
+            transfer_id=transfer_id,
+            transfer_total_bytes=total_bytes,
+            transfer_completed_bytes=0,
+            transfer_file_index=1,
+            transfer_file_count=2,
+        )
+        if (
+            iso_result.get("ok") is not True
+            or int(iso_result.get("size") or 0) != sources.iso_size
+        ):
+            raise RuntimeError("لم يؤكد مستقبل GTA IV استقبال حجم ملف ISO بالكامل.")
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء GTA IV بعد استقبال ISO؛ بقي ملف ISO داخل مساحة التطبيق المحمية.")
+
+        update_result = transfer.upload_file(
+            update,
+            GTA_IV_INPUT_TU8,
+            progress_callback=make_progress(48, 55, "Title Update 8"),
+            transfer_id=transfer_id,
+            transfer_total_bytes=total_bytes,
+            transfer_completed_bytes=sources.iso_size,
+            transfer_file_index=2,
+            transfer_file_count=2,
+        )
+        if (
+            update_result.get("ok") is not True
+            or int(update_result.get("size") or 0) != sources.update_size
+        ):
+            raise RuntimeError("لم يؤكد مستقبل GTA IV استقبال حجم Title Update 8 بالكامل.")
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء GTA IV بعد استقبال Title Update 8؛ بقيت ملفات الإدخال داخل مساحة التطبيق.")
+
         _require_ok(
-            adb.run(["shell", "am", "start", "-W", "-n",
-                     GTA_IV_PACKAGE + "/" + GTA_IV_ACTIVITY], timeout=60),
-            "تعذر إعادة فتح مشغّل KafiaNet GTA IV",
+            adb.run(
+                ["shell", "am", "start", "-W", "-n",
+                 GTA_IV_PACKAGE + "/" + GTA_IV_ACTIVITY],
+                timeout=60,
+            ),
+            "تعذر فتح مشغّل KafiaNet GTA IV بعد استقبال الملفات الخاصة",
         )
 
         install_button: tuple[int, int] | None = None
         for _ in range(90):
             if engine._cancel_event.is_set():
-                raise RuntimeError("تم إلغاء تثبيت GTA IV قبل بدء المثبّت الداخلي.")
+                raise RuntimeError("تم إلغاء GTA IV قبل بدء المثبّت الداخلي.")
             texts, install_button, already_installed = _dump_ui(adb)
             if already_installed:
                 success = True
-                message = "GTA IV مثبتة بالفعل؛ لم أكرر التثبيت."
+                message = "GTA IV مثبتة بالفعل؛ لم نكرر التثبيت."
                 return
             if any("Installation failed" in text for text in texts):
                 raise RuntimeError(
@@ -834,45 +833,42 @@ def run_gta_iv_private_install(
             if install_button is not None:
                 break
             if any("The disc image is not supported" in text for text in texts):
-                raise RuntimeError("تطبيق KafiaNet رفض صورة ISO؛ لن يبدأ نسخ بيانات غير مدعومة.")
+                raise RuntimeError("تطبيق KafiaNet رفض صورة ISO؛ لن يبدأ التثبيت.")
             engine.statusChanged.emit(
-                "ينتظر CN PlayHub اكتمال فحص ISO وTitle Update 8 داخل تطبيق KafiaNet..."
+                "ينتظر CN PlayHub تأكيد التطبيق أنه فحص ISO وTitle Update 8 من files/install..."
             )
             time.sleep(2)
         if install_button is None:
             raise RuntimeError(
-                "لم يصبح زر Install جاهزًا بعد فحص المصادر. تفاصيل الشاشة:\n"
+                "لم يصبح زر Install جاهزًا بعد فحص المصادر الخاصة. تفاصيل الشاشة:\n"
                 + "\n".join(texts[-30:])
             )
 
         _tap(adb, install_button)
         engine.progressChanged.emit(56, "--", "--")
         engine.statusChanged.emit(
-            "بدأ المثبّت الأصلي لـ GTA IV؛ يجري استخراج اللعبة داخل التخزين الداخلي المحمي..."
+            "بدأ المثبّت الأصلي لـ GTA IV؛ يقرأ ISO وTU8 من files/install المحمي ويستخرج اللعبة إلى LibertyRecomp/game."
         )
         deadline = time.monotonic() + GTA_IV_INSTALL_TIMEOUT_SECONDS
         last_progress = -1
         while time.monotonic() < deadline:
             if engine._cancel_event.is_set():
-                # Stop the app's own installer through its Cancel button if present.
                 try:
-                    current_texts, _, _ = _dump_ui(adb)
+                    _dump_ui(adb)
                     cancel_point = _find_named_button(adb, {"Cancel"})
                     if cancel_point is not None:
                         _tap(adb, cancel_point)
                 except Exception:
                     pass
-                raise RuntimeError("تم إلغاء تثبيت GTA IV. بقيت ملفات المصدر المؤقتة لإعادة المحاولة.")
+                raise RuntimeError(
+                    "تم إلغاء تثبيت GTA IV. بقيت ملفات ISO وTU8 في files/install المحمي لإعادة المحاولة."
+                )
 
             texts, _, installed_now = _dump_ui(adb)
             if installed_now:
                 success = True
-                message = (
-                    "تم تثبيت GTA IV + Title Update 8 وتأكيد الحالة من مثبّت التطبيق الداخلي. "
-                    "مسار بيانات اللعبة: " + GTA_IV_GAME_ROOT
-                )
                 engine.progressChanged.emit(100, "--", "0s")
-                engine.statusChanged.emit("نجح تثبيت GTA IV في التخزين الداخلي المحمي.")
+                engine.statusChanged.emit("نجح تثبيت GTA IV + Title Update 8 في التخزين الداخلي المحمي.")
                 break
 
             if any("Installation failed" in text for text in texts):
@@ -902,28 +898,38 @@ def run_gta_iv_private_install(
         if not success:
             raise RuntimeError(
                 "انتهت مهلة متابعة مثبّت GTA IV دون أن يؤكد التطبيق اكتمال اللعبة. "
-                "أبقيت ملفات ISO وTU8 المؤقتة حتى يمكن إعادة المحاولة."
+                "احتفظنا بملفَي ISO وTU8 داخل التخزين المحمي لإعادة المحاولة."
             )
 
-        # Remove only the two exact staging files created by this operation.
-        # The protected files/LibertyRecomp/game directory is never touched.
-        cleanup = adb.run(
-            ["shell", "rm", "-f", GTA_IV_REMOTE_ISO, GTA_IV_REMOTE_TU8],
-            timeout=45,
+        # Remove only the two input files, and only after the app confirms the
+        # installed game + Title Update 8 state. The final game directory is never touched.
+        cleanup_errors: list[str] = []
+        for relative in (GTA_IV_INPUT_ISO, GTA_IV_INPUT_TU8):
+            try:
+                transfer.delete_file(relative)
+            except Exception as exc:
+                cleanup_errors.append(relative + ": " + str(exc))
+        message = (
+            "تم تثبيت GTA IV + Title Update 8 داخل "
+            + GTA_IV_GAME_ROOT
+            + ". استقبل التطبيق ملفَي المصدر مباشرة في files/install المحمي، "
+            + "ثم نفّذ الاستخراج بنفسه دون Android/data أو تطبيق مساعد."
         )
-        if cleanup.returncode != 0:
-            engine.statusChanged.emit(
-                "اكتمل تثبيت GTA IV، لكن تعذر حذف ملفي المصدر المؤقتين من الهاتف: "
-                + _result_text(cleanup)
-            )
+        if cleanup_errors:
+            message += " تعذر حذف بعض ملفات الإدخال بعد نجاح التثبيت: " + "؛ ".join(cleanup_errors)
         else:
-            engine.statusChanged.emit("تم تنظيف ملفات ISO وTU8 المؤقتة بعد نجاح التثبيت.")
+            message += " تم حذف ملفَي الإدخال من التخزين المحمي بعد نجاح التثبيت."
+        engine.statusChanged.emit(message)
+    except PrivateGameInsufficientStorageError as exc:
+        message = str(exc)
+        engine.statusChanged.emit("توقف استقبال GTA IV بسبب المساحة: " + message)
     except Exception as exc:
         message = str(exc)
         engine.statusChanged.emit("توقف تثبيت GTA IV: " + message)
     finally:
+        if transfer is not None:
+            transfer.close()
         engine.finished.emit(success, message)
-
 
 def _find_named_button(adb: _SafeGtaIvAdb, names: set[str]) -> tuple[int, int] | None:
     try:
