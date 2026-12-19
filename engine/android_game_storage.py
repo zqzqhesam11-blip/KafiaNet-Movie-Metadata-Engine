@@ -12,7 +12,7 @@ import re
 _PACKAGE_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$")
 
 GTA_IV_PACKAGE = "com.kafianet.libertyrecomp"
-GTA_IV_VERSION_NAME = "0.5.9.3-KafiaNet.1"
+GTA_IV_VERSION_NAME = "0.5.9.3-KafiaNet.2"
 FIFA_FC27_PACKAGE = "com.ea.gp.fifaworld1"
 
 
@@ -41,7 +41,7 @@ def detect_android_storage_mode(
     """Classify known private builds explicitly; never guess a mismatched private package."""
     package = str(package_id or "").strip()
     version = str(version_name or "").strip()
-    if package == GTA_IV_PACKAGE and version == GTA_IV_VERSION_NAME:
+    if package == GTA_IV_PACKAGE and version in {"0.5.9.3-KafiaNet.1", GTA_IV_VERSION_NAME}:
         return "gta_iv_private"
     if package == FIFA_FC27_PACKAGE and bool(fifa_root_patched):
         return "fifa_fc27_private"
