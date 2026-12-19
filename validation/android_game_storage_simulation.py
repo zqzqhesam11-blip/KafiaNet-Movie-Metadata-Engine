@@ -34,37 +34,38 @@ class AndroidGameStorageSimulation(unittest.TestCase):
         )
         self.assertFalse(layout.installer_managed)
 
-    def test_fifa_private_layout_stages_then_promotes_inside_app_files(self):
+    def test_fifa_receives_data_and_obb_directly_into_protected_files_dir(self):
         layout = resolve_android_game_storage_layout(
             "com.ea.gp.fifaworld1",
             "fifa_fc27_private",
         )
         self.assertEqual(
-            layout.stage_root,
-            "/sdcard/Android/data/com.ea.gp.fifaworld1/files/CNPlayHubInstall/FIFA27/AndUnpr",
+            layout.app_private_root,
+            "/data/user/0/com.ea.gp.fifaworld1/files",
         )
         self.assertEqual(
             layout.final_root,
-            "/sdcard/Android/data/com.ea.gp.fifaworld1/files/AndUnpr",
+            "/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr",
         )
-        self.assertEqual(
-            layout.data_root,
-            layout.final_root + "/data",
-        )
-        self.assertEqual(
-            layout.obb_root,
-            layout.final_root + "/obb",
-        )
+        self.assertEqual(layout.stage_root, "")
+        self.assertEqual(layout.stage_parent, "")
+        self.assertEqual(layout.data_root, layout.final_root + "/data")
+        self.assertEqual(layout.obb_root, layout.final_root + "/obb")
 
-    def test_gta_iv_stages_externally_but_android_app_owns_private_promotion(self):
+    def test_gta_iv_inputs_are_received_in_app_private_install_directory(self):
         layout = resolve_android_game_storage_layout(
             "com.kafianet.libertyrecomp",
             "gta_iv_private",
         )
         self.assertEqual(
-            layout.stage_root,
-            "/sdcard/Android/data/com.kafianet.libertyrecomp/files/install",
+            layout.app_private_root,
+            "/data/user/0/com.kafianet.libertyrecomp/files",
         )
+        self.assertEqual(
+            layout.stage_root,
+            "/data/user/0/com.kafianet.libertyrecomp/files/install",
+        )
+        self.assertEqual(layout.stage_parent, layout.stage_root)
         self.assertEqual(
             layout.final_root,
             "/data/user/0/com.kafianet.libertyrecomp/files/LibertyRecomp/game",
