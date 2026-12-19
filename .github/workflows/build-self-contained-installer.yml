@@ -365,6 +365,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Official/private Android game storage layout simulation failed.' }
           python validation\fifa_fc27_auto_install_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'FIFA FC 27 V2.2 source, APK patch, ABI, and private-storage simulation failed.' }
+          python validation\private_game_transfer_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'In-app private game transfer path/auth/protocol simulation failed.' }
           python validation\dashboard_artwork_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
           python validation\device_behavior_simulation.py
