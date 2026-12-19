@@ -2888,14 +2888,14 @@ def test_versioned_games_discover_select_and_route_exact_folders():
             package_queries.append((arguments, timeout))
             if arguments[-3:] == ["pm", "path", "com.example.gtasa"]:
                 return SimpleNamespace(
-                    stdout="package:/data/app/com.example.gtasa/base.apk\\n",
+                    stdout="package:/data/app/com.example.gtasa/base.apk\n",
                     stderr="",
                 )
             if arguments[-3:] == ["dumpsys", "package", "com.example.gtasa"]:
                 return SimpleNamespace(
                     stdout=(
-                        "versionName=2.10\\n"
-                        "dataDir=/data/user/0/com.example.gtasa\\n"
+                        "versionName=2.10\n"
+                        "dataDir=/data/user/0/com.example.gtasa\n"
                     ),
                     stderr="",
                 )
@@ -2964,6 +2964,10 @@ def test_versioned_games_discover_select_and_route_exact_folders():
 
         controller.copyGame("Grand Theft Auto")
         assert len(captured) == 2
+        assert [arguments[-3:] for arguments, _ in package_queries] == [
+            ["pm", "path", "com.example.gtasa"],
+            ["dumpsys", "package", "com.example.gtasa"],
+        ]
         gta_copy = captured[-1]
         assert gta_copy["game_version"] == "Grand Theft Auto San Andreas (2004)"
         assert gta_copy["target_package"] == "com.example.gtasa"
