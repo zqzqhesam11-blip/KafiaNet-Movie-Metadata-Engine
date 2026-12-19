@@ -22,6 +22,12 @@ index edf46fc..db845dc 100644
  
          ndk {
              abiFilters += listOf("arm64-v8a")
+@@ -57,7 +57,7 @@
+         release {
+             isMinifyEnabled = false
+-            signingConfig   = signingConfigs.getByName("debug")
++            // KafiaNet CI signs the aligned APK with the pinned certificate.
+         }
 diff --git a/os/android/app/src/main/AndroidManifest.xml b/os/android/app/src/main/AndroidManifest.xml
 index d57f8ea..acf8d31 100644
 --- a/os/android/app/src/main/AndroidManifest.xml
