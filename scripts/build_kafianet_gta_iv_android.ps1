@@ -266,7 +266,9 @@ $certBytes = [Convert]::FromBase64String((Get-Content -LiteralPath (Join-Path $s
 [System.IO.File]::WriteAllBytes($privateKey, $keyBytes)
 [System.IO.File]::WriteAllBytes($certificate, $certBytes)
 $certInfo = (& $keytool -printcert -file $certificate 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -or $certInfo -notmatch 'SHA256:\s*a4:0d:a8:0a:59:d1:70:ca:a9:50:cf:15:c1:8c:45:4d:47:a3:9b:26:98:9d:8b:64:0e:cd:74:5b:a7:1b:f5:dc') {
+$normalisedCertificateSha = ($certInfo -replace '[^0-9a-fA-F]', '').ToLowerInvariant()
+if ($LASTEXITCODE -ne 0 -or
+    -not $normalisedCertificateSha.Contains($expectedSignerSha)) {
     throw "Pinned KafiaNet signing certificate SHA-256 validation failed: $certInfo"
 }
 
@@ -281,7 +283,9 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $signedApk -PathType Le
     throw 'KafiaNet GTA IV APK signing with the pinned key failed.'
 }
 $signerInfo = (& $apksigner verify --verbose --print-certs $signedApk 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -or $signerInfo -notmatch 'a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc') {
+$normalisedApkSignerSha = ($signerInfo -replace '[^0-9a-fA-F]', '').ToLowerInvariant()
+if ($LASTEXITCODE -ne 0 -or
+    -not $normalisedApkSignerSha.Contains($expectedSignerSha)) {
     throw "KafiaNet GTA IV APK signer did not match the pinned fingerprint: $signerInfo"
 }
 
