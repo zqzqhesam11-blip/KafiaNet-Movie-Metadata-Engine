@@ -1122,13 +1122,13 @@ def _pull_installed_base_apk(
 
 
 def _is_dex_root_patched(apk_path: Path) -> bool:
-    with zipfile.ZipFile(apk_path, "r") as archive:
-        dex = archive.read("classes.dex")
-    offset = FIFA_FC27_APK_PATCH_OFFSET
-    return (
-        dex[offset:offset + len(FIFA_FC27_APK_NEW_INSTRUCTION)]
-        == FIFA_FC27_APK_NEW_INSTRUCTION
-    )
+    try:
+        with zipfile.ZipFile(apk_path, "r") as archive:
+            dex = archive.read("classes.dex")
+            receiver_dex = archive.read("classes3.dex")
+        return _dex_uses_files_dir(dex) and receiver_dex.startswith(b"dex\\n")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return False
 
 def _ensure_fifa_apk_installed(
     adb: _SafeGtaIvAdb,    engine: Any,    patched_apk: Path,
@@ -1207,7 +1207,9 @@ def _ensure_fifa_apk_installed(
         if _verify_apk_signature(installed_base, tools) != FIFA_FC27_TEST_CERT_SHA256:
             raise RuntimeError("التوقيع المثبت بعد التحديث لا يطابق شهادة FC 27.")
         if not _is_dex_root_patched(installed_base):
-            raise RuntimeError("نسخة FIFA المثبتة لا تحتوي تعديل جذر التخزين المطلوب.")
+            raise RuntimeError(
+                "نسخة FIFA المثبتة لا تحتوي مستقبل النقل المدمج أو لا تستخدم Context.getFilesDir()."
+            )
 
     engine.statusChanged.emit("تم تأكيد APK FIFA المعدّل وتوقيعه ومسار الحزمة.")
 
