@@ -18,7 +18,13 @@ if str(ROOT) not in sys.path:
 
 from engine.gta_iv_auto_install import (
     GTA_IV_DEVICE_FREE_MULTIPLIER,
+    GTA_IV_GAME_ROOT,
+    GTA_IV_INPUT_ISO,
+    GTA_IV_INPUT_TU8,
     GTA_IV_MIN_ISO_BYTES,
+    GTA_IV_PRIVATE_INSTALL_ROOT,
+    GTA_IV_VERSION_CODE,
+    GTA_IV_VERSION_NAME,
     GTA_IV_REQUIRED_FREE_MARGIN,
     classify_gta_iv_device,
     parse_df_available_bytes,
@@ -29,6 +35,23 @@ from engine.gta_iv_auto_install import (
 
 
 class GtaIvAutoInstallSimulation(unittest.TestCase):
+    def test_receiver_inputs_and_game_output_are_inside_target_private_files_dir(self):
+        expected_private = "/data/user/0/com.kafianet.libertyrecomp/files"
+        self.assertEqual(
+            GTA_IV_PRIVATE_INSTALL_ROOT,
+            expected_private + "/install",
+        )
+        self.assertEqual(
+            GTA_IV_GAME_ROOT,
+            expected_private + "/LibertyRecomp/game",
+        )
+        self.assertEqual(GTA_IV_VERSION_CODE, 20)
+        self.assertEqual(GTA_IV_VERSION_NAME, "0.5.9.3-KafiaNet.2")
+        self.assertEqual(GTA_IV_INPUT_ISO, "CNPlayHub_GTAIV.iso")
+        self.assertEqual(GTA_IV_INPUT_TU8, "CNPlayHub_GTAIV_TU8.bin")
+        self.assertNotIn("/sdcard/Android/data/", GTA_IV_PRIVATE_INSTALL_ROOT)
+        self.assertNotIn("/sdcard/Android/data/", GTA_IV_GAME_ROOT)
+
     def test_df_parser_ignores_digits_inside_dynamic_block_device_path(self):
         output = (
             "Filesystem 1K-blocks Used Available Use% Mounted on\n"
