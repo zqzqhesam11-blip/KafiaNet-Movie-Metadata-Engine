@@ -3123,7 +3123,7 @@ def test_copy_parts_are_one_sequential_device_operation():
 
 
 def test_dashboard_discovers_new_source_folders_without_duplicate_known_cards():
-    from engine.game_config import discover_dashboard_games
+    from engine.game_config import DASHBOARD_GAME_ORDER, discover_dashboard_games
 
     with TemporaryDirectory() as directory:
         source_root = Path(directory)
@@ -3134,7 +3134,15 @@ def test_dashboard_discovers_new_source_folders_without_duplicate_known_cards():
         (custom / "Data").mkdir()
 
         cards = discover_dashboard_games(source_root, flash_source_root=source_root)
-        assert len([item for item in cards if not item["isCustom"]]) == 10  # eight existing games plus GTA IV and FIFA FC 27
+        card_names = {item["name"] for item in cards}
+        fixed_cards = [item for item in cards if not item["isCustom"]]
+        assert len(fixed_cards) == len(DASHBOARD_GAME_ORDER) == 8
+        assert "Grand Theft Auto" in card_names
+        assert "GTA IV" not in card_names
+        # FIFA is optional and must stay hidden while its configured source
+        # tree is absent or incomplete; a separate simulation tests the
+        # complete-source case.
+        assert "FIFA 16 MOD FC 27 V2.2" not in card_names
         discovered = [item for item in cards if item["isCustom"]]
         assert len(discovered) == 1
         assert discovered[0]["name"] == "لعبة تجريبية"
