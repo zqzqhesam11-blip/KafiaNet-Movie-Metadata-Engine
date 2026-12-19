@@ -83,7 +83,12 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             patched[offset:offset + len(FIFA_FC27_APK_NEW_INSTRUCTION)],
             FIFA_FC27_APK_NEW_INSTRUCTION,
         )
-        self.assertEqual(original[:offset], patched[:offset])
+        # DEX bytes 8:32 hold the checksum and signature, which must be
+        # recomputed after modifying the instruction. All other pre-patch
+        # code bytes must remain exactly the same.
+        self.assertEqual(original[:8], patched[:8])
+        self.assertEqual(original[32:offset], patched[32:offset])
+        self.assertNotEqual(original[8:32], patched[8:32])
         self.assertEqual(
             original[offset + len(FIFA_FC27_APK_OLD_INSTRUCTION):],
             patched[offset + len(FIFA_FC27_APK_NEW_INSTRUCTION):],
