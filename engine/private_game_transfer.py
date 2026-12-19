@@ -162,6 +162,22 @@ class PrivateGameTransferSession:
             )
         return payload
 
+    def _wait_for_health(self) -> dict[str, Any]:
+        last_error: Exception | None = None
+        for _ in range(30):
+            self._check_cancelled()
+            try:
+                result = self._health()
+                self.started = True
+                return result
+            except (ConnectionError, PrivateGameTransferError) as exc:
+                last_error = exc
+                time.sleep(0.5)
+        raise PrivateGameTransferError(
+            "لم يصبح مستقبل اللعبة جاهزًا على منفذ ADB Forward: "
+            + str(last_error or "timeout")
+        )
+
     def start(self) -> dict[str, Any]:
         if self.started and self.host_port is not None:
             return self._health()
@@ -169,20 +185,7 @@ class PrivateGameTransferSession:
         try:
             self._control_activity("start")
             self._forward()
-            last_error: Exception | None = None
-            for _ in range(30):
-                self._check_cancelled()
-                try:
-                    result = self._health()
-                    self.started = True
-                    return result
-                except (ConnectionError, PrivateGameTransferError) as exc:
-                    last_error = exc
-                    time.sleep(0.5)
-            raise PrivateGameTransferError(
-                "لم يصبح مستقبل اللعبة جاهزًا على منفذ ADB Forward: "
-                + str(last_error or "timeout")
-            )
+            return self._wait_for_health()
         except Exception:
             self.close()
             raise
@@ -194,8 +197,7 @@ class PrivateGameTransferSession:
         self._check_cancelled()
         self._control_activity("start")
         self._forward()
-        self._health()
-        self.started = True
+        self._wait_for_health()
 
     @staticmethod
     def _safe_relative_path(value: str) -> str:
