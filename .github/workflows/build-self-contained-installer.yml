@@ -19,6 +19,7 @@ on:
       - feature/break-window-wifi-receiver-smart-folder-20261208
       - fix/break-window-wifi-resume-skip-storage-20261211
       - feature/kafianet-gta-iv-desktop-auto-install-20261216
+      - feature/kafianet-fc27-private-storage-20261219
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'

@@ -133,7 +133,10 @@ def _normalise_sha256(value: str) -> str:
 
 
 def _safe_tree_stats(path: Path, source_root: Path) -> FifaFc27TreeStats:
-    resolved = path.resolve(strict=True)
+    raw_path = Path(path)
+    if raw_path.is_symlink():
+        raise ValueError("مصدر FIFA لا يقبل أن يكون رابطًا رمزيًا: " + str(raw_path))
+    resolved = raw_path.resolve(strict=True)
     try:
         resolved.relative_to(source_root)
     except ValueError as exc:
@@ -397,8 +400,7 @@ def _run_checked_tool(
         raise RuntimeError(
             f"فشل Android SDK tool ({Path(executable).name}): "
             + (output or f"exit={result.returncode}")
-        )
-    return output
+        )    return output
 
 
 def _extract_signer_sha256(output: str) -> str:
@@ -797,8 +799,7 @@ def _is_dex_root_patched(apk_path: Path) -> bool:
 
 
 def _ensure_fifa_apk_installed(
-    adb: _SafeGtaIvAdb,
-    engine: Any,
+    adb: _SafeGtaIvAdb,    engine: Any,
     patched_apk: Path,
     tools: FifaFc27SdkTools,
 ) -> None:
@@ -1081,6 +1082,10 @@ def run_fifa_fc27_private_install(
         # The exact original signature must match; package update then retains
         # the app's existing private data and installs no companion package.
         _ensure_fifa_apk_installed(adb, engine, patched_apk, tools)
+        _require_ok(
+            adb.run(["shell", "am", "force-stop", FIFA_FC27_PACKAGE], timeout=30),
+            "تعذر إيقاف FIFA قبل تحديث ملفات DATA وOBB",
+        )
 
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت FIFA بعد تحديث APK.")
