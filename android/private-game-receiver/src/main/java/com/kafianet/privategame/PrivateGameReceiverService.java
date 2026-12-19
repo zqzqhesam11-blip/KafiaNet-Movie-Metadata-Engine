@@ -1,0 +1,530 @@
+package com.kafianet.privategame;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class PrivateGameReceiverService extends Service {
+    public static final String ACTION_START = "com.kafianet.privategame.START";
+    public static final String ACTION_STOP = "com.kafianet.privategame.STOP";
+    public static final int PORT = 43862;
+    private static final String META_ROOT = "com.kafianet.privategame.ROOT";
+    private static final String CHANNEL_ID = "cnph_private_game_transfer";
+    private static final int NOTIFICATION_ID = 43862;
+    private static final long MAX_FILE_BYTES = 200L * 1024L * 1024L * 1024L;
+
+    private final ExecutorService clients = Executors.newFixedThreadPool(2);
+    private volatile boolean running;
+    private volatile ServerSocket serverSocket;
+    private volatile Thread serverThread;
+    private volatile String sessionToken = "";
+    private volatile PowerManager.WakeLock wakeLock;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        createNotificationChannel();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? ACTION_START : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
+            stopReceiver();
+            stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
+
+        String token = intent == null ? "" : intent.getStringExtra("token");
+        if (token == null || token.length() < 24 || token.length() > 160) {
+            stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
+
+        sessionToken = token;
+        startForeground(NOTIFICATION_ID, notification("تهيئة قناة النقل الخاصة..."));
+        acquireWakeLock();
+        synchronized (this) {
+            if (running && serverThread != null && serverThread.isAlive()) {
+                updateNotification("قناة النقل الخاصة جاهزة");
+                return START_NOT_STICKY;
+            }
+            running = true;
+            Thread worker = new Thread(this::runServer, "CNPH-Private-Game-Receiver");
+            worker.setDaemon(true);
+            serverThread = worker;
+            worker.start();
+        }
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onDestroy() {
+        stopReceiver();
+        clients.shutdownNow();
+        super.onDestroy();
+    }
+
+    private void runServer() {
+        ServerSocket local = null;
+        try {
+            local = new ServerSocket();
+            local.setReuseAddress(true);
+            local.bind(new InetSocketAddress(
+                    InetAddress.getByName("127.0.0.1"), PORT
+            ), 8);
+            synchronized (this) {
+                if (!running || serverThread != Thread.currentThread()) {
+                    local.close();
+                    return;
+                }
+                serverSocket = local;
+            }
+            updateNotification("قناة النقل الخاصة جاهزة");
+            while (running && serverThread == Thread.currentThread()) {
+                Socket socket = local.accept();
+                socket.setSoTimeout(4 * 60 * 60 * 1000);
+                try {
+                    clients.execute(() -> handleClient(socket));
+                } catch (RuntimeException rejected) {
+                    try { socket.close(); } catch (IOException ignored) { }
+                }
+            }
+        } catch (IOException error) {
+            if (running) updateNotification("تعذر فتح قناة النقل: " + safeMessage(error));
+        } finally {
+            synchronized (this) {
+                if (serverThread == Thread.currentThread()) {
+                    serverThread = null;
+                    serverSocket = null;
+                    running = false;
+                }
+            }
+            if (local != null) {
+                try { local.close(); } catch (IOException ignored) { }
+            }
+        }
+    }
+
+    private void handleClient(Socket socket) {
+        File partial = null;
+        try (Socket client = socket) {
+            InputStream input = client.getInputStream();
+            OutputStream output = client.getOutputStream();
+            String requestLine = readLine(input);
+            if (requestLine == null) {
+                respond(output, 400, error("Empty request"));
+                return;
+            }
+            String[] request = requestLine.trim().split("\\s+");
+            if (request.length != 3) {
+                respond(output, 400, error("Bad request"));
+                return;
+            }
+            String method = request[0].toUpperCase(Locale.ROOT);
+            String target = request[1];
+            Map<String, String> headers = readHeaders(input);
+            if (!authorised(headers.get("x-cnph-token"))) {
+                respond(output, 403, error("Private receiver authentication failed"));
+                return;
+            }
+
+            String route = target.split("\\?", 2)[0];
+            if ("GET".equals(method) && "/health".equals(route)) {
+                respond(output, 200, health());
+                return;
+            }
+
+            Map<String, String> query = parseQuery(target);
+            String relativePath = query.get("path");
+            if (relativePath == null || relativePath.isEmpty()) {
+                respond(output, 400, error("Missing relative path"));
+                return;
+            }
+            File destination = resolveDestination(relativePath);
+            if (destination == null) {
+                respond(output, 400, error("Unsafe destination path"));
+                return;
+            }
+
+            if ("GET".equals(method) && "/upload/check".equals(route)) {
+                File parent = destination.getParentFile();
+                if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                    respond(output, 500, error("Cannot create destination directory"));
+                    return;
+                }
+                JSONObject payload = new JSONObject();
+                payload.put("ok", true);
+                payload.put("exists", destination.isFile());
+                payload.put("size", destination.isFile() ? destination.length() : 0L);
+                payload.put("free_bytes", parent == null ? 0L : parent.getUsableSpace());
+                payload.put("path", destination.getAbsolutePath());
+                respond(output, 200, payload.toString());
+                return;
+            }
+
+            if (!"POST".equals(method) || !"/upload".equals(route)) {
+                respond(output, 404, error("Unknown endpoint"));
+                return;
+            }
+
+            long length = parseLength(headers.get("content-length"));
+            if (length < 0 || length > MAX_FILE_BYTES) {
+                respond(output, 413, error("File size is outside the allowed range"));
+                return;
+            }
+            if ("chunked".equalsIgnoreCase(headers.get("transfer-encoding"))) {
+                respond(output, 501, error("Chunked uploads are not supported"));
+                return;
+            }
+
+            File parent = destination.getParentFile();
+            if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+                respond(output, 500, error("Cannot create destination directory"));
+                return;
+            }
+            if (destination.exists()) {
+                drainExactly(input, length);
+                JSONObject skipped = new JSONObject();
+                skipped.put("ok", true);
+                skipped.put("skipped", true);
+                skipped.put("name", destination.getName());
+                skipped.put("bytes", 0L);
+                skipped.put("size", destination.length());
+                skipped.put("path", destination.getAbsolutePath());
+                respond(output, 200, skipped.toString());
+                return;
+            }
+            if (parent.getUsableSpace() < length) {
+                JSONObject noSpace = new JSONObject();
+                noSpace.put("ok", false);
+                noSpace.put("code", "INSUFFICIENT_STORAGE");
+                noSpace.put("error", "Not enough free space");
+                respond(output, 507, noSpace.toString());
+                return;
+            }
+
+            String fileIndex = headers.get("x-cnph-transfer-file-index");
+            String fileCount = headers.get("x-cnph-transfer-file-count");
+            updateNotification("استقبال " + destination.getName()
+                    + (fileIndex == null ? "" : " (" + fileIndex + "/" + fileCount + ")"));
+
+            partial = new File(parent,
+                    "." + destination.getName() + "." + UUID.randomUUID() + ".cnph-part");
+            long copied;
+            try (FileOutputStream file = new FileOutputStream(partial, false)) {
+                copied = copyExactly(input, file, length);
+                file.flush();
+                file.getFD().sync();
+            }
+            if (destination.exists()) {
+                // A concurrent upload completed first. Preserve its final file.
+                //noinspection ResultOfMethodCallIgnored
+                partial.delete();
+                partial = null;
+                drainExactly(input, 0L);
+                JSONObject skipped = new JSONObject();
+                skipped.put("ok", true);
+                skipped.put("skipped", true);
+                skipped.put("name", destination.getName());
+                skipped.put("bytes", 0L);
+                skipped.put("path", destination.getAbsolutePath());
+                respond(output, 200, skipped.toString());
+                return;
+            }
+            if (!partial.renameTo(destination)) {
+                throw new IOException("Could not atomically finalize received file");
+            }
+            partial = null;
+
+            JSONObject accepted = new JSONObject();
+            accepted.put("ok", true);
+            accepted.put("skipped", false);
+            accepted.put("name", destination.getName());
+            accepted.put("bytes", copied);
+            accepted.put("size", destination.length());
+            accepted.put("path", destination.getAbsolutePath());
+            respond(output, 201, accepted.toString());
+            updateNotification("اكتمل استقبال " + destination.getName());
+        } catch (Exception error) {
+            if (partial != null && partial.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                partial.delete();
+            }
+            try {
+                OutputStream output = socket.getOutputStream();
+                respond(output, error instanceof SecurityException ? 403
+                        : error instanceof IllegalArgumentException ? 400 : 500,
+                        error(safeMessage(error)));
+            } catch (Exception ignored) { }
+        }
+    }
+
+    private JSONObject health() throws Exception {
+        File root = receiverRoot();
+        JSONObject payload = new JSONObject();
+        payload.put("ok", true);
+        payload.put("service", "CN PlayHub Private Game Receiver");
+        payload.put("protocol", 1);
+        payload.put("package", getPackageName());
+        payload.put("root", root.getAbsolutePath());
+        payload.put("port", PORT);
+        payload.put("storage_ready", root.isDirectory() && root.canWrite());
+        return payload;
+    }
+
+    private File receiverRoot() throws Exception {
+        ApplicationInfo info = getPackageManager().getApplicationInfo(
+                getPackageName(), ApplicationInfo.GET_META_DATA
+        );
+        String configured = info.metaData == null ? null
+                : info.metaData.getString(META_ROOT);
+        if (configured == null || configured.trim().isEmpty()
+                || configured.startsWith("/") || configured.contains("\\")
+                || configured.contains("..")) {
+            throw new SecurityException("Private receiver root is not configured safely");
+        }
+        File root = new File(getFilesDir(), configured).getCanonicalFile();
+        String base = getFilesDir().getCanonicalPath() + File.separator;
+        if (!root.getPath().startsWith(base) || root.getPath().equals(getFilesDir().getCanonicalPath())) {
+            throw new SecurityException("Private receiver root escaped app storage");
+        }
+        if (!root.exists() && !root.mkdirs()) {
+            throw new IOException("Cannot create private receiver root");
+        }
+        if (!root.isDirectory()) throw new IOException("Private receiver root is not a directory");
+        return root;
+    }
+
+    private File resolveDestination(String value) {
+        try {
+            String normalized = value.replace('\\', '/');
+            if (normalized.startsWith("/") || normalized.indexOf('\0') >= 0) return null;
+            File root = receiverRoot();
+            File destination = new File(root, normalized).getCanonicalFile();
+            String prefix = root.getCanonicalPath() + File.separator;
+            if (!destination.getPath().startsWith(prefix)) return null;
+            String[] segments = normalized.split("/");
+            for (String part : segments) {
+                if (part.isEmpty() || ".".equals(part) || "..".equals(part)
+                        || part.indexOf(':') >= 0) return null;
+            }
+            return destination;
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    private boolean authorised(String supplied) {
+        if (supplied == null) return false;
+        byte[] expected = sessionToken.getBytes(StandardCharsets.UTF_8);
+        byte[] actual = supplied.getBytes(StandardCharsets.UTF_8);
+        return expected.length >= 24 && MessageDigest.isEqual(expected, actual);
+    }
+
+    private static Map<String, String> parseQuery(String target) throws Exception {
+        Map<String, String> values = new HashMap<>();
+        int mark = target.indexOf('?');
+        if (mark < 0 || mark + 1 >= target.length()) return values;
+        for (String pair : target.substring(mark + 1).split("&")) {
+            int equals = pair.indexOf('=');
+            String key = URLDecoder.decode(equals < 0 ? pair : pair.substring(0, equals), "UTF-8");
+            String value = URLDecoder.decode(equals < 0 ? "" : pair.substring(equals + 1), "UTF-8");
+            values.put(key, value);
+        }
+        return values;
+    }
+
+    private static Map<String, String> readHeaders(InputStream input) throws IOException {
+        Map<String, String> headers = new HashMap<>();
+        for (int count = 0; count < 100; count++) {
+            String line = readLine(input);
+            if (line == null || line.isEmpty()) break;
+            int colon = line.indexOf(':');
+            if (colon <= 0) continue;
+            headers.put(line.substring(0, colon).trim().toLowerCase(Locale.ROOT),
+                    line.substring(colon + 1).trim());
+        }
+        return headers;
+    }
+
+    private static String readLine(InputStream input) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        int value;
+        boolean carriage = false;
+        while ((value = input.read()) != -1) {
+            if (value == '\n') break;
+            if (value != '\r') bytes.write(value);
+            if (bytes.size() > 16384) throw new IOException("HTTP header line too long");
+            carriage = value == '\r';
+        }
+        if (value == -1 && bytes.size() == 0 && !carriage) return null;
+        return new String(bytes.toByteArray(), StandardCharsets.US_ASCII).trim();
+    }
+
+    private static long parseLength(String value) {
+        if (value == null) return -1L;
+        try {
+            long parsed = Long.parseLong(value.trim());
+            return parsed < 0 ? -1L : parsed;
+        } catch (NumberFormatException invalid) {
+            return -1L;
+        }
+    }
+
+    private static long copyExactly(InputStream input, OutputStream output, long length)
+            throws IOException {
+        byte[] buffer = new byte[1024 * 1024];
+        long remaining = length;
+        while (remaining > 0) {
+            int count = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+            if (count < 0) throw new IOException("Connection closed before file was complete");
+            if (count == 0) continue;
+            output.write(buffer, 0, count);
+            remaining -= count;
+        }
+        return length;
+    }
+
+    private static void drainExactly(InputStream input, long length) throws IOException {
+        byte[] buffer = new byte[64 * 1024];
+        long remaining = length;
+        while (remaining > 0) {
+            int count = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+            if (count < 0) throw new IOException("Connection closed while skipping existing file");
+            if (count == 0) continue;
+            remaining -= count;
+        }
+    }
+
+    private static void respond(OutputStream output, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        String reason = status == 200 ? "OK" : status == 201 ? "Created"
+                : status == 400 ? "Bad Request" : status == 403 ? "Forbidden"
+                : status == 404 ? "Not Found" : status == 413 ? "Payload Too Large"
+                : status == 501 ? "Not Implemented" : status == 507 ? "Insufficient Storage"
+                : "Internal Server Error";
+        String headers = "HTTP/1.1 " + status + " " + reason + "\r\n"
+                + "Content-Type: application/json; charset=utf-8\r\n"
+                + "Content-Length: " + bytes.length + "\r\n"
+                + "Connection: close\r\n\r\n";
+        output.write(headers.getBytes(StandardCharsets.US_ASCII));
+        output.write(bytes);
+        output.flush();
+    }
+
+    private static String error(String message) {
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("ok", false);
+            payload.put("error", message == null ? "Unknown error" : message);
+        } catch (Exception ignored) { }
+        return payload.toString();
+    }
+
+    private static String safeMessage(Throwable error) {
+        String value = error == null ? "" : error.getMessage();
+        return value == null || value.trim().isEmpty()
+                ? (error == null ? "Unknown error" : error.getClass().getSimpleName())
+                : value;
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null) return;
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID, "Private game file transfer",
+                NotificationManager.IMPORTANCE_LOW
+        );
+        channel.setDescription("File transfer directly into protected game storage");
+        manager.createNotificationChannel(channel);
+    }
+
+    private Notification notification(String detail) {
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+        builder.setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("CN PlayHub")
+                .setContentText(detail)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true);
+        return builder.build();
+    }
+
+    private void updateNotification(String detail) {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) {
+            manager.notify(NOTIFICATION_ID, notification(detail));
+        }
+    }
+
+    private void acquireWakeLock() {
+        try {
+            PowerManager manager = (PowerManager) getSystemService(POWER_SERVICE);
+            if (manager == null) return;
+            PowerManager.WakeLock lock = manager.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    getPackageName() + ":CNPHPrivateGameTransfer"
+            );
+            lock.acquire(8L * 60L * 60L * 1000L);
+            wakeLock = lock;
+        } catch (RuntimeException ignored) { }
+    }
+
+    private synchronized void stopReceiver() {
+        running = false;
+        ServerSocket local = serverSocket;
+        serverSocket = null;
+        if (local != null) {
+            try { local.close(); } catch (IOException ignored) { }
+        }
+        sessionToken = "";
+        PowerManager.WakeLock lock = wakeLock;
+        wakeLock = null;
+        if (lock != null && lock.isHeld()) {
+            try { lock.release(); } catch (RuntimeException ignored) { }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
+    }
+}
