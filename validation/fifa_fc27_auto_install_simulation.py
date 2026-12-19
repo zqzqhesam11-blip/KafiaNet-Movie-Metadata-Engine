@@ -26,6 +26,7 @@ from engine.fifa_fc27_auto_install import (
     FifaFc27TreeStats,
     _dex_method_index,
     _dex_uses_files_dir,
+    _is_dex_root_patched,
     _ensure_fifa_private_receiver_manifest,
     _fifa_files_dir_instruction,
     _tree_summary_matches,
@@ -239,6 +240,21 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertEqual(
                 service.attrib.get("{" + android_ns + "}foregroundServiceType"), "dataSync"
             )
+
+    def test_installed_apk_verification_requires_receiver_dex_with_valid_magic(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            apk = Path(temporary) / "patched.apk"
+            with zipfile.ZipFile(apk, "w") as archive:
+                archive.writestr("classes.dex", patch_fifa_fc27_dex(_make_test_dex()))
+                archive.writestr("classes2.dex", b"dex\\nsecondary")
+                archive.writestr("classes3.dex", b"dex\\nreceiver")
+            self.assertTrue(_is_dex_root_patched(apk))
+
+            bad_apk = Path(temporary) / "bad-receiver.apk"
+            with zipfile.ZipFile(bad_apk, "w") as archive:
+                archive.writestr("classes.dex", patch_fifa_fc27_dex(_make_test_dex()))
+                archive.writestr("classes3.dex", b"not-a-dex")
+            self.assertFalse(_is_dex_root_patched(bad_apk))
 
     def test_fifa_final_layout_is_internal_and_not_external_android_data(self):
         self.assertEqual(
