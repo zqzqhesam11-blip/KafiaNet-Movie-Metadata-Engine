@@ -66,6 +66,10 @@ def _make_fc27_source(root: Path) -> Path:
 
 class FifaFc27AutoInstallSimulation(unittest.TestCase):
     def test_dex_patch_changes_only_external_storage_root_call(self):
+        self.assertEqual(
+            FIFA_FC27_APK_NEW_INSTRUCTION,
+            bytes.fromhex("6e 20 82 01 08 00"),
+        )
         original = _make_test_dex()
         patched = patch_fifa_fc27_dex(original)
         offset = FIFA_FC27_APK_PATCH_OFFSET

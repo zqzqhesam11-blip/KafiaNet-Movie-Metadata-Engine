@@ -48,7 +48,7 @@ FIFA_FC27_MIN_ANDROID_API = 19
 FIFA_FC27_REQUIRED_FREE_MARGIN = 1024 * 1024 * 1024
 FIFA_FC27_APK_PATCH_OFFSET = 0x38304A
 FIFA_FC27_APK_OLD_INSTRUCTION = bytes.fromhex("71 00 b2 03 00 00")
-FIFA_FC27_APK_NEW_INSTRUCTION = bytes.fromhex("6e 20 82 01 28 00")
+FIFA_FC27_APK_NEW_INSTRUCTION = bytes.fromhex("6e 20 82 01 08 00")  # {context=v8, null=v0}
 FIFA_FC27_TEST_CERT_SHA256 = "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc"
 FIFA_FC27_TEST_KEY_URL = (
     "https://android.googlesource.com/platform/build/+/refs/heads/main/"
