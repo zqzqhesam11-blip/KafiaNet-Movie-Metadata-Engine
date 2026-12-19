@@ -2876,6 +2876,35 @@ def test_versioned_games_discover_select_and_route_exact_folders():
         controller._app_data_dir = root / "settings"
         controller._settings_file = controller._app_data_dir / "settings.json"
         controller._save_settings = lambda: app_qml.AppController._save_settings(controller)
+
+        # Grand Theft Auto now resolves the official data/OBB roots from the
+        # installed package manager identity. Simulate an installed GTA SA
+        # package on this fake device instead of letting the test depend on a
+        # real ADB-connected phone in GitHub Actions.
+        package_queries = []
+
+        def simulated_adb_package_query(arguments, timeout=25):
+            arguments = list(arguments)
+            package_queries.append((arguments, timeout))
+            if arguments[-3:] == ["pm", "path", "com.example.gtasa"]:
+                return SimpleNamespace(
+                    stdout="package:/data/app/com.example.gtasa/base.apk\\n",
+                    stderr="",
+                )
+            if arguments[-3:] == ["dumpsys", "package", "com.example.gtasa"]:
+                return SimpleNamespace(
+                    stdout=(
+                        "versionName=2.10\\n"
+                        "dataDir=/data/user/0/com.example.gtasa\\n"
+                    ),
+                    stderr="",
+                )
+            raise AssertionError(
+                "Unexpected package identity query in simulation: "
+                + repr(arguments)
+            )
+
+        controller.adb_engine._run = simulated_adb_package_query
         captured = []
         controller._start_operation = lambda operation: captured.append(dict(operation))
 
