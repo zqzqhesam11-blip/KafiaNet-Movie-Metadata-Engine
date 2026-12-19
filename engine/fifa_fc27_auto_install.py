@@ -727,6 +727,7 @@ def _ensure_fifa_private_receiver_manifest(manifest_path: Path) -> None:
         for item in root.findall("uses-permission")
     }
     for permission in (
+        "android.permission.INTERNET",
         "android.permission.WAKE_LOCK",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
