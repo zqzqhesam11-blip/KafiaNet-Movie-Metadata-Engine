@@ -8,6 +8,11 @@ import unittest
 import zipfile
 import zlib
 from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from engine.fifa_fc27_auto_install import (
     FIFA_FC27_APK_NEW_INSTRUCTION,
