@@ -21,6 +21,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.request
 import zipfile
@@ -46,6 +47,7 @@ FIFA_FC27_DATA2_NAME = "com.ea.gp.fifaworld"
 FIFA_FC27_OBB_NAME = "com.ea.gp.fifaworld"
 FIFA_FC27_MIN_ANDROID_API = 19
 FIFA_FC27_REQUIRED_FREE_MARGIN = 1024 * 1024 * 1024
+_AOSP_TEST_KEY_LOCK = threading.Lock()
 FIFA_FC27_APK_PATCH_OFFSET = 0x38304A
 FIFA_FC27_APK_OLD_INSTRUCTION = bytes.fromhex("71 00 b2 03 00 00")
 FIFA_FC27_APK_NEW_INSTRUCTION = bytes.fromhex("6e 20 82 01 08 00")  # {context=v8, null=v0}
@@ -447,6 +449,12 @@ def _verify_apk_identity(apk: Path, tools: FifaFc27SdkTools) -> None:
 
 
 def _ensure_aosp_test_key(tools: FifaFc27SdkTools) -> tuple[Path, Path]:
+    """Serialize the shared signing-key cache across concurrent phone installs."""
+    with _AOSP_TEST_KEY_LOCK:
+        return _ensure_aosp_test_key_serialized(tools)
+
+
+def _ensure_aosp_test_key_serialized(tools: FifaFc27SdkTools) -> tuple[Path, Path]:
     """Cache the public AOSP test key locally; accept it only by certificate pin."""
     local_app_data = Path(
         os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
@@ -658,7 +666,22 @@ def patch_fifa_fc27_apk(
         ):
             raise ValueError("لم يتم تأكيد تعديل جذر التخزين داخل classes.dex.")
 
-        shutil.copy2(signed_apk, output_apk)
+        # Publish the signed APK atomically. Concurrent installs to different
+        # phones may build the same source at the same time; never expose a
+        # half-copied output APK to another worker.
+        temporary_output = output_apk.with_name(
+            output_apk.name + "." + secrets.token_hex(8) + ".tmp"
+        )
+        try:
+            shutil.copy2(signed_apk, temporary_output)
+            _verify_apk_identity(temporary_output, tools)
+            _verify_apk_signature(temporary_output, tools)
+            temporary_output.replace(output_apk)
+        finally:
+            try:
+                temporary_output.unlink()
+            except FileNotFoundError:
+                pass
 
     _verify_apk_identity(output_apk, tools)
     _verify_apk_signature(output_apk, tools)
