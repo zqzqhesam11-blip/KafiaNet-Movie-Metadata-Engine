@@ -470,22 +470,52 @@ def _find_java_home() -> Path:
 
 
 def _find_android_sdk_tools() -> FifaFc27SdkTools:
+    """Prefer the verified Android/Apktool/JRE bundle shipped with CN PlayHub."""
+    executable_dir = Path(sys.executable).resolve().parent
+    module_root = Path(__file__).resolve().parent.parent
+    support_roots = [
+        module_root / "android_support",
+        module_root / "build" / "android_support",
+        executable_dir / "_internal" / "android_support",
+        executable_dir / "android_support",
+    ]
+
+    support = next(
+        (
+            item for item in support_roots
+            if (item / "private_game_receiver" / "classes.dex").is_file()
+            and (item / "red_dead_turnip" / "tools" / "apktool_3.0.3.jar").is_file()
+            and (item / "red_dead_turnip" / "tools" / "jre" / "bin" / "java.exe").is_file()
+        ),
+        None,
+    )
+    if support is None:
+        raise FileNotFoundError(
+            "حزمة بناء استقبال الألعاب الخاصة ناقصة؛ يلزم classes.dex وApktool 3.0.3 وJRE المرفق."
+        )
+
+    tools_root = support / "red_dead_turnip" / "tools"
+    bundled_build_tools = tools_root / "android-build-tools"
+    roots: list[tuple[Path, Path]] = []
+    if bundled_build_tools.is_dir():
+        roots.append((support, bundled_build_tools))
+
     local_app_data = Path(
         os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
     )
-    roots: list[Path] = []
+    sdk_roots: list[Path] = []
     for variable in ("ANDROID_SDK_ROOT", "ANDROID_HOME"):
         value = os.environ.get(variable)
         if value:
-            roots.append(Path(value))
-    roots.append(local_app_data / "Android" / "Sdk")
+            sdk_roots.append(Path(value))
+    sdk_roots.append(local_app_data / "Android" / "Sdk")
 
     def version_key(path: Path) -> tuple[int, ...]:
         values = re.findall(r"\d+", path.name)
         return tuple(int(value) for value in values) if values else (0,)
 
-    for root in dict.fromkeys(roots):
-        build_tools = root / "build-tools"
+    for sdk_root in dict.fromkeys(sdk_roots):
+        build_tools = sdk_root / "build-tools"
         if not build_tools.is_dir():
             continue
         versions = sorted(
@@ -493,22 +523,26 @@ def _find_android_sdk_tools() -> FifaFc27SdkTools:
             key=version_key,
             reverse=True,
         )
-        for version in versions:
-            aapt = version / "aapt.exe"
-            zipalign = version / "zipalign.exe"
-            apksigner = version / "apksigner.bat"
-            if aapt.is_file() and zipalign.is_file() and apksigner.is_file():
-                java_home = _find_java_home()
-                return FifaFc27SdkTools(
-                    sdk_root=str(root),
-                    build_tools=str(version),
-                    aapt=str(aapt),
-                    zipalign=str(zipalign),
-                    apksigner=str(apksigner),
-                    java_home=str(java_home),
-                )
+        roots.extend((sdk_root, item) for item in versions)
+
+    for sdk_root, version in roots:
+        aapt = version / "aapt.exe"
+        zipalign = version / "zipalign.exe"
+        apksigner = version / "apksigner.bat"
+        if aapt.is_file() and zipalign.is_file() and apksigner.is_file():
+            java_home = tools_root / "jre"
+            return FifaFc27SdkTools(
+                sdk_root=str(sdk_root),
+                build_tools=str(version),
+                aapt=str(aapt),
+                zipalign=str(zipalign),
+                apksigner=str(apksigner),
+                java_home=str(java_home),
+                apktool_jar=str(tools_root / "apktool_3.0.3.jar"),
+                receiver_dex=str(support / "private_game_receiver" / "classes.dex"),
+            )
     raise FileNotFoundError(
-        "أدوات Android SDK غير مكتملة؛ يلزم aapt وzipalign وapksigner من build-tools."
+        "أدوات Android Build Tools غير مكتملة؛ يلزم aapt وzipalign وapksigner المرفقة أو في SDK."
     )
 
 
