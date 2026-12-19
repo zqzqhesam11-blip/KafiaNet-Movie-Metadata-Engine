@@ -59,6 +59,7 @@ class PrivateGameTransferSession:
         self.token = secrets.token_urlsafe(36)
         self.host_port: int | None = None
         self.started = False
+        self.control_started = False
 
     def _check_cancelled(self) -> None:
         event = getattr(self.engine, "_cancel_event", None)
@@ -80,6 +81,7 @@ class PrivateGameTransferSession:
                 "تعذر تشغيل مستقبل النقل المدمج في "
                 + self.package_id + ": " + (output or "Android لم يؤكد فتح مكوّن الاستقبال.")
             )
+        self.control_started = command == "start"
 
     def _forward(self) -> None:
         result = self.adb.run(
@@ -164,23 +166,26 @@ class PrivateGameTransferSession:
         if self.started and self.host_port is not None:
             return self._health()
         self._check_cancelled()
-        self._control_activity("start")
-        self._forward()
-        last_error: Exception | None = None
-        for _ in range(30):
-            self._check_cancelled()
-            try:
-                result = self._health()
-                self.started = True
-                return result
-            except (ConnectionError, PrivateGameTransferError) as exc:
-                last_error = exc
-                time.sleep(0.5)
-        self.close()
-        raise PrivateGameTransferError(
-            "لم يصبح مستقبل اللعبة جاهزًا على منفذ ADB Forward: "
-            + str(last_error or "timeout")
-        )
+        try:
+            self._control_activity("start")
+            self._forward()
+            last_error: Exception | None = None
+            for _ in range(30):
+                self._check_cancelled()
+                try:
+                    result = self._health()
+                    self.started = True
+                    return result
+                except (ConnectionError, PrivateGameTransferError) as exc:
+                    last_error = exc
+                    time.sleep(0.5)
+            raise PrivateGameTransferError(
+                "لم يصبح مستقبل اللعبة جاهزًا على منفذ ADB Forward: "
+                + str(last_error or "timeout")
+            )
+        except Exception:
+            self.close()
+            raise
 
     def _recover_connection(self) -> None:
         if self.host_port is not None:
@@ -436,11 +441,12 @@ class PrivateGameTransferSession:
             except Exception:
                 pass
             self.host_port = None
-        if self.started:
+        if self.control_started:
             try:
                 self._control_activity("stop")
             except Exception:
                 pass
+        self.control_started = False
         self.started = False
 
     def __enter__(self) -> "PrivateGameTransferSession":
