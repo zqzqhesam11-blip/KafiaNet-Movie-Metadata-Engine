@@ -167,7 +167,7 @@ public final class PrivateGameReceiverService extends Service {
 
             String route = target.split("\\?", 2)[0];
             if ("GET".equals(method) && "/health".equals(route)) {
-                respond(output, 200, health());
+                respond(output, 200, health().toString());
                 return;
             }
 
@@ -355,7 +355,7 @@ public final class PrivateGameReceiverService extends Service {
 
     private File receiverRoot() throws Exception {
         ApplicationInfo info = getPackageManager().getApplicationInfo(
-                getPackageName(), ApplicationInfo.GET_META_DATA
+                getPackageName(), PackageManager.GET_META_DATA
         );
         String configured = info.metaData == null ? null
                 : info.metaData.getString(META_ROOT);
@@ -494,9 +494,9 @@ public final class PrivateGameReceiverService extends Service {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         String reason = status == 200 ? "OK" : status == 201 ? "Created"
                 : status == 400 ? "Bad Request" : status == 403 ? "Forbidden"
-                : status == 404 ? "Not Found" : status == 413 ? "Payload Too Large"
-                : status == 501 ? "Not Implemented" : status == 507 ? "Insufficient Storage"
-                : "Internal Server Error";
+                : status == 404 ? "Not Found" : status == 409 ? "Conflict"
+                : status == 413 ? "Payload Too Large" : status == 501 ? "Not Implemented"
+                : status == 507 ? "Insufficient Storage" : "Internal Server Error";
         String headers = "HTTP/1.1 " + status + " " + reason + "\r\n"
                 + "Content-Type: application/json; charset=utf-8\r\n"
                 + "Content-Length: " + bytes.length + "\r\n"
