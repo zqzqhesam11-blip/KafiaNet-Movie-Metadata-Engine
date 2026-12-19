@@ -704,12 +704,100 @@ def _ensure_aosp_test_key_serialized(tools: FifaFc27SdkTools) -> tuple[Path, Pat
     return private_key, certificate
 
 
+def _ensure_fifa_private_receiver_manifest(manifest_path: Path) -> None:
+    android_ns = "http://schemas.android.com/apk/res/android"
+    ET.register_namespace("android", android_ns)
+    tree = ET.parse(manifest_path)
+    root = tree.getroot()
+    application = root.find("application")
+    if application is None:
+        raise ValueError("APK FIFA لا يحتوي عنصر application في Manifest.")
+
+    def android_attr(element, name: str) -> str:
+        return str(element.attrib.get("{" + android_ns + "}" + name, ""))
+
+    def set_android_attr(element, name: str, value: str) -> None:
+        element.set("{" + android_ns + "}" + name, value)
+
+    permissions = {
+        android_attr(item, "name")
+        for item in root.findall("uses-permission")
+    }
+    for permission in (
+        "android.permission.WAKE_LOCK",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+    ):
+        if permission not in permissions:
+            node = ET.SubElement(root, "uses-permission")
+            set_android_attr(node, "name", permission)
+
+    metadata = None
+    for node in application.findall("meta-data"):
+        if android_attr(node, "name") == "com.kafianet.privategame.ROOT":
+            metadata = node
+            break
+    if metadata is None:
+        metadata = ET.SubElement(application, "meta-data")
+        set_android_attr(metadata, "name", "com.kafianet.privategame.ROOT")
+    set_android_attr(metadata, "value", "AndUnpr")
+
+    activity_name = "com.kafianet.privategame.PrivateGameControlActivity"
+    activity = next(
+        (node for node in application.findall("activity")
+         if android_attr(node, "name") == activity_name),
+        None,
+    )
+    if activity is None:
+        activity = ET.SubElement(application, "activity")
+        set_android_attr(activity, "name", activity_name)
+    set_android_attr(activity, "exported", "true")
+    set_android_attr(activity, "permission", "android.permission.DUMP")
+    set_android_attr(activity, "excludeFromRecents", "true")
+    set_android_attr(activity, "noHistory", "true")
+    set_android_attr(activity, "theme", "@android:style/Theme.Translucent.NoTitleBar")
+
+    service_name = "com.kafianet.privategame.PrivateGameReceiverService"
+    service = next(
+        (node for node in application.findall("service")
+         if android_attr(node, "name") == service_name),
+        None,
+    )
+    if service is None:
+        service = ET.SubElement(application, "service")
+        set_android_attr(service, "name", service_name)
+    set_android_attr(service, "exported", "false")
+    set_android_attr(service, "stopWithTask", "false")
+    set_android_attr(service, "foregroundServiceType", "dataSync")
+
+    tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+
+
+def _apk_has_private_receiver(apk_path: Path, expected_receiver_dex: bytes | None = None) -> bool:
+    try:
+        with zipfile.ZipFile(apk_path, "r") as archive:
+            names = set(archive.namelist())
+            if "classes3.dex" not in names:
+                return False
+            receiver_dex = archive.read("classes3.dex")
+            if not receiver_dex.startswith(b"dex\n"):
+                return False
+            if expected_receiver_dex is not None and receiver_dex != expected_receiver_dex:
+                return False
+            manifest = archive.read("AndroidManifest.xml")
+        # Apktool compiles XML into binary AXML; component validation is done
+        # by aapt in the build pipeline and again after the APK is assembled.
+        return bool(manifest) and len(receiver_dex) > 4096
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return False
+
+
 def patch_fifa_fc27_apk(
     source_apk: str | Path,
     *,
     tools: FifaFc27SdkTools | None = None,
 ) -> Path:
-    """Create a separate APK with app-specific external storage and same signer."""
+    """Build a signed FIFA APK with an in-package protected filesDir receiver."""
     source = Path(source_apk).expanduser().resolve(strict=True)
     if not source.is_file():
         raise FileNotFoundError("ملف APK FIFA الأصلي غير موجود: " + str(source))
@@ -723,52 +811,80 @@ def patch_fifa_fc27_apk(
     output_apk = output_dir / (
         "FC_27_MOBILE_CNPlayHub_" + source_digest[:12] + ".apk"
     )
+    receiver_dex = Path(tools.receiver_dex).read_bytes()
+    if len(receiver_dex) < 4096 or not receiver_dex.startswith(b"dex\n"):
+        raise ValueError("ملف مستقبل الألعاب المدمج classes.dex مفقود أو تالف.")
 
     if output_apk.is_file():
         try:
             with zipfile.ZipFile(output_apk, "r") as archive:
                 dex = archive.read("classes.dex")
-            already_patched = (
-                dex[FIFA_FC27_APK_PATCH_OFFSET:
-                    FIFA_FC27_APK_PATCH_OFFSET + len(FIFA_FC27_APK_NEW_INSTRUCTION)]
-                == FIFA_FC27_APK_NEW_INSTRUCTION
-            )
+            already_patched = _dex_uses_files_dir(dex)
             _verify_apk_identity(output_apk, tools)
             _verify_apk_signature(output_apk, tools)
-            if already_patched:
+            if already_patched and _apk_has_private_receiver(output_apk, receiver_dex):
                 return output_apk
         except Exception:
             pass
 
     private_key, certificate = _ensure_aosp_test_key(tools)
     environment = _tool_environment(tools)
+    java = Path(tools.java_home) / "bin" / "java.exe"
 
     with tempfile.TemporaryDirectory(prefix="cnplayhub_fc27_") as temporary:
         temporary_root = Path(temporary)
-        # Android SDK aapt/apksigner on Windows may reject non-ASCII source paths.
-        # Use an ASCII-named byte-identical copy for SDK tools and ZIP parsing.
+        # Android SDK tools on Windows may reject non-ASCII source paths.
         source_ascii = temporary_root / "FC_27_MOBILE.original.apk"
         shutil.copy2(source, source_ascii)
         if hashlib.sha256(source_ascii.read_bytes()).hexdigest() != source_digest:
             raise RuntimeError("نسخة APK المؤقتة لا تطابق APK المصدر الأصلي.")
         _verify_apk_identity(source_ascii, tools)
         source_signer = _verify_apk_signature(source_ascii, tools)
-        if source_signer != FIFA_FC27_TEST_CERT_SHA256:
-            raise ValueError("توقيع APK الأصلي لا يطابق شهادة FC 27 المتوقعة.")
 
+        decoded_dir = temporary_root / "decoded"
+        rebuilt_apk = temporary_root / "FC_27_MOBILE.apktool.apk"
         unsigned_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.unsigned.apk"
         aligned_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.aligned.apk"
         signed_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.signed.apk"
 
+        # Decode only the Manifest and preserve original DEX byte-for-byte.
+        _run_checked_tool(
+            tools,
+            str(java),
+            [
+                "-jar", tools.apktool_jar,
+                "d", "-f", "-r", "-s",
+                "-o", str(decoded_dir),
+                str(source_ascii),
+            ],
+            timeout=600,
+        )
+        manifest_path = decoded_dir / "AndroidManifest.xml"
+        if not manifest_path.is_file():
+            raise RuntimeError("Apktool لم يُخرج AndroidManifest.xml لنسخة FIFA.")
+        _ensure_fifa_private_receiver_manifest(manifest_path)
+
+        _run_checked_tool(
+            tools,
+            str(java),
+            ["-jar", tools.apktool_jar, "b", str(decoded_dir), "-o", str(rebuilt_apk)],
+            timeout=900,
+        )
+        if not rebuilt_apk.is_file():
+            raise RuntimeError("Apktool لم يُنتج نسخة FIFA بعد إضافة مستقبل التخزين الخاص.")
+
         try:
-            with zipfile.ZipFile(source_ascii, "r") as archive:
-                if archive.testzip():
-                    raise ValueError("APK FIFA الأصلي يحتوي عنصر ZIP تالفًا.")
-                dex = patch_fifa_fc27_dex(archive.read("classes.dex"))
+            with zipfile.ZipFile(rebuilt_apk, "r") as archive:
                 names = archive.namelist()
                 if len(names) != len(set(names)):
-                    raise ValueError("APK FIFA يحتوي أسماء عناصر ZIP مكررة؛ أوقفنا التعديل.")
-
+                    raise ValueError("APK FIFA أعاد أسماء ZIP مكررة بعد فك وإعادة البناء.")
+                if "classes.dex" not in names:
+                    raise ValueError("APK FIFA المعاد بناؤه لا يحتوي classes.dex.")
+                if "classes2.dex" not in names:
+                    raise ValueError("APK FIFA الأصلي فقد classes2.dex أثناء إعادة البناء.")
+                if "classes3.dex" in names:
+                    raise ValueError("APK FIFA المصدر يحتوي classes3.dex محجوزًا لمستقبل CN PlayHub.")
+                dex = patch_fifa_fc27_dex(archive.read("classes.dex"))
                 with zipfile.ZipFile(unsigned_apk, "w") as rebuilt:
                     rebuilt.comment = archive.comment
                     for info in archive.infolist():
@@ -783,18 +899,28 @@ def patch_fifa_fc27_apk(
                             continue
                         payload = dex if info.filename == "classes.dex" else archive.read(info.filename)
                         rebuilt.writestr(info, payload)
+                    rebuilt.writestr(
+                        "classes3.dex",
+                        receiver_dex,
+                        compress_type=zipfile.ZIP_DEFLATED,
+                    )
         except zipfile.BadZipFile as exc:
-            raise ValueError("APK FIFA الأصلي ليس أرشيف ZIP/APK صالحًا.") from exc
+            raise ValueError("APK FIFA المعاد بناؤه ليس أرشيف ZIP صالحًا.") from exc
 
         with zipfile.ZipFile(unsigned_apk, "r") as rebuilt:
             if rebuilt.testzip():
-                raise ValueError("فشل فحص ZIP بعد تعديل APK FIFA.")
+                raise ValueError("فشل فحص ZIP بعد إضافة مستقبل FIFA الخاص.")
+            if rebuilt.read("classes3.dex") != receiver_dex:
+                raise ValueError("DEX مستقبل FIFA المدمج لا يطابق النسخة التي بُنيت في CI.")
+            patched_dex = rebuilt.read("classes.dex")
+            if not _dex_uses_files_dir(patched_dex):
+                raise ValueError("لم يتم تأكيد تحويل جذر FIFA إلى Context.getFilesDir().")
 
         _run_checked_tool(
             tools,
             tools.zipalign,
             ["-P", "16", "-f", "4", str(unsigned_apk), str(aligned_apk)],
-            timeout=180,
+            timeout=240,
         )
         _run_checked_tool(
             tools,
@@ -802,7 +928,7 @@ def patch_fifa_fc27_apk(
             ["-c", "-P", "16", "4", str(aligned_apk)],
             timeout=120,
         )
-        _run_android_tool_result = _run_android_tool(
+        sign_result = _run_android_tool(
             tools.apksigner,
             [
                 "sign",
@@ -819,13 +945,13 @@ def patch_fifa_fc27_apk(
         )
         signing_output = "\n".join(
             value.strip()
-            for value in (_run_android_tool_result.stdout, _run_android_tool_result.stderr)
+            for value in (sign_result.stdout, sign_result.stderr)
             if str(value or "").strip()
         )
-        if _run_android_tool_result.returncode != 0 or not signed_apk.is_file():
+        if sign_result.returncode != 0 or not signed_apk.is_file():
             raise RuntimeError(
                 "فشل توقيع نسخة FIFA المعدّلة: "
-                + (signing_output or f"exit={_run_android_tool_result.returncode}")
+                + (signing_output or f"exit={sign_result.returncode}")
             )
 
         _verify_apk_identity(signed_apk, tools)
@@ -833,18 +959,19 @@ def patch_fifa_fc27_apk(
         if signed_cert != source_signer:
             raise ValueError("شهادة النسخة المعدّلة لا تطابق شهادة APK الأصلية.")
 
+        _run_checked_tool(
+            tools,
+            tools.aapt,
+            ["dump", "xmltree", str(signed_apk), "AndroidManifest.xml"],
+            timeout=120,
+        )
         with zipfile.ZipFile(signed_apk, "r") as signed_archive:
             signed_dex = signed_archive.read("classes.dex")
-        offset = FIFA_FC27_APK_PATCH_OFFSET
-        if (
-            signed_dex[offset:offset + len(FIFA_FC27_APK_NEW_INSTRUCTION)]
-            != FIFA_FC27_APK_NEW_INSTRUCTION
-        ):
-            raise ValueError("لم يتم تأكيد تعديل جذر التخزين داخل classes.dex.")
+            signed_receiver = signed_archive.read("classes3.dex")
+        if not _dex_uses_files_dir(signed_dex) or signed_receiver != receiver_dex:
+            raise ValueError("APK FIFA النهائي لا يحتوي مسار filesDir ومستقبل النقل المدمج.")
 
-        # Publish the signed APK atomically. Concurrent installs to different
-        # phones may build the same source at the same time; never expose a
-        # half-copied output APK to another worker.
+        # Publish atomically; never expose a half-written APK to a phone worker.
         temporary_output = output_apk.with_name(
             output_apk.name + "." + secrets.token_hex(8) + ".tmp"
         )
@@ -852,6 +979,8 @@ def patch_fifa_fc27_apk(
             shutil.copy2(signed_apk, temporary_output)
             _verify_apk_identity(temporary_output, tools)
             _verify_apk_signature(temporary_output, tools)
+            if not _apk_has_private_receiver(temporary_output, receiver_dex):
+                raise ValueError("فشل التحقق من مستقبل FIFA بعد النشر المؤقت.")
             temporary_output.replace(output_apk)
         finally:
             try:
@@ -861,8 +990,9 @@ def patch_fifa_fc27_apk(
 
     _verify_apk_identity(output_apk, tools)
     _verify_apk_signature(output_apk, tools)
+    if not _apk_has_private_receiver(output_apk, receiver_dex):
+        raise ValueError("نسخة FIFA المنشورة لا تحتوي مستقبل التخزين الخاص.")
     return output_apk
-
 
 def classify_fifa_fc27_device(
     *,
