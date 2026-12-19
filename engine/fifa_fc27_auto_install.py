@@ -397,8 +397,7 @@ def _run_checked_tool(
         if str(value or "").strip()
     )
     if result.returncode != 0:
-        raise RuntimeError(            f"فشل Android SDK tool ({Path(executable).name}): "
-            + (output or f"exit={result.returncode}")
+        raise RuntimeError(            f"فشل Android SDK tool ({Path(executable).name}): "            + (output or f"exit={result.returncode}")
         )    return output
 
 
@@ -531,11 +530,6 @@ def patch_fifa_fc27_apk(
     if not source.is_file():
         raise FileNotFoundError("ملف APK FIFA الأصلي غير موجود: " + str(source))
     tools = tools or _find_android_sdk_tools()
-    _verify_apk_identity(source, tools)
-    source_signer = _verify_apk_signature(source, tools)
-    if source_signer != FIFA_FC27_TEST_CERT_SHA256:
-        raise ValueError("توقيع APK الأصلي لا يطابق شهادة FC 27 المتوقعة.")
-
     source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
     local_app_data = Path(
         os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
@@ -567,12 +561,23 @@ def patch_fifa_fc27_apk(
 
     with tempfile.TemporaryDirectory(prefix="cnplayhub_fc27_") as temporary:
         temporary_root = Path(temporary)
+        # Android SDK aapt/apksigner on Windows may reject non-ASCII source paths.
+        # Use an ASCII-named byte-identical copy for SDK tools and ZIP parsing.
+        source_ascii = temporary_root / "FC_27_MOBILE.original.apk"
+        shutil.copy2(source, source_ascii)
+        if hashlib.sha256(source_ascii.read_bytes()).hexdigest() != source_digest:
+            raise RuntimeError("نسخة APK المؤقتة لا تطابق APK المصدر الأصلي.")
+        _verify_apk_identity(source_ascii, tools)
+        source_signer = _verify_apk_signature(source_ascii, tools)
+        if source_signer != FIFA_FC27_TEST_CERT_SHA256:
+            raise ValueError("توقيع APK الأصلي لا يطابق شهادة FC 27 المتوقعة.")
+
         unsigned_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.unsigned.apk"
         aligned_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.aligned.apk"
         signed_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.signed.apk"
 
         try:
-            with zipfile.ZipFile(source, "r") as archive:
+            with zipfile.ZipFile(source_ascii, "r") as archive:
                 if archive.testzip():
                     raise ValueError("APK FIFA الأصلي يحتوي عنصر ZIP تالفًا.")
                 dex = patch_fifa_fc27_dex(archive.read("classes.dex"))
@@ -797,8 +802,7 @@ def _is_dex_root_patched(apk_path: Path) -> bool:
     )
 
 def _ensure_fifa_apk_installed(
-    adb: _SafeGtaIvAdb,    engine: Any,
-    patched_apk: Path,
+    adb: _SafeGtaIvAdb,    engine: Any,    patched_apk: Path,
     tools: FifaFc27SdkTools,
 ) -> None:
     package = _package_status(adb)
