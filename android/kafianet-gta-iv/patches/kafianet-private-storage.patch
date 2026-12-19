@@ -22,7 +22,7 @@ index edf46fc..db845dc 100644
  
          ndk {
              abiFilters += listOf("arm64-v8a")
-@@ -57,7 +57,7 @@
+@@ -57,4 +57,4 @@
          release {
              isMinifyEnabled = false
 -            signingConfig   = signingConfigs.getByName("debug")
@@ -186,7 +186,7 @@ index e72269d..62292a5 100644
          card.addView(mInstallBody, matchWrap(0));
          return card;
      }
-@@ -632,10 +678,16 @@ public class LauncherActivity extends Activity {
+@@ -632,10 +678,15 @@ public class LauncherActivity extends Activity {
          mPlay.setAlpha(mInstalled && !running ? 1f : 0.5f);
      }
  
@@ -244,7 +244,7 @@ index a05ae52..fa91aca 100644
          mDataRoot = dataRoot;
          File resources = new File(getFilesDir(), RESOURCES);
          try {
-@@ -297,7 +296,9 @@ public class LibertyActivity extends SDLActivity {
+@@ -297,7 +296,8 @@ public class LibertyActivity extends SDLActivity {
              arguments.add("--diagnostics=true");
              arguments.add("--diagnostics_categories=logging");
          }
