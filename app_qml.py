@@ -342,6 +342,13 @@ from engine.adb_engine import ADBEngine
 from engine.red_dead_shizuku_install import prepare_red_dead_shizuku_bridge, run_red_dead_shizuku_install
 from engine.red_dead_turnip_profile import RED_DEAD_PACKAGE
 from engine.gta_iv_auto_install import resolve_gta_iv_sources, run_gta_iv_private_install
+from engine.fifa_fc27_auto_install import (
+    FIFA_FC27_GAME_NAME,
+    FIFA_FC27_FINAL_ROOT,
+    FifaFc27Sources,
+    resolve_fifa_fc27_sources,
+    run_fifa_fc27_private_install,
+)
 from engine.efootball_saf_engine import EFootballSAFEngine
 from engine.path_manager import PathManager
 from engine.game_config import (
@@ -385,6 +392,7 @@ ADB_PACKAGE_IDS = {
     "PUBG Mobile Flash": "com.tencent.igfit",
     "Call of Duty Mobile": "com.activision.callofduty.shooter",
     "GTA IV": "com.kafianet.libertyrecomp",
+    FIFA_FC27_GAME_NAME: "com.ea.gp.fifaworld1",
 }
 
 ADB_GAME_DESTINATIONS = {
@@ -395,6 +403,7 @@ ADB_GAME_DESTINATIONS = {
     "PUBG Mobile": "/sdcard/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/",
     "PUBG Mobile Flash": "/storage/emulated/0/Android/data/com.tencent.igfit/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved",
     "Call of Duty Mobile": "/sdcard/Android/data/com.activision.callofduty.shooter/",
+    FIFA_FC27_GAME_NAME: FIFA_FC27_FINAL_ROOT + "/",
 }
 
 # ????? ?????? ??????? ??? ?????? ???? Python ??? ?? ?????
@@ -1997,8 +2006,7 @@ class AppController(QObject):
 
                 if item_index == 1:
                     transfer_id = secrets.token_hex(16)
-                def wait_for_receiver_reconnect(connection_error):
-                    if cancel_event.is_set():
+                def wait_for_receiver_reconnect(connection_error):                    if cancel_event.is_set():
                         raise WifiReceiverTransferCancelled(
                             "تم إلغاء الإرسال أثناء انتظار عودة الهاتف."
                         ) from connection_error
@@ -3808,6 +3816,67 @@ class AppController(QObject):
         self.messageChanged.emit(message)
 
 
+
+    @staticmethod
+    def _is_fifa_fc27_install(operation):
+        name = str((operation or {}).get("game") or "").strip().casefold()
+        compact = re.sub(r"[\W_]+", "", name)
+        return compact == "fifa16modfc27v22"
+
+    def _install_fifa_fc27_from_pc_source(self, game_name, target_devices):
+        """Queue one source-validated private-storage FIFA install per selected phone."""
+        try:
+            config = get_game(FIFA_FC27_GAME_NAME) or {}
+            configured_source = str(config.get("source") or "").strip()
+            if not configured_source:
+                raise ValueError("مسار مصدر FIFA FC 27 غير مضبوط في games.json.")
+            source_root = Path(configured_source).expanduser()
+            if not source_root.is_absolute():
+                source_root = Path(self.source_root) / source_root
+            sources = resolve_fifa_fc27_sources(source_root)
+        except Exception as exc:
+            self.messageChanged.emit("تعذر تجهيز مصادر FIFA FC 27: " + str(exc))
+            return False
+
+        self.currentGame = FIFA_FC27_GAME_NAME
+        started = 0
+        for serial in target_devices:
+            existing = self._active_operations.get(serial)
+            if existing and not existing.get("completed", False):
+                self.messageChanged.emit(
+                    "الهاتف لديه عملية أخرى قيد التنفيذ: " + str(serial)
+                )
+                continue
+            info = self._device_info.get(serial, {})
+            self._start_operation({
+                "serial": serial,
+                "model": info.get("display_name") or info.get("name") or info.get("model") or serial,
+                "game": FIFA_FC27_GAME_NAME,
+                "game_version": "FC 27 V2.2 / 3.2.113645",
+                "kind": "install",
+                "install_type": "fifa_fc27_private",
+                "fifa_fc27_sources": sources,
+                "status": "جاري فحص مصدر FIFA قبل إرسال الملفات",
+                "percent": 0,
+                "operation": "تحديث APK ثم نقل DATA 1 وDATA 2 وOBB إلى مساحة التطبيق",
+                "speed": "--",
+                "eta": "--",
+                "error": "",
+                "completed": False,
+                "cancelled": False,
+                "history_recorded": False,
+                "source_label": self._source_label(),
+                "source_root": sources.source_root,
+            })
+            started += 1
+
+        if started:
+            self.messageChanged.emit(
+                f"بدأ تجهيز FIFA 16 MOD FC 27 V2.2 على {started} هاتف. "
+                "سيبقى APK الأصلي ومجلدات DATA وOBB الأصلية على الكمبيوتر دون تعديل."
+            )
+        return started > 0
+
     @staticmethod
     def _is_gta_iv_install(operation):
         name = str((operation or {}).get("game") or "").strip().casefold()
@@ -3862,6 +3931,48 @@ class AppController(QObject):
         except Exception as exc:
             operation["phase"] = "final"
             self._finished_for_device(serial, False, "تعذر بدء تثبيت GTA IV: " + str(exc))
+
+
+    def _start_fifa_fc27_private_install(self, serial, operation, engine):
+        """Run the FIFA APK patch, device preflight, staging, and guarded promotion."""
+        sources = operation.get("fifa_fc27_sources")
+        if not isinstance(sources, FifaFc27Sources):
+            operation["phase"] = "final"
+            self._finished_for_device(
+                serial, False,
+                "مصادر FIFA المرفقة بالعملية غير صالحة؛ لم يبدأ النقل."
+            )
+            return
+
+        operation.update({
+            "phase": "fifa_fc27_private_install",
+            "fifa_fc27_source_root": sources.source_root,
+        })
+        self._update_operation(
+            serial,
+            percent=0,
+            status="جاري فحص توافق الهاتف وتجهيز APK الخاص بـ FIFA",
+            operation_text="تحديث FIFA بنفس التوقيع ثم نقل DATA 1 وDATA 2 وOBB إلى AndUnpr الخاص بالتطبيق",
+            speed="--",
+            eta="--",
+            error="",
+        )
+        try:
+            threading.Thread(
+                target=run_fifa_fc27_private_install,
+                kwargs={
+                    "engine": engine,
+                    "device": serial,
+                    "sources": sources,
+                },
+                name="CNPlayHub-FIFA27-PrivateInstall-" + str(serial),
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            operation["phase"] = "final"
+            self._finished_for_device(
+                serial, False, "تعذر بدء تثبيت FIFA FC 27: " + str(exc)
+            )
 
     @staticmethod
     def _is_red_dead_install(operation):
@@ -3997,8 +4108,7 @@ class AppController(QObject):
                 if is_pull
                 else "نسخ ملفات جديدة إلى الفلاشة وتخطي الموجود"
                 if is_usb_target
-                else "نسخ فيلم أو حلقة إلى /sdcard/كافية نت/" + str(operation.get("game") or "")
-                if is_break_copy
+                else "نسخ فيلم أو حلقة إلى /sdcard/كافية نت/" + str(operation.get("game") or "")                if is_break_copy
                 else "نسخ ملفات اللعبة إلى الهاتف"
                 if is_efootball_saf
                 else "محاولة النسخ مباشرة إلى مجلد اللعبة"
@@ -4009,6 +4119,8 @@ class AppController(QObject):
 
         if is_install and self._is_gta_iv_install(operation):
             self._start_gta_iv_private_install(serial, operation, engine)
+        elif is_install and self._is_fifa_fc27_install(operation):
+            self._start_fifa_fc27_private_install(serial, operation, engine)
         elif is_install and self._is_red_dead_install(operation):
             self._start_red_dead_shizuku_install(serial, operation, engine)
         elif is_install:
@@ -5995,10 +6107,13 @@ class AppController(QObject):
             )
             return
 
+        if self._is_fifa_fc27_install({"game": game_name}):
+            self._install_fifa_fc27_from_pc_source(game_name, target_devices)
+            return
+
         # ==========================================
         # CHECK SOURCE
         # ==========================================
-
         selected_source_root = (
             build_usb_source_root()
             if game_name == "PUBG Mobile Flash"
@@ -6541,6 +6656,8 @@ class AppController(QObject):
         game_name = str(game_name or "")
         if game_name == "eFootball":
             return ""
+        if game_name == FIFA_FC27_GAME_NAME:
+            return FIFA_FC27_FINAL_ROOT + "/"
         if game_name in VERSIONED_GAME_NAMES:
             package_id = self._selected_game_package_id(game_name)
             return "/sdcard/Android/data/" + package_id + "/" if package_id else ""
@@ -7216,6 +7333,10 @@ class AppController(QObject):
 
         if self._is_gta_iv_install({"game": game_name}):
             self._install_gta_iv_from_pc_source(game_name, target_devices)
+            return
+
+        if self._is_fifa_fc27_install({"game": game_name}):
+            self._install_fifa_fc27_from_pc_source(game_name, target_devices)
             return
 
         selected_source_root = (

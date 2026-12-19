@@ -1,0 +1,1206 @@
+"""Safe CN PlayHub installer for FIFA 16 MOD FC 27 V2.2.
+
+The original APK is never modified. CN PlayHub creates a separate, re-signed
+APK that redirects Fastman92's external-storage root to the game's own
+Context.getExternalFilesDir(None), then stages the already-extracted DATA/OBB
+folders inside that same app-specific external directory and atomically moves
+the staged AndUnpr directory into place.
+
+No companion Android helper app is installed. The only package installed or
+updated on the phone is com.ea.gp.fifaworld1 itself.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import base64
+import hashlib
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.request
+import zipfile
+import struct
+import zlib
+from typing import Any
+
+from engine.gta_iv_auto_install import (
+    _SafeGtaIvAdb,
+    _require_ok,
+    _result_text,
+    parse_df_available_bytes,
+)
+
+
+FIFA_FC27_GAME_NAME = "FIFA 16 MOD FC 27 V2.2"
+FIFA_FC27_PACKAGE = "com.ea.gp.fifaworld1"
+FIFA_FC27_VERSION_CODE = 26
+FIFA_FC27_VERSION_NAME = "3.2.113645"
+FIFA_FC27_ORIGINAL_PACKAGE = "com.ea.gp.fifaworld"
+FIFA_FC27_DATA1_NAME = "com.ea.gp.fifaworld1"
+FIFA_FC27_DATA2_NAME = "com.ea.gp.fifaworld"
+FIFA_FC27_OBB_NAME = "com.ea.gp.fifaworld"
+FIFA_FC27_MIN_ANDROID_API = 19
+FIFA_FC27_REQUIRED_FREE_MARGIN = 1024 * 1024 * 1024
+FIFA_FC27_APK_PATCH_OFFSET = 0x38304A
+FIFA_FC27_APK_OLD_INSTRUCTION = bytes.fromhex("71 00 b2 03 00 00")
+FIFA_FC27_APK_NEW_INSTRUCTION = bytes.fromhex("6e 20 82 01 28 00")
+FIFA_FC27_TEST_CERT_SHA256 = "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc"
+FIFA_FC27_TEST_KEY_URL = (
+    "https://android.googlesource.com/platform/build/+/refs/heads/main/"
+    "target/product/security/testkey.pk8?format=TEXT"
+)
+FIFA_FC27_TEST_CERT_URL = (
+    "https://android.googlesource.com/platform/build/+/refs/heads/main/"
+    "target/product/security/testkey.x509.pem?format=TEXT"
+)
+
+FIFA_FC27_APP_FILES_ROOT = (
+    "/sdcard/Android/data/com.ea.gp.fifaworld1/files"
+)
+FIFA_FC27_FINAL_ROOT = FIFA_FC27_APP_FILES_ROOT + "/AndUnpr"
+FIFA_FC27_STAGE_PARENT = (
+    FIFA_FC27_APP_FILES_ROOT + "/CNPlayHubInstall/FIFA27"
+)
+FIFA_FC27_STAGE_ROOT = FIFA_FC27_STAGE_PARENT + "/AndUnpr"
+FIFA_FC27_FINAL_DATA1 = FIFA_FC27_FINAL_ROOT + "/data/" + FIFA_FC27_DATA1_NAME
+FIFA_FC27_FINAL_DATA2 = FIFA_FC27_FINAL_ROOT + "/data/" + FIFA_FC27_DATA2_NAME
+FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb/" + FIFA_FC27_OBB_NAME
+
+_APK_PACKAGE_RE = re.compile(
+    r"package:\s+name='([^']+)'\s+versionCode='(\d+)'(?:\s+versionName='([^']*)')?",
+    re.IGNORECASE,
+)
+_CERT_SHA256_RE = re.compile(
+    r"certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",
+    re.IGNORECASE,
+)
+_DUMPSYS_VERSION_CODE_RE = re.compile(r"\bversionCode=(\d+)")
+_DUMPSYS_VERSION_NAME_RE = re.compile(r"\bversionName=([^\s]+)")
+_DUMPSYS_DATA_DIR_RE = re.compile(r"\bdataDir=([^\s]+)")
+_DU_SIZE_RE = re.compile(r"^\s*(\d+)\s+", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class FifaFc27TreeStats:
+    path: str
+    file_count: int
+    total_bytes: int
+
+
+@dataclass(frozen=True)
+class FifaFc27Sources:
+    source_root: str
+    apk_path: str
+    data1: FifaFc27TreeStats
+    data2: FifaFc27TreeStats
+    obb: FifaFc27TreeStats
+
+    @property
+    def total_files(self) -> int:
+        return self.data1.file_count + self.data2.file_count + self.obb.file_count
+
+    @property
+    def total_bytes(self) -> int:
+        return self.data1.total_bytes + self.data2.total_bytes + self.obb.total_bytes
+
+
+@dataclass(frozen=True)
+class FifaFc27DeviceProfile:
+    serial: str
+    model: str
+    android_api: int
+    abi_list: tuple[str, ...]
+    free_bytes: int
+
+
+@dataclass(frozen=True)
+class FifaFc27SdkTools:
+    sdk_root: str
+    build_tools: str
+    aapt: str
+    zipalign: str
+    apksigner: str
+    java_home: str
+
+
+def _normalise_sha256(value: str) -> str:
+    return re.sub(r"[^0-9a-f]", "", str(value or "").casefold())
+
+
+def _safe_tree_stats(path: Path, source_root: Path) -> FifaFc27TreeStats:
+    resolved = path.resolve(strict=True)
+    try:
+        resolved.relative_to(source_root)
+    except ValueError as exc:
+        raise ValueError("مجلد FIFA المحدد خرج من جذر المصدر المسموح.") from exc
+    if not resolved.is_dir() or resolved.is_symlink():
+        raise ValueError(f"مصدر FIFA ليس مجلدًا عاديًا: {resolved}")
+
+    file_count = 0
+    total_bytes = 0
+    for current, directory_names, file_names in os.walk(
+        resolved, topdown=True, followlinks=False
+    ):
+        current_path = Path(current)
+        for name in list(directory_names):
+            child = current_path / name
+            if child.is_symlink():
+                raise ValueError("مصدر FIFA يحتوي رابطًا رمزيًا؛ أوقفنا النقل: " + str(child))
+        for name in file_names:
+            item = current_path / name
+            try:
+                stat_result = item.lstat()
+            except OSError as exc:
+                raise ValueError(f"تعذرت قراءة ملف FIFA: {item}: {exc}") from exc
+            if item.is_symlink() or not item.is_file():
+                raise ValueError("مصدر FIFA يحتوي عنصرًا غير عادي: " + str(item))
+            file_count += 1
+            total_bytes += int(stat_result.st_size)
+
+    if file_count <= 0 or total_bytes <= 0:
+        raise ValueError("أحد مجلدات FIFA فارغ؛ لم يبدأ التثبيت: " + str(resolved))
+    return FifaFc27TreeStats(str(resolved), file_count, total_bytes)
+
+
+def resolve_fifa_fc27_sources(source_root: str | Path) -> FifaFc27Sources:
+    """Validate the exact DATA 1, DATA 2, OBB and APK layout for FC 27 V2.2."""
+    root = Path(source_root).expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("مجلد مصدر FIFA ليس مجلدًا.")
+
+    apk = root / "FC_27_MOBILE.apk"
+    data1 = root / FIFA_FC27_DATA1_NAME
+    data2 = root / FIFA_FC27_DATA2_NAME
+    obb = root / "obb" / FIFA_FC27_OBB_NAME
+
+    for required in (apk, data1, data2, obb):
+        if not required.exists():
+            raise FileNotFoundError("ملف أو مجلد FC 27 المطلوب غير موجود: " + str(required))
+
+    if not apk.is_file() or apk.is_symlink() or apk.stat().st_size < 10 * 1024 * 1024:
+        raise ValueError("ملف FC_27_MOBILE.apk مفقود أو حجمه غير منطقي.")
+
+    if not (data1 / "data").is_dir() or not (data1 / "files").is_dir():
+        raise ValueError(
+            "DATA 1 لا يطابق البنية المتوقعة؛ يجب أن يحتوي "
+            "com.ea.gp.fifaworld1 على data وfiles."
+        )
+    if not (data2 / "data" / "sceneassets").is_dir():
+        raise ValueError(
+            "DATA 2 لا يحتوي data/sceneassets داخل com.ea.gp.fifaworld."
+        )
+
+    obb_files = {
+        item.name.casefold()
+        for item in obb.iterdir()
+        if item.is_file() and item.suffix.casefold() == ".obb"
+    }
+    if not any(name.startswith("main.") and name.endswith(".obb") for name in obb_files):
+        raise ValueError("مجلد OBB لا يحتوي ملف main.*.obb الخاص بـ FIFA.")
+    if not any(name.startswith("patch.") and name.endswith(".obb") for name in obb_files):
+        raise ValueError("مجلد OBB لا يحتوي ملف patch.*.obb الخاص بـ FIFA.")
+
+    # The source APK itself must be a readable APK archive before any Android
+    # command is started. The package/signature checks are repeated by aapt
+    # and apksigner immediately before the install.
+    try:
+        with zipfile.ZipFile(apk, "r") as archive:
+            names = set(archive.namelist())
+            missing = sorted({"AndroidManifest.xml", "classes.dex"} - names)
+            if missing:
+                raise ValueError("APK FIFA ناقص العناصر التالية: " + ", ".join(missing))
+            bad_member = archive.testzip()
+            if bad_member:
+                raise ValueError("APK FIFA تالف داخل ZIP عند: " + bad_member)
+    except zipfile.BadZipFile as exc:
+        raise ValueError("ملف FC_27_MOBILE.apk ليس أرشيف APK صالحًا.") from exc
+
+    return FifaFc27Sources(
+        source_root=str(root),
+        apk_path=str(apk.resolve()),
+        data1=_safe_tree_stats(data1, root),
+        data2=_safe_tree_stats(data2, root),
+        obb=_safe_tree_stats(obb, root),
+    )
+
+
+def patch_fifa_fc27_dex(dex_bytes: bytes) -> bytes:
+    """Change only the external-storage root source in the pinned FC 27 DEX."""
+    data = bytearray(dex_bytes)
+    if len(data) <= FIFA_FC27_APK_PATCH_OFFSET + len(FIFA_FC27_APK_OLD_INSTRUCTION):
+        raise ValueError("classes.dex أصغر من موضع تعديل مسار FC 27.")
+    if not data.startswith(b"dex\n"):
+        raise ValueError("ملف classes.dex لا يحمل ترويسة DEX صالحة.")
+
+    offset = FIFA_FC27_APK_PATCH_OFFSET
+    current = bytes(data[offset:offset + len(FIFA_FC27_APK_OLD_INSTRUCTION)])
+    if current == FIFA_FC27_APK_NEW_INSTRUCTION:
+        return bytes(data)
+    if current != FIFA_FC27_APK_OLD_INSTRUCTION:
+        raise ValueError(
+            "نسخة APK لا تطابق تعليمات FC 27 V2.2 المعروفة عند "
+            f"0x{offset:X}؛ لم نعدّل أي بايت."
+        )
+
+    data[offset:offset + len(FIFA_FC27_APK_OLD_INSTRUCTION)] = (
+        FIFA_FC27_APK_NEW_INSTRUCTION
+    )
+    # DEX header: SHA-1 signature at [12:32], Adler-32 checksum at [8:12].
+    data[12:32] = hashlib.sha1(data[32:]).digest()
+    data[8:12] = struct.pack("<I", zlib.adler32(data[12:]) & 0xFFFFFFFF)
+    return bytes(data)
+
+
+def _windows_hidden_flags() -> int:
+    return int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def _run_android_tool(
+    executable: str | Path,
+    arguments: list[str],
+    *,
+    env: dict[str, str],
+    timeout: int = 300,
+) -> subprocess.CompletedProcess:
+    command = [str(executable), *(str(value) for value in arguments)]
+    if Path(executable).suffix.casefold() == ".bat":
+        # apksigner is distributed as a .bat wrapper. Use cmd.exe only for
+        # that SDK-owned script; all APK and ADB paths remain separate args.
+        command_line = "call " + subprocess.list2cmdline(command)
+        return subprocess.run(
+            command_line,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            shell=True,
+            env=env,
+            creationflags=_windows_hidden_flags(),
+            check=False,
+        )
+    return subprocess.run(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        shell=False,
+        env=env,
+        creationflags=_windows_hidden_flags(),
+        check=False,
+    )
+
+
+def _find_java_home() -> Path:
+    candidates: list[Path] = []
+    configured = os.environ.get("JAVA_HOME")
+    if configured:
+        candidates.append(Path(configured))
+    program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    candidates.extend([
+        program_files / "Android" / "Android Studio" / "jbr",
+        program_files / "Android" / "Android Studio" / "jre",
+        Path.home() / ".jdks",
+    ])
+    for candidate in candidates:
+        java = candidate / "bin" / "java.exe"
+        if java.is_file():
+            return candidate
+    java_on_path = shutil.which("java")
+    if java_on_path:
+        return Path(java_on_path).resolve().parent.parent
+    raise FileNotFoundError(
+        "تعذر العثور على Java المرفق مع Android Studio؛ يلزم Java لتوقيع APK FIFA المعدّل."
+    )
+
+
+def _find_android_sdk_tools() -> FifaFc27SdkTools:
+    local_app_data = Path(
+        os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
+    )
+    roots: list[Path] = []
+    for variable in ("ANDROID_SDK_ROOT", "ANDROID_HOME"):
+        value = os.environ.get(variable)
+        if value:
+            roots.append(Path(value))
+    roots.append(local_app_data / "Android" / "Sdk")
+
+    def version_key(path: Path) -> tuple[int, ...]:
+        values = re.findall(r"\d+", path.name)
+        return tuple(int(value) for value in values) if values else (0,)
+
+    for root in dict.fromkeys(roots):
+        build_tools = root / "build-tools"
+        if not build_tools.is_dir():
+            continue
+        versions = sorted(
+            (item for item in build_tools.iterdir() if item.is_dir()),
+            key=version_key,
+            reverse=True,
+        )
+        for version in versions:
+            aapt = version / "aapt.exe"
+            zipalign = version / "zipalign.exe"
+            apksigner = version / "apksigner.bat"
+            if aapt.is_file() and zipalign.is_file() and apksigner.is_file():
+                java_home = _find_java_home()
+                return FifaFc27SdkTools(
+                    sdk_root=str(root),
+                    build_tools=str(version),
+                    aapt=str(aapt),
+                    zipalign=str(zipalign),
+                    apksigner=str(apksigner),
+                    java_home=str(java_home),
+                )
+    raise FileNotFoundError(
+        "أدوات Android SDK غير مكتملة؛ يلزم aapt وzipalign وapksigner من build-tools."
+    )
+
+
+def _tool_environment(tools: FifaFc27SdkTools) -> dict[str, str]:
+    environment = os.environ.copy()
+    environment["JAVA_HOME"] = tools.java_home
+    environment["PATH"] = str(Path(tools.java_home) / "bin") + os.pathsep + environment.get("PATH", "")
+    return environment
+
+
+def _run_checked_tool(
+    tools: FifaFc27SdkTools,
+    executable: str,
+    arguments: list[str],
+    *,
+    timeout: int = 300,
+) -> str:
+    result = _run_android_tool(
+        executable,
+        arguments,
+        env=_tool_environment(tools),
+        timeout=timeout,
+    )
+    output = "\n".join(
+        value.strip()
+        for value in (result.stdout, result.stderr)
+        if str(value or "").strip()
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"فشل Android SDK tool ({Path(executable).name}): "
+            + (output or f"exit={result.returncode}")
+        )
+    return output
+
+
+def _extract_signer_sha256(output: str) -> str:
+    match = _CERT_SHA256_RE.search(str(output or ""))
+    if not match:
+        raise ValueError("تعذر استخراج شهادة توقيع APK من apksigner.")
+    return _normalise_sha256(match.group(1))
+
+
+def _verify_apk_signature(apk: Path, tools: FifaFc27SdkTools) -> str:
+    output = _run_checked_tool(
+        tools,
+        tools.apksigner,
+        ["verify", "--verbose", "--print-certs", str(apk)],
+        timeout=180,
+    )
+    digest = _extract_signer_sha256(output)
+    if digest != FIFA_FC27_TEST_CERT_SHA256:
+        raise ValueError(
+            "شهادة APK ليست شهادة Android الاختبارية المطابقة لنسخة FC 27 الأصلية؛ "
+            "لن نثبت تحديثًا بتوقيع مختلف."
+        )
+    return digest
+
+
+def _verify_apk_identity(apk: Path, tools: FifaFc27SdkTools) -> None:
+    output = _run_checked_tool(
+        tools,
+        tools.aapt,
+        ["dump", "badging", str(apk)],
+        timeout=90,
+    )
+    match = _APK_PACKAGE_RE.search(output)
+    if not match:
+        raise ValueError("تعذر قراءة Package ID وإصدار APK FIFA.")
+    package_name, version_code, version_name = match.groups()
+    if (
+        package_name != FIFA_FC27_PACKAGE
+        or int(version_code) != FIFA_FC27_VERSION_CODE
+        or version_name != FIFA_FC27_VERSION_NAME
+    ):
+        raise ValueError(
+            "هوية APK غير مطابقة لهذه النسخة: "
+            f"{package_name} / {version_code} / {version_name}."
+        )
+
+
+def _ensure_aosp_test_key(tools: FifaFc27SdkTools) -> tuple[Path, Path]:
+    """Cache the public AOSP test key locally; accept it only by certificate pin."""
+    local_app_data = Path(
+        os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
+    )
+    key_dir = local_app_data / "CNPlayHub" / "android-test-signing"
+    key_dir.mkdir(parents=True, exist_ok=True)
+    private_key = key_dir / "aosp-testkey.pk8"
+    certificate = key_dir / "aosp-testkey.x509.pem"
+    keytool = Path(tools.java_home) / "bin" / "keytool.exe"
+
+    def certificate_matches() -> bool:
+        if not certificate.is_file() or not private_key.is_file():
+            return False
+        result = subprocess.run(
+            [str(keytool), "-printcert", "-file", str(certificate)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            creationflags=_windows_hidden_flags(),
+            check=False,
+        )
+        match = re.search(
+            r"SHA256:\s*([0-9a-fA-F:]+)",
+            str(result.stdout or ""),
+            re.IGNORECASE,
+        )
+        return (
+            result.returncode == 0
+            and match is not None
+            and _normalise_sha256(match.group(1)) == FIFA_FC27_TEST_CERT_SHA256
+        )
+
+    if certificate_matches():
+        return private_key, certificate
+
+    for path in (private_key, certificate):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+
+    try:
+        with urllib.request.urlopen(FIFA_FC27_TEST_KEY_URL, timeout=45) as response:
+            encoded_key = response.read()
+        with urllib.request.urlopen(FIFA_FC27_TEST_CERT_URL, timeout=45) as response:
+            encoded_cert = response.read()
+        decoded_key = base64.b64decode(encoded_key.strip(), validate=True)
+        decoded_cert = base64.b64decode(encoded_cert.strip(), validate=True)
+        if len(decoded_key) < 512 or b"-----BEGIN CERTIFICATE-----" not in decoded_cert:
+            raise ValueError("ملفات مفتاح Android الاختباري المستلمة غير مكتملة.")
+        temporary_key = private_key.with_suffix(".pk8.tmp")
+        temporary_cert = certificate.with_suffix(".pem.tmp")
+        temporary_key.write_bytes(decoded_key)
+        temporary_cert.write_bytes(decoded_cert)
+        temporary_key.replace(private_key)
+        temporary_cert.replace(certificate)
+    except Exception as exc:
+        raise RuntimeError(
+            "تعذر جلب مفتاح Android الاختباري المنشور رسميًا؛ "
+            "لم نغيّر APK الأصلي ولم نثبت أي ملف."
+        ) from exc
+
+    if not certificate_matches():
+        raise ValueError(
+            "بصمة شهادة Android الاختبارية التي تم تنزيلها لا تطابق APK الأصلي."
+        )
+    return private_key, certificate
+
+
+def patch_fifa_fc27_apk(
+    source_apk: str | Path,
+    *,
+    tools: FifaFc27SdkTools | None = None,
+) -> Path:
+    """Create a separate APK with app-specific external storage and same signer."""
+    source = Path(source_apk).expanduser().resolve(strict=True)
+    if not source.is_file():
+        raise FileNotFoundError("ملف APK FIFA الأصلي غير موجود: " + str(source))
+    tools = tools or _find_android_sdk_tools()
+    _verify_apk_identity(source, tools)
+    source_signer = _verify_apk_signature(source, tools)
+    if source_signer != FIFA_FC27_TEST_CERT_SHA256:
+        raise ValueError("توقيع APK الأصلي لا يطابق شهادة FC 27 المتوقعة.")
+
+    source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    local_app_data = Path(
+        os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
+    )
+    output_dir = local_app_data / "CNPlayHub" / "FC27"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_apk = output_dir / (
+        "FC_27_MOBILE_CNPlayHub_" + source_digest[:12] + ".apk"
+    )
+
+    if output_apk.is_file():
+        try:
+            with zipfile.ZipFile(output_apk, "r") as archive:
+                dex = archive.read("classes.dex")
+            already_patched = (
+                dex[FIFA_FC27_APK_PATCH_OFFSET:
+                    FIFA_FC27_APK_PATCH_OFFSET + len(FIFA_FC27_APK_NEW_INSTRUCTION)]
+                == FIFA_FC27_APK_NEW_INSTRUCTION
+            )
+            _verify_apk_identity(output_apk, tools)
+            _verify_apk_signature(output_apk, tools)
+            if already_patched:
+                return output_apk
+        except Exception:
+            pass
+
+    private_key, certificate = _ensure_aosp_test_key(tools)
+    environment = _tool_environment(tools)
+
+    with tempfile.TemporaryDirectory(prefix="cnplayhub_fc27_") as temporary:
+        temporary_root = Path(temporary)
+        unsigned_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.unsigned.apk"
+        aligned_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.aligned.apk"
+        signed_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.signed.apk"
+
+        try:
+            with zipfile.ZipFile(source, "r") as archive:
+                if archive.testzip():
+                    raise ValueError("APK FIFA الأصلي يحتوي عنصر ZIP تالفًا.")
+                dex = patch_fifa_fc27_dex(archive.read("classes.dex"))
+                names = archive.namelist()
+                if len(names) != len(set(names)):
+                    raise ValueError("APK FIFA يحتوي أسماء عناصر ZIP مكررة؛ أوقفنا التعديل.")
+
+                with zipfile.ZipFile(unsigned_apk, "w") as rebuilt:
+                    rebuilt.comment = archive.comment
+                    for info in archive.infolist():
+                        upper_name = info.filename.upper()
+                        if upper_name.startswith("META-INF/") and (
+                            upper_name.endswith(".SF")
+                            or upper_name.endswith(".RSA")
+                            or upper_name.endswith(".DSA")
+                            or upper_name.endswith(".EC")
+                            or upper_name == "META-INF/MANIFEST.MF"
+                        ):
+                            continue
+                        payload = dex if info.filename == "classes.dex" else archive.read(info.filename)
+                        rebuilt.writestr(info, payload)
+        except zipfile.BadZipFile as exc:
+            raise ValueError("APK FIFA الأصلي ليس أرشيف ZIP/APK صالحًا.") from exc
+
+        with zipfile.ZipFile(unsigned_apk, "r") as rebuilt:
+            if rebuilt.testzip():
+                raise ValueError("فشل فحص ZIP بعد تعديل APK FIFA.")
+
+        _run_checked_tool(
+            tools,
+            tools.zipalign,
+            ["-P", "16", "-f", "4", str(unsigned_apk), str(aligned_apk)],
+            timeout=180,
+        )
+        _run_checked_tool(
+            tools,
+            tools.zipalign,
+            ["-c", "-P", "16", "4", str(aligned_apk)],
+            timeout=120,
+        )
+        _run_android_tool_result = _run_android_tool(
+            tools.apksigner,
+            [
+                "sign",
+                "--key", str(private_key),
+                "--cert", str(certificate),
+                "--v1-signing-enabled", "true",
+                "--v2-signing-enabled", "true",
+                "--v3-signing-enabled", "true",
+                "--out", str(signed_apk),
+                str(aligned_apk),
+            ],
+            env=environment,
+            timeout=300,
+        )
+        signing_output = "\n".join(
+            value.strip()
+            for value in (_run_android_tool_result.stdout, _run_android_tool_result.stderr)
+            if str(value or "").strip()
+        )
+        if _run_android_tool_result.returncode != 0 or not signed_apk.is_file():
+            raise RuntimeError(
+                "فشل توقيع نسخة FIFA المعدّلة: "
+                + (signing_output or f"exit={_run_android_tool_result.returncode}")
+            )
+
+        _verify_apk_identity(signed_apk, tools)
+        signed_cert = _verify_apk_signature(signed_apk, tools)
+        if signed_cert != source_signer:
+            raise ValueError("شهادة النسخة المعدّلة لا تطابق شهادة APK الأصلية.")
+
+        with zipfile.ZipFile(signed_apk, "r") as signed_archive:
+            signed_dex = signed_archive.read("classes.dex")
+        offset = FIFA_FC27_APK_PATCH_OFFSET
+        if (
+            signed_dex[offset:offset + len(FIFA_FC27_APK_NEW_INSTRUCTION)]
+            != FIFA_FC27_APK_NEW_INSTRUCTION
+        ):
+            raise ValueError("لم يتم تأكيد تعديل جذر التخزين داخل classes.dex.")
+
+        shutil.copy2(signed_apk, output_apk)
+
+    _verify_apk_identity(output_apk, tools)
+    _verify_apk_signature(output_apk, tools)
+    return output_apk
+
+
+def classify_fifa_fc27_device(
+    *,
+    serial: str,
+    model: str,
+    android_api: int,
+    abi_list: tuple[str, ...] | list[str],
+    free_bytes: int,
+    required_bytes: int,
+) -> FifaFc27DeviceProfile:
+    abis = tuple(
+        dict.fromkeys(
+            str(value).strip()
+            for value in abi_list
+            if str(value).strip()
+        )
+    )
+    if int(android_api) < FIFA_FC27_MIN_ANDROID_API:
+        raise ValueError(
+            f"APK FC 27 يحتاج Android API {FIFA_FC27_MIN_ANDROID_API} أو أحدث؛ "
+            f"الهاتف API {int(android_api)}."
+        )
+    if "armeabi-v7a" not in abis:
+        raise ValueError(
+            "تم رفض تثبيت FC 27: APK يحتوي مكتبات armeabi-v7a فقط، "
+            "والهاتف لا يعلن دعم هذه المعمارية 32-بت."
+        )
+    if int(free_bytes) < int(required_bytes):
+        raise ValueError(
+            "مساحة الهاتف غير كافية لملفات FIFA المستخرجة. "
+            f"المتاح {int(free_bytes) / (1024**3):.1f} GiB، "
+            f"والمطلوب مع هامش الأمان {int(required_bytes) / (1024**3):.1f} GiB."
+        )
+    return FifaFc27DeviceProfile(
+        serial=str(serial),
+        model=str(model or "Android"),
+        android_api=int(android_api),
+        abi_list=abis,
+        free_bytes=int(free_bytes),
+    )
+
+
+def _shell_text(adb: _SafeGtaIvAdb, *arguments: str, timeout: int = 30) -> str:
+    result = adb.run(["shell", *(str(value) for value in arguments)], timeout=timeout)
+    return _require_ok(result, "فشل تنفيذ أمر ADB على هاتف FIFA")
+
+
+def _read_fifa_device_profile(
+    adb: _SafeGtaIvAdb,
+    sources: FifaFc27Sources,
+    apk_path: Path,
+) -> FifaFc27DeviceProfile:
+    try:
+        api = int(_shell_text(adb, "getprop", "ro.build.version.sdk").strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError("تعذر قراءة Android API من الهاتف.") from exc
+
+    model = _shell_text(adb, "getprop", "ro.product.model").strip() or "Android"
+    abi_text = _shell_text(adb, "getprop", "ro.product.cpu.abilist").strip()
+    if not abi_text:
+        abi_text = ",".join(
+            value for value in (
+                _shell_text(adb, "getprop", "ro.product.cpu.abi").strip(),
+                _shell_text(adb, "getprop", "ro.product.cpu.abilist32").strip(),
+            ) if value
+        )
+
+    storage_df = _shell_text(adb, "df", "-k", "/sdcard")
+    free_bytes = parse_df_available_bytes(storage_df, "")
+    required_bytes = sources.total_bytes + int(apk_path.stat().st_size) + FIFA_FC27_REQUIRED_FREE_MARGIN
+    return classify_fifa_fc27_device(
+        serial=adb.device,
+        model=model,
+        android_api=api,
+        abi_list=tuple(value for value in abi_text.split(",") if value.strip()),
+        free_bytes=free_bytes,
+        required_bytes=required_bytes,
+    )
+
+
+def _package_status(adb: _SafeGtaIvAdb) -> dict[str, Any]:
+    presence = adb.run(["shell", "pm", "path", FIFA_FC27_PACKAGE], timeout=30)
+    output = _result_text(presence)
+    package_paths = [
+        line.split(":", 1)[1].strip()
+        for line in str(presence.stdout or "").splitlines()
+        if line.strip().startswith("package:")
+    ]
+    installed = presence.returncode == 0 and bool(package_paths)
+    if not installed:
+        return {
+            "installed": False,
+            "base_apk": "",
+            "version_code": None,
+            "version_name": "",
+            "data_dir": "",
+        }
+
+    base_apk = next(
+        (path for path in package_paths if path.endswith("/base.apk")),
+        package_paths[0],
+    )
+    details = adb.run(["shell", "dumpsys", "package", FIFA_FC27_PACKAGE], timeout=30)
+    detail_text = _result_text(details)
+    code_match = _DUMPSYS_VERSION_CODE_RE.search(detail_text)
+    name_match = _DUMPSYS_VERSION_NAME_RE.search(detail_text)
+    data_match = _DUMPSYS_DATA_DIR_RE.search(detail_text)
+    return {
+        "installed": True,
+        "base_apk": base_apk,
+        "version_code": int(code_match.group(1)) if code_match else None,
+        "version_name": name_match.group(1) if name_match else "",
+        "data_dir": data_match.group(1) if data_match else "",
+    }
+
+
+def _pull_installed_base_apk(
+    adb: _SafeGtaIvAdb,
+    remote_apk: str,
+    local_apk: Path,
+) -> Path:
+    result = adb.run(["pull", remote_apk, str(local_apk)], timeout=180)
+    _require_ok(result, "تعذر قراءة APK المثبت للتحقق من التوقيع")
+    if not local_apk.is_file() or local_apk.stat().st_size < 10 * 1024 * 1024:
+        raise RuntimeError("ملف APK المثبت الذي سُحب من الهاتف ناقص.")
+    return local_apk
+
+
+def _is_dex_root_patched(apk_path: Path) -> bool:
+    with zipfile.ZipFile(apk_path, "r") as archive:
+        dex = archive.read("classes.dex")
+    offset = FIFA_FC27_APK_PATCH_OFFSET
+    return (
+        dex[offset:offset + len(FIFA_FC27_APK_NEW_INSTRUCTION)]
+        == FIFA_FC27_APK_NEW_INSTRUCTION
+    )
+
+
+def _ensure_fifa_apk_installed(
+    adb: _SafeGtaIvAdb,
+    engine: Any,
+    patched_apk: Path,
+    tools: FifaFc27SdkTools,
+) -> None:
+    package = _package_status(adb)
+    if package["installed"]:
+        version_code = package["version_code"]
+        version_name = package["version_name"]
+        data_dir = package["data_dir"]
+        if version_code is None:
+            raise RuntimeError("تعذر تحديد إصدار FIFA المثبت؛ لم نستبدل التطبيق.")
+        if version_code > FIFA_FC27_VERSION_CODE:
+            raise RuntimeError(
+                "نسخة FIFA المثبتة أحدث من FC 27 V2.2؛ أوقفنا العملية لمنع الرجوع إلى إصدار أقدم."
+            )
+        if version_code == FIFA_FC27_VERSION_CODE and version_name != FIFA_FC27_VERSION_NAME:
+            raise RuntimeError(
+                "حزمة FIFA المثبتة تحمل versionCode نفسه ولكن versionName مختلف؛ "
+                "لم نستبدلها حتى لا نمحو إعدادًا غير متوقع."
+            )
+        expected_data_dir = "/data/user/0/" + FIFA_FC27_PACKAGE
+        if data_dir and data_dir != expected_data_dir:
+            raise RuntimeError(
+                "مسار بيانات FIFA المثبت غير متوقع؛ أوقفنا التحديث دون تغيير الهاتف: "
+                + data_dir
+            )
+
+        with tempfile.TemporaryDirectory(prefix="cnplayhub_fc27_installed_") as temporary:
+            installed_base = _pull_installed_base_apk(
+                adb,
+                package["base_apk"],
+                Path(temporary) / "installed-base.apk",
+            )
+            installed_signer = _verify_apk_signature(installed_base, tools)
+            if installed_signer != FIFA_FC27_TEST_CERT_SHA256:
+                raise RuntimeError(
+                    "توقيع FIFA المثبت لا يطابق APK FC 27 المصدر؛ "
+                    "لم ننفذ adb install -r ولم نلمس بيانات اللعبة."
+                )
+            if (
+                version_code == FIFA_FC27_VERSION_CODE
+                and version_name == FIFA_FC27_VERSION_NAME
+                and _is_dex_root_patched(installed_base)
+            ):
+                engine.statusChanged.emit(
+                    "APK FIFA الصحيح مثبت بالفعل ويستخدم جذر التخزين الخاص بالتطبيق؛ لن نعيد تثبيته."
+                )
+                return
+
+        engine.statusChanged.emit("جاري تحديث FIFA بنفس شهادة التوقيع مع الحفاظ على بيانات التطبيق...")
+        install_args = ["install", "-r", str(patched_apk)]
+    else:
+        engine.statusChanged.emit("جاري تثبيت APK FC 27 المعدّل؛ لن يتم تثبيت تطبيق مساعد...")
+        install_args = ["install", str(patched_apk)]
+
+    result = adb.run_long(install_args, timeout=1800)
+    output = _result_text(result)
+    if result.returncode != 0 or "success" not in output.casefold():
+        raise RuntimeError("فشل تثبيت/تحديث FIFA: " + (output or "Android Package Manager لم يؤكد النجاح."))
+
+    verified = _package_status(adb)
+    if (
+        not verified["installed"]
+        or verified["version_code"] != FIFA_FC27_VERSION_CODE
+        or verified["version_name"] != FIFA_FC27_VERSION_NAME
+    ):
+        raise RuntimeError("لم يتم تأكيد Package ID وإصدار FIFA بعد التثبيت.")
+
+    with tempfile.TemporaryDirectory(prefix="cnplayhub_fc27_verify_") as temporary:
+        installed_base = _pull_installed_base_apk(
+            adb,
+            verified["base_apk"],
+            Path(temporary) / "installed-base.apk",
+        )
+        if _verify_apk_signature(installed_base, tools) != FIFA_FC27_TEST_CERT_SHA256:
+            raise RuntimeError("التوقيع المثبت بعد التحديث لا يطابق شهادة FC 27.")
+        if not _is_dex_root_patched(installed_base):
+            raise RuntimeError("نسخة FIFA المثبتة لا تحتوي تعديل جذر التخزين المطلوب.")
+
+    engine.statusChanged.emit("تم تأكيد APK FIFA المعدّل وتوقيعه ومسار الحزمة.")
+
+
+def _remote_tree_summary(
+    adb: _SafeGtaIvAdb,
+    remote_path: str,
+) -> tuple[int, int] | None:
+    exists = adb.run(["shell", "test", "-d", remote_path], timeout=15)
+    if exists.returncode != 0:
+        return None
+    count_text = _shell_text(
+        adb, "sh", "-c", f"find {remote_path} -type f | wc -l", timeout=180
+    )
+    count_match = re.search(r"(\d+)", count_text)
+    if not count_match:
+        raise RuntimeError("تعذر قراءة عدد الملفات على الهاتف داخل " + remote_path)
+    size_text = _shell_text(adb, "du", "-sk", remote_path, timeout=120)
+    size_match = _DU_SIZE_RE.search(size_text)
+    if not size_match:
+        raise RuntimeError("تعذر قراءة الحجم المنقول على الهاتف داخل " + remote_path)
+    return int(count_match.group(1)), int(size_match.group(1)) * 1024
+
+
+def _remote_tree_matches(
+    adb: _SafeGtaIvAdb,
+    remote_path: str,
+    local_stats: FifaFc27TreeStats,
+) -> bool:
+    summary = _remote_tree_summary(adb, remote_path)
+    if summary is None:
+        return False
+    count, size_bytes = summary
+    return (
+        count == local_stats.file_count
+        and size_bytes >= int(local_stats.total_bytes * 0.90)
+    )
+
+
+def _verify_remote_obb(adb: _SafeGtaIvAdb, remote_obb: str) -> None:
+    names = _shell_text(adb, "ls", "-1", remote_obb, timeout=30).splitlines()
+    lowered = {Path(name.strip()).name.casefold() for name in names if name.strip()}
+    if not any(name.startswith("main.") and name.endswith(".obb") for name in lowered):
+        raise RuntimeError("ملف main.obb غير موجود في مجلد OBB المؤقت على الهاتف.")
+    if not any(name.startswith("patch.") and name.endswith(".obb") for name in lowered):
+        raise RuntimeError("ملف patch.obb غير موجود في مجلد OBB المؤقت على الهاتف.")
+
+
+def _push_tree(
+    adb: _SafeGtaIvAdb,
+    engine: Any,
+    local_path: str,
+    remote_parent: str,
+    label: str,
+    percent_start: int,
+    percent_end: int,
+) -> None:
+    last_percent = percent_start
+
+    def on_progress(local_percent: int) -> None:
+        nonlocal last_percent
+        mapped = percent_start + int(
+            (percent_end - percent_start) * max(0, min(100, local_percent)) / 100
+        )
+        mapped = max(percent_start, min(percent_end, mapped))
+        if mapped > last_percent:
+            last_percent = mapped
+            engine.progressChanged.emit(mapped, "--", "--")
+            engine.statusChanged.emit(f"إرسال {label}: {local_percent}%")
+
+    engine.statusChanged.emit("جاري إرسال " + label + " إلى مجلد FIFA المؤقت...")
+    engine.progressChanged.emit(percent_start, "--", "--")
+    result = adb.run_push_with_progress(
+        ["push", "-p", local_path, remote_parent],
+        timeout=4 * 60 * 60,
+        progress_callback=on_progress,
+    )
+    output = _result_text(result)
+    if result.returncode != 0:
+        raise RuntimeError("فشل إرسال " + label + " إلى الهاتف: " + (output or "ADB push failed"))
+    engine.progressChanged.emit(percent_end, "--", "--")
+
+
+def _remote_directory_kind(adb: _SafeGtaIvAdb, remote_path: str) -> str:
+    result = adb.run(["shell", "ls", "-ld", remote_path], timeout=20)
+    if result.returncode != 0:
+        output = _result_text(result).casefold()
+        if "no such file" in output or "not found" in output:
+            return "missing"
+        raise RuntimeError("تعذر فحص مجلد FIFA على الهاتف: " + _result_text(result))
+    first_line = next(
+        (line.strip() for line in str(result.stdout or "").splitlines() if line.strip()),
+        "",
+    )
+    if first_line.startswith("l"):
+        return "symlink"
+    if first_line.startswith("d"):
+        return "directory"
+    return "other"
+
+
+def _promote_staged_fifa_root(adb: _SafeGtaIvAdb) -> str:
+    final_kind = _remote_directory_kind(adb, FIFA_FC27_FINAL_ROOT)
+    backup_path = ""
+    if final_kind == "symlink" or final_kind == "other":
+        raise RuntimeError(
+            "مسار AndUnpr النهائي على الهاتف ليس مجلدًا عاديًا؛ "
+            "أوقفنا الاستبدال لحماية الملفات."
+        )
+    if final_kind == "directory":
+        backup_path = (
+            FIFA_FC27_APP_FILES_ROOT
+            + "/AndUnpr.CNPlayHub-Backup-"
+            + str(int(time.time()))
+            + "-"
+            + secrets.token_hex(3)
+        )
+        _shell_text(adb, "mv", FIFA_FC27_FINAL_ROOT, backup_path, timeout=90)
+
+    move = adb.run(
+        ["shell", "mv", FIFA_FC27_STAGE_ROOT, FIFA_FC27_FINAL_ROOT],
+        timeout=180,
+    )
+    if move.returncode != 0:
+        if backup_path:
+            adb.run(["shell", "mv", backup_path, FIFA_FC27_FINAL_ROOT], timeout=90)
+        raise RuntimeError(
+            "تعذر نقل مجلد FIFA المؤقت إلى AndUnpr النهائي: " + _result_text(move)
+        )
+    return backup_path
+
+
+def _rollback_failed_fifa_promotion(
+    adb: _SafeGtaIvAdb,
+    backup_path: str,
+) -> None:
+    failed_path = (
+        FIFA_FC27_APP_FILES_ROOT
+        + "/AndUnpr.CNPlayHub-Incomplete-"
+        + secrets.token_hex(4)
+    )
+    adb.run(["shell", "mv", FIFA_FC27_FINAL_ROOT, failed_path], timeout=90)
+    if backup_path:
+        adb.run(["shell", "mv", backup_path, FIFA_FC27_FINAL_ROOT], timeout=90)
+
+
+def _verify_fifa_final_tree(
+    adb: _SafeGtaIvAdb,
+    sources: FifaFc27Sources,
+) -> bool:
+    return (
+        _remote_tree_matches(adb, FIFA_FC27_FINAL_DATA1, sources.data1)
+        and _remote_tree_matches(adb, FIFA_FC27_FINAL_DATA2, sources.data2)
+        and _remote_tree_matches(adb, FIFA_FC27_FINAL_OBB, sources.obb)
+    )
+
+
+def run_fifa_fc27_private_install(
+    *,
+    engine: Any,
+    device: str,
+    sources: FifaFc27Sources,
+) -> None:
+    """Install/update only FIFA, stage extracted folders, then promote AndUnpr."""
+    adb = _SafeGtaIvAdb(engine, str(device))
+    success = False
+    message = ""
+    backup_path = ""
+    stage_parent_created = False
+    try:
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء تثبيت FIFA قبل البدء.")
+
+        # Re-resolve the source on the worker thread to catch files changed
+        # after the UI preflight; the original files remain read-only.
+        current_sources = resolve_fifa_fc27_sources(sources.source_root)
+        if (
+            current_sources.total_files != sources.total_files
+            or current_sources.total_bytes != sources.total_bytes
+            or current_sources.apk_path != sources.apk_path
+        ):
+            raise RuntimeError(
+                "تغيرت ملفات مصدر FIFA بعد الفحص الأولي؛ أوقفنا العملية وأعد الفحص."
+            )
+        sources = current_sources
+
+        engine.statusChanged.emit("جاري تجهيز نسخة FIFA المعدّلة على الكمبيوتر دون لمس APK الأصلي...")
+        tools = _find_android_sdk_tools()
+        patched_apk = patch_fifa_fc27_apk(sources.apk_path, tools=tools)
+
+        profile = _read_fifa_device_profile(adb, sources, patched_apk)
+        engine.statusChanged.emit(
+            "فحص التوافق ناجح: "
+            + profile.model
+            + f" / Android API {profile.android_api}"
+            + " / armeabi-v7a"
+            + f" / المساحة الحرة {profile.free_bytes / (1024**3):.1f} GiB."
+        )
+
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء تثبيت FIFA قبل تحديث APK.")
+
+        # The exact original signature must match; package update then retains
+        # the app's existing private data and installs no companion package.
+        _ensure_fifa_apk_installed(adb, engine, patched_apk, tools)
+
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء تثبيت FIFA بعد تحديث APK.")
+
+        # If this exact data layout is already present, do not transfer again.
+        if _verify_fifa_final_tree(adb, sources):
+            success = True
+            message = (
+                "FIFA 16 MOD FC 27 V2.2 مثبتة بالفعل: تم تأكيد مجلدي DATA وملفات OBB "
+                "في AndUnpr الخاص بالتطبيق؛ لم نكرر النقل."
+            )
+            engine.progressChanged.emit(100, "--", "0s")
+            engine.statusChanged.emit(message)
+            return
+
+        engine.statusChanged.emit(
+            f"جاري تجهيز مساحة الاستقبال المؤقتة داخل {FIFA_FC27_APP_FILES_ROOT}..."
+        )
+        _require_ok(
+            adb.run(
+                ["shell", "mkdir", "-p",
+                 FIFA_FC27_STAGE_ROOT + "/data",
+                 FIFA_FC27_STAGE_ROOT + "/obb"],
+                timeout=45,
+            ),
+            "تعذر إنشاء مجلد الاستقبال المؤقت الخاص بـ FIFA",
+        )
+        stage_parent_created = True
+
+        engine.progressChanged.emit(5, "--", "--")
+        _push_tree(
+            adb,
+            engine,
+            sources.data1.path,
+            FIFA_FC27_STAGE_ROOT + "/data",
+            "DATA 1 - com.ea.gp.fifaworld1",
+            5,
+            29,
+        )
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء نقل DATA 1؛ بقيت الملفات المؤقتة للاستئناف.")
+
+        _push_tree(
+            adb,
+            engine,
+            sources.data2.path,
+            FIFA_FC27_STAGE_ROOT + "/data",
+            "DATA 2 - com.ea.gp.fifaworld",
+            29,
+            88,
+        )
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء نقل DATA 2؛ بقيت الملفات المؤقتة للاستئناف.")
+
+        _push_tree(
+            adb,
+            engine,
+            sources.obb.path,
+            FIFA_FC27_STAGE_ROOT + "/obb",
+            "OBB - com.ea.gp.fifaworld",
+            88,
+            96,
+        )
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء نقل OBB؛ بقيت الملفات المؤقتة للاستئناف.")
+
+        staged_data1 = _remote_tree_matches(
+            adb, FIFA_FC27_STAGE_ROOT + "/data/" + FIFA_FC27_DATA1_NAME, sources.data1
+        )
+        staged_data2 = _remote_tree_matches(
+            adb, FIFA_FC27_STAGE_ROOT + "/data/" + FIFA_FC27_DATA2_NAME, sources.data2
+        )
+        staged_obb = _remote_tree_matches(
+            adb, FIFA_FC27_STAGE_ROOT + "/obb/" + FIFA_FC27_OBB_NAME, sources.obb
+        )
+        if not (staged_data1 and staged_data2 and staged_obb):
+            raise RuntimeError(
+                "فشل التحقق من ملفات الاستقبال المؤقتة على الهاتف؛ "
+                "لم ننقلها إلى AndUnpr النهائي ولم نحذف ملفات المصدر."
+            )
+        _verify_remote_obb(adb, FIFA_FC27_STAGE_ROOT + "/obb/" + FIFA_FC27_OBB_NAME)
+
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء FIFA قبل نقل الملفات إلى المسار النهائي.")
+
+        engine.statusChanged.emit(
+            "اكتمل استقبال DATA 1 وDATA 2 وOBB؛ جاري نقل مجلد AndUnpr المؤقت إلى مسار اللعبة."
+        )
+        engine.progressChanged.emit(97, "--", "--")
+        backup_path = _promote_staged_fifa_root(adb)
+
+        if not _verify_fifa_final_tree(adb, sources):
+            _rollback_failed_fifa_promotion(adb, backup_path)
+            backup_path = ""
+            raise RuntimeError(
+                "لم يكتمل التحقق من مجلدات FIFA بعد النقل النهائي؛ "
+                "أعدنا المجلد السابق إن كان موجودًا، واحتفظنا بالبيانات غير المكتملة."
+            )
+
+        # Cleanup only the dedicated staging parent after the final tree is
+        # confirmed. Any previous AndUnpr is retained under its backup name.
+        cleanup = adb.run(["shell", "rm", "-rf", FIFA_FC27_STAGE_PARENT], timeout=90)
+        if cleanup.returncode != 0:
+            engine.statusChanged.emit(
+                "تم تثبيت بيانات FIFA والتحقق منها، لكن تعذر حذف مجلد الاستقبال المؤقت: "
+                + _result_text(cleanup)
+            )
+        engine.progressChanged.emit(100, "--", "0s")
+        success = True
+        message = (
+            "اكتمل تجهيز FIFA 16 MOD FC 27 V2.2. "
+            "تم تحديث APK بنفس شهادة التوقيع ونقل DATA 1 وDATA 2 وOBB إلى "
+            + FIFA_FC27_FINAL_ROOT
+            + ". لم نثبت أي تطبيق مساعد ولم نحذف APK أو مجلدات المصدر من الكمبيوتر."
+        )
+        if backup_path:
+            message += " احتفظنا بالبيانات السابقة في " + backup_path + "."
+        engine.statusChanged.emit(message)
+    except Exception as exc:
+        message = str(exc)
+        engine.statusChanged.emit("توقف تثبيت FIFA: " + message)
+    finally:
+        engine.finished.emit(success, message)

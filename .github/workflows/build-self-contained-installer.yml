@@ -350,6 +350,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC Turnip APK patcher simulation failed.' }
           python validation\gta_iv_auto_install_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'KafiaNet GTA IV source/device/private-install simulation failed.' }
+          python validation\fifa_fc27_auto_install_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'FIFA FC 27 V2.2 source, APK patch, ABI, and private-storage simulation failed.' }
           python validation\dashboard_artwork_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
           python validation\device_behavior_simulation.py

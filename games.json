@@ -46,5 +46,11 @@
         "destination": "GTA IV",
         "install": true,
         "privateInstaller": true
+    },
+    "FIFA 16 MOD FC 27 V2.2": {
+        "source": "D:\\games\\فيفا (FC Mobile)\\2027",
+        "destination": "FIFA 16 MOD FC 27 V2.2",
+        "install": true,
+        "privateInstaller": true
     }
 }

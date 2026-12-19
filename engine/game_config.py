@@ -146,12 +146,13 @@ DASHBOARD_GAME_VISUALS = {
     "Call of Duty Mobile": {"color": "#FF4D4D"},
     "Grand Theft Auto": {"color": "#9B59B6"},
     "GTA IV": {"color": "#C45B43"},
+    "FIFA 16 MOD FC 27 V2.2": {"color": "#3A86FF"},
 }
 
 DASHBOARD_GAME_ORDER = (
     "Fortnite", "Genshin Impact", "eFootball", "Free Fire",
     "PUBG Mobile", "PUBG Mobile Flash", "Call of Duty Mobile",
-    "Grand Theft Auto", "GTA IV",
+    "Grand Theft Auto", "GTA IV", "FIFA 16 MOD FC 27 V2.2",
 )
 
 _DISCOVERY_IGNORED_FOLDERS = {
