@@ -1,8 +1,9 @@
 """Safe CN PlayHub installer for FIFA 16 MOD FC 27 V2.2.
 
 The original APK is never modified. CN PlayHub creates a separate, re-signed
-APK whose Fastman92 data root and EAIO/rwfilesystem internal roots resolve to
-the target app's protected files/AndUnpr tree. Its embedded receiver writes
+APK whose Fastman92 and EAIO data roots resolve to the target app's protected
+files/AndUnpr tree. The RW filesystem keeps its original app-files base so its
+internal marker remains discoverable. Its embedded receiver writes
 every DATA/OBB file directly into that tree; no Android/data staging or second
 promotion pass is used.
 
@@ -491,7 +492,7 @@ def _rewrite_fifa_fc27_native_internal_root(
     expected_locals: str,
     apply: bool,
 ) -> bool:
-    """Pass the same files/AndUnpr root to EAIO/rwfilesystem native startup."""
+    """Pass files/AndUnpr to EAIO native startup only."""
     text = path.read_text(encoding="utf-8")
     block, start, end = _extract_fifa_smali_method(text, method_signature)
     if not any(line.strip() == expected_locals for line in block.splitlines()):
@@ -553,6 +554,41 @@ def _rewrite_fifa_fc27_native_internal_root(
     method_lines[line_index] = indent + _FIFA_FC27_NATIVE_STORAGE_HELPER_CALL + "\n"
     lines[start:end + 1] = method_lines
     path.write_text("".join(lines), encoding="utf-8")
+    return True
+
+
+
+def _verify_fifa_fc27_rwfilesystem_base(path: Path) -> bool:
+    """Keep RW filesystem's marker/cache base at the package files directory."""
+    text = path.read_text(encoding="utf-8")
+    block, _, _ = _extract_fifa_smali_method(
+        text, ".method public static Startup(Landroid/app/Activity;)V"
+    )
+    if not any(line.strip() == ".locals 5" for line in block.splitlines()):
+        raise ValueError("rwfilesystem.Startup register layout changed.")
+    instructions = _fifa_smali_instructions(block)
+    old_indices = [
+        index for index, line in enumerate(instructions)
+        if line == _FIFA_FC27_NATIVE_GET_FILES_DIR_CALL
+    ]
+    private_indices = [
+        index for index, line in enumerate(instructions)
+        if line == _FIFA_FC27_NATIVE_STORAGE_HELPER_CALL
+    ]
+    if len(old_indices) != 1 or private_indices:
+        raise ValueError(
+            "rwfilesystem.Startup must keep Activity.getFilesDir() for "
+            "rwfsmarker.dat; refusing to move its internal marker root."
+        )
+    if old_indices[0] + 1 >= len(instructions):
+        raise ValueError("rwfilesystem.Startup getFilesDir result is missing.")
+    result = re.fullmatch(
+        r"move-result-object ([vp][0-9]+)", instructions[old_indices[0] + 1]
+    )
+    if not result or result.group(1) != "v1":
+        raise ValueError(
+            "rwfilesystem.Startup getFilesDir result no longer feeds v1."
+        )
     return True
 
 
@@ -898,12 +934,7 @@ def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
                 expected_locals=".locals 4",
                 apply=False,
             )
-            and _rewrite_fifa_fc27_native_internal_root(
-                rwfilesystem,
-                method_signature=".method public static Startup(Landroid/app/Activity;)V",
-                expected_locals=".locals 5",
-                apply=False,
-            )
+            and _verify_fifa_fc27_rwfilesystem_base(rwfilesystem)
         )
     except (OSError, ValueError):
         return False
@@ -934,15 +965,10 @@ def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
         expected_locals=".locals 4",
         apply=True,
     )
-    _rewrite_fifa_fc27_native_internal_root(
-        rwfilesystem,
-        method_signature=".method public static Startup(Landroid/app/Activity;)V",
-        expected_locals=".locals 5",
-        apply=True,
-    )
+    _verify_fifa_fc27_rwfilesystem_base(rwfilesystem)
     if not _fifa_fc27_smali_is_patched(decoded_dir):
         raise ValueError(
-            "FIFA Fastman92 private AndUnpr root, EAIO, rwfilesystem and .nomedia smali patches failed post-edit verification."
+            "FIFA Fastman92 private AndUnpr root, EAIO private root, rwfilesystem marker base and .nomedia verification failed."
         )
 
 

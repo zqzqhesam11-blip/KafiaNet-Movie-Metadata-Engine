@@ -265,12 +265,16 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 "invoke-static {p0}, Lcom/ea/EAMIO/StorageDirectory;"
                 "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;"
             )
-            for native_smali in (eaio, rwfilesystem):
-                self.assertIn(native_private_root_call, native_smali)
-                self.assertNotIn(
-                    "invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;",
-                    native_smali,
-                )
+            self.assertIn(native_private_root_call, eaio)
+            self.assertNotIn(
+                "invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;",
+                eaio,
+            )
+            self.assertIn(
+                "invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;",
+                rwfilesystem,
+            )
+            self.assertNotIn(native_private_root_call, rwfilesystem)
             self.assertEqual(
                 (package / "Functions.smali").read_text(encoding="utf-8"),
                 functions_before,
@@ -297,6 +301,42 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             settings_path.write_text(text.replace(old, new, 1), encoding="utf-8")
             self.assertFalse(_fifa_fc27_smali_is_patched(root))
             with self.assertRaisesRegex(ValueError, "AndUnpr root lookup changed or is duplicated"):
+                _patch_fifa_fc27_smali(root)
+
+
+    def test_private_root_smali_patch_keeps_rwfilesystem_marker_base(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_private_root_smali_fixture(Path(temporary))
+            rwfilesystem_path = (
+                root / "smali" / "com" / "ea" / "rwfilesystem" / "rwfilesystem.smali"
+            )
+            before = rwfilesystem_path.read_bytes()
+            _patch_fifa_fc27_smali(root)
+            after = rwfilesystem_path.read_bytes()
+            self.assertEqual(before, after)
+            self.assertTrue(_fifa_fc27_smali_is_patched(root))
+
+    def test_private_root_smali_patch_rejects_rwfilesystem_private_marker_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_private_root_smali_fixture(Path(temporary))
+            rwfilesystem_path = (
+                root / "smali" / "com" / "ea" / "rwfilesystem" / "rwfilesystem.smali"
+            )
+            text = rwfilesystem_path.read_text(encoding="utf-8")
+            old = (
+                "    invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;\n"
+                "    move-result-object v1\n"
+            )
+            new = (
+                "    invoke-static {p0}, Lcom/ea/EAMIO/StorageDirectory;"
+                "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;\n"
+                "    move-result-object v1\n"
+            )
+            if text.count(old) != 1:
+                raise AssertionError("rwfilesystem fixture must have one original filesDir base")
+            rwfilesystem_path.write_text(text.replace(old, new, 1), encoding="utf-8")
+            self.assertFalse(_fifa_fc27_smali_is_patched(root))
+            with self.assertRaisesRegex(ValueError, "rwfilesystem.Startup must keep"):
                 _patch_fifa_fc27_smali(root)
 
     def test_private_root_smali_patch_is_idempotent(self):
