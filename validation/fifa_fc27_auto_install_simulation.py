@@ -86,6 +86,64 @@ def _make_private_root_smali_fixture(root: Path) -> Path:
         ".end method\n",
         encoding="utf-8",
     )
+
+    ea_root = root / "smali" / "com" / "ea"
+    eamio = ea_root / "EAMIO"
+    eaio = ea_root / "EAIO"
+    rwfilesystem = ea_root / "rwfilesystem"
+    for directory in (eamio, eaio, rwfilesystem):
+        directory.mkdir(parents=True)
+
+    (eamio / "StorageDirectory.smali").write_text(
+        ".class public Lcom/ea/EAMIO/StorageDirectory;\n"
+        ".field public static sActivity:Landroid/app/Activity;\n"
+        ".method public static GetInternalStorageDirectory()Ljava/lang/String;\n"
+        "    .locals 1\n"
+        "    sget-object v0, Lcom/ea/EAMIO/StorageDirectory;->sActivity:Landroid/app/Activity;\n"
+        "    invoke-virtual {v0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;\n"
+        "    move-result-object v0\n"
+        "    invoke-virtual {v0}, Ljava/io/File;->getAbsolutePath()Ljava/lang/String;\n"
+        "    move-result-object v0\n"
+        "    return-object v0\n"
+        ".end method\n"
+        ".method public static GetPrimaryExternalStorageDirectory()Ljava/lang/String;\n"
+        "    .locals 1\n"
+        "    invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v0\n"
+        "    invoke-virtual {v0}, Ljava/io/File;->getAbsolutePath()Ljava/lang/String;\n"
+        "    move-result-object v0\n"
+        "    return-object v0\n"
+        ".end method\n",
+        encoding="utf-8",
+    )
+    (eaio / "EAIO.smali").write_text(
+        ".class public Lcom/ea/EAIO/EAIO;\n"
+        ".method public static Startup(Landroid/app/Activity;)V\n"
+        "    .locals 4\n"
+        "    invoke-static {}, Landroid/os/Environment;->getDataDirectory()Ljava/io/File;\n"
+        "    move-result-object v0\n"
+        "    invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;\n"
+        "    move-result-object v1\n"
+        "    invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v2\n"
+        "    return-void\n"
+        ".end method\n",
+        encoding="utf-8",
+    )
+    (rwfilesystem / "rwfilesystem.smali").write_text(
+        ".class public Lcom/ea/rwfilesystem/rwfilesystem;\n"
+        ".method public static Startup(Landroid/app/Activity;)V\n"
+        "    .locals 5\n"
+        "    invoke-static {}, Landroid/os/Environment;->getDataDirectory()Ljava/io/File;\n"
+        "    move-result-object v0\n"
+        "    invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;\n"
+        "    move-result-object v1\n"
+        "    invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v2\n"
+        "    return-void\n"
+        ".end method\n",
+        encoding="utf-8",
+    )
     return root
 
 
@@ -120,12 +178,23 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = _make_private_root_smali_fixture(Path(temporary))
             package = root / "smali" / "com" / "fastman92" / "main_activity_launcher"
+            ea_root = root / "smali" / "com" / "ea"
+            storage_path = ea_root / "EAMIO" / "StorageDirectory.smali"
+            eaio_path = ea_root / "EAIO" / "EAIO.smali"
+            rwfilesystem_path = ea_root / "rwfilesystem" / "rwfilesystem.smali"
             functions_before = (package / "Functions.smali").read_text(encoding="utf-8")
+            primary_external_before = (
+                "invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;"
+                "->getExternalStorageDirectory()Ljava/io/File;"
+            )
 
             _patch_fifa_fc27_smali(root)
 
             altered = (package / "AlteredContext.smali").read_text(encoding="utf-8")
             settings = (package / "SettingsLoader.smali").read_text(encoding="utf-8")
+            storage = storage_path.read_text(encoding="utf-8")
+            eaio = eaio_path.read_text(encoding="utf-8")
+            rwfilesystem = rwfilesystem_path.read_text(encoding="utf-8")
             self.assertTrue(_fifa_fc27_smali_is_patched(root))
             self.assertIn(
                 "invoke-super {p0}, "
@@ -163,6 +232,28 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 ".method public static CheckIfDirectoryExists(ZLjava/io/File;ZZ)V",
                 settings,
             )
+            self.assertIn(
+                ".method public static GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;",
+                storage,
+            )
+            self.assertIn('const-string v2, "AndUnpr"', storage)
+            self.assertIn("invoke-virtual {v1}, Ljava/io/File;->mkdirs()Z", storage)
+            self.assertIn(
+                "invoke-static {v0}, Lcom/ea/EAMIO/StorageDirectory;"
+                "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;",
+                storage,
+            )
+            self.assertIn(primary_external_before, storage)
+            native_private_root_call = (
+                "invoke-static {p0}, Lcom/ea/EAMIO/StorageDirectory;"
+                "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;"
+            )
+            for native_smali in (eaio, rwfilesystem):
+                self.assertIn(native_private_root_call, native_smali)
+                self.assertNotIn(
+                    "invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;",
+                    native_smali,
+                )
             self.assertEqual(
                 (package / "Functions.smali").read_text(encoding="utf-8"),
                 functions_before,
@@ -173,15 +264,16 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             root = _make_private_root_smali_fixture(Path(temporary))
             _patch_fifa_fc27_smali(root)
             package = root / "smali" / "com" / "fastman92" / "main_activity_launcher"
-            first = {
-                name: (package / name).read_bytes()
-                for name in ("AlteredContext.smali", "SettingsLoader.smali")
-            }
+            paths = (
+                package / "AlteredContext.smali",
+                package / "SettingsLoader.smali",
+                root / "smali" / "com" / "ea" / "EAMIO" / "StorageDirectory.smali",
+                root / "smali" / "com" / "ea" / "EAIO" / "EAIO.smali",
+                root / "smali" / "com" / "ea" / "rwfilesystem" / "rwfilesystem.smali",
+            )
+            first = {str(path): path.read_bytes() for path in paths}
             _patch_fifa_fc27_smali(root)
-            second = {
-                name: (package / name).read_bytes()
-                for name in ("AlteredContext.smali", "SettingsLoader.smali")
-            }
+            second = {str(path): path.read_bytes() for path in paths}
             self.assertEqual(first, second)
 
     def test_private_root_smali_patch_rejects_unrecognised_override(self):
@@ -197,6 +289,34 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             )
             altered_path.write_text(text, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "no longer matches"):
+                _patch_fifa_fc27_smali(root)
+
+    def test_private_root_smali_patch_rejects_unrecognised_ea_native_root_register(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_private_root_smali_fixture(Path(temporary))
+            eaio_path = root / "smali" / "com" / "ea" / "EAIO" / "EAIO.smali"
+            text = eaio_path.read_text(encoding="utf-8").replace(
+                "    move-result-object v1\n",
+                "    move-result-object v2\n",
+                1,
+            )
+            eaio_path.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "no longer feeds v1"):
+                _patch_fifa_fc27_smali(root)
+
+    def test_private_root_smali_patch_rejects_modified_ea_private_helper(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_private_root_smali_fixture(Path(temporary))
+            _patch_fifa_fc27_smali(root)
+            storage_path = root / "smali" / "com" / "ea" / "EAMIO" / "StorageDirectory.smali"
+            text = storage_path.read_text(encoding="utf-8").replace(
+                'const-string v2, "AndUnpr"',
+                'const-string v2, "Android"',
+                1,
+            )
+            storage_path.write_text(text, encoding="utf-8")
+            self.assertFalse(_fifa_fc27_smali_is_patched(root))
+            with self.assertRaisesRegex(ValueError, "helper differs"):
                 _patch_fifa_fc27_smali(root)
 
     def test_private_root_smali_patch_rejects_duplicate_settings_root_call(self):

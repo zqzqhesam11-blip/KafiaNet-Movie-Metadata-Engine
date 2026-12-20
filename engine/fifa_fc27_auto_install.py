@@ -1,9 +1,10 @@
 """Safe CN PlayHub installer for FIFA 16 MOD FC 27 V2.2.
 
 The original APK is never modified. CN PlayHub creates a separate, re-signed
-APK whose Fastman92 data root uses Context.getFilesDir(). Its embedded receiver
-writes every DATA/OBB file directly into the target app's protected
-files/AndUnpr tree; no Android/data staging or second promotion pass is used.
+APK whose Fastman92 data root and EAIO/rwfilesystem internal roots resolve to
+the target app's protected files/AndUnpr tree. Its embedded receiver writes
+every DATA/OBB file directly into that tree; no Android/data staging or second
+promotion pass is used.
 
 No companion Android helper app is installed. The only package installed or
 updated on the phone is com.ea.gp.fifaworld1 itself.
@@ -273,6 +274,26 @@ _FIFA_FC27_NEW_EXTERNAL_ROOT_CALL = (
 _FIFA_FC27_CONTEXT_FILES_DIR_TARGET = (
     "Landroid/content/Context;->getFilesDir()Ljava/io/File;"
 )
+_FIFA_FC27_STORAGE_INTERNAL_SIGNATURE = (
+    ".method public static GetInternalStorageDirectory()Ljava/lang/String;"
+)
+_FIFA_FC27_STORAGE_HELPER_SIGNATURE = (
+    ".method public static GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;"
+)
+_FIFA_FC27_STORAGE_HELPER_CALL = (
+    "invoke-static {v0}, Lcom/ea/EAMIO/StorageDirectory;"
+    "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;"
+)
+_FIFA_FC27_NATIVE_STORAGE_HELPER_CALL = (
+    "invoke-static {p0}, Lcom/ea/EAMIO/StorageDirectory;"
+    "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;"
+)
+_FIFA_FC27_NATIVE_GET_FILES_DIR_CALL = (
+    "invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;"
+)
+_FIFA_FC27_EA_STORAGE_ABSOLUTE_PATH_CALL = (
+    "invoke-virtual {v0}, Ljava/io/File;->getAbsolutePath()Ljava/lang/String;"
+)
 
 
 def _find_fifa_smali_file(decoded_dir: Path, file_name: str) -> Path:
@@ -316,6 +337,218 @@ def _fifa_smali_instructions(method_block: str) -> list[str]:
             continue
         instructions.append(line)
     return instructions
+
+
+def _find_fifa_ea_smali_file(
+    decoded_dir: Path,
+    package_name: str,
+    file_name: str,
+) -> Path:
+    if package_name not in {"EAMIO", "EAIO", "rwfilesystem"}:
+        raise ValueError("Unsupported EA storage package: " + package_name)
+    candidates = sorted(decoded_dir.glob(
+        "smali*/com/ea/" + package_name + "/" + file_name
+    ))
+    if len(candidates) != 1 or not candidates[0].is_file():
+        raise ValueError(
+            "Apktool must decode exactly one com/ea/" + package_name
+            + "/" + file_name + " for the FIFA internal-storage patch."
+        )
+    return candidates[0]
+
+
+def _rewrite_fifa_fc27_storage_directory(path: Path, *, apply: bool) -> bool:
+    """Route EA's internal directory into files/AndUnpr without changing the external root."""
+    text = path.read_text(encoding="utf-8")
+    helper_starts = [
+        index for index, line in enumerate(text.splitlines())
+        if line.strip() == _FIFA_FC27_STORAGE_HELPER_SIGNATURE
+    ]
+    if len(helper_starts) > 1:
+        raise ValueError("StorageDirectory contains duplicate private-root helpers.")
+
+    helper_valid = False
+    helper_instructions = [
+        "invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;",
+        "move-result-object v0",
+        "new-instance v1, Ljava/io/File;",
+        'const-string v2, "AndUnpr"',
+        "invoke-direct {v1, v0, v2}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V",
+        "invoke-virtual {v1}, Ljava/io/File;->mkdirs()Z",
+        "return-object v1",
+    ]
+    if helper_starts:
+        helper_block, _, _ = _extract_fifa_smali_method(
+            text, _FIFA_FC27_STORAGE_HELPER_SIGNATURE
+        )
+        if (
+            not any(line.strip() == ".locals 3" for line in helper_block.splitlines())
+            or _fifa_smali_instructions(helper_block) != helper_instructions
+        ):
+            raise ValueError(
+                "StorageDirectory private-root helper differs from the verified "
+                "files/AndUnpr implementation."
+            )
+        helper_valid = True
+    elif "GetPrivateStorageDirectory" in text:
+        raise ValueError(
+            "StorageDirectory contains a partial or unrecognised private-root helper."
+        )
+
+    block, start, end = _extract_fifa_smali_method(
+        text, _FIFA_FC27_STORAGE_INTERNAL_SIGNATURE
+    )
+    if not any(line.strip() == ".locals 1" for line in block.splitlines()):
+        raise ValueError("StorageDirectory.GetInternalStorageDirectory register layout changed.")
+
+    old = [
+        "sget-object v0, Lcom/ea/EAMIO/StorageDirectory;->sActivity:Landroid/app/Activity;",
+        "invoke-virtual {v0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;",
+        "move-result-object v0",
+        _FIFA_FC27_EA_STORAGE_ABSOLUTE_PATH_CALL,
+        "move-result-object v0",
+        "return-object v0",
+    ]
+    new = [
+        "sget-object v0, Lcom/ea/EAMIO/StorageDirectory;->sActivity:Landroid/app/Activity;",
+        _FIFA_FC27_STORAGE_HELPER_CALL,
+        "move-result-object v0",
+        _FIFA_FC27_EA_STORAGE_ABSOLUTE_PATH_CALL,
+        "move-result-object v0",
+        "return-object v0",
+    ]
+    instructions = _fifa_smali_instructions(block)
+    if instructions == new:
+        if not helper_valid:
+            raise ValueError(
+                "StorageDirectory points to the private-root helper, but the helper is missing."
+            )
+        return True
+    if instructions != old:
+        raise ValueError(
+            "StorageDirectory.GetInternalStorageDirectory no longer matches the "
+            "verified EA filesDir method; refusing an unsafe patch."
+        )
+    if not apply:
+        return False
+
+    lines = text.splitlines(keepends=True)
+    replacement = (
+        _FIFA_FC27_STORAGE_INTERNAL_SIGNATURE + "\n"
+        "    .locals 1\n"
+        "\n"
+        "    sget-object v0, Lcom/ea/EAMIO/StorageDirectory;->sActivity:Landroid/app/Activity;\n"
+        "\n"
+        "    " + _FIFA_FC27_STORAGE_HELPER_CALL + "\n"
+        "\n"
+        "    move-result-object v0\n"
+        "\n"
+        "    " + _FIFA_FC27_EA_STORAGE_ABSOLUTE_PATH_CALL + "\n"
+        "\n"
+        "    move-result-object v0\n"
+        "\n"
+        "    return-object v0\n"
+        ".end method\n"
+    )
+    lines[start:end + 1] = [replacement]
+    updated = "".join(lines)
+    if not helper_valid:
+        if updated and not updated.endswith("\n"):
+            updated += "\n"
+        updated += (
+            "\n"
+            + _FIFA_FC27_STORAGE_HELPER_SIGNATURE + "\n"
+            "    .locals 3\n"
+            "\n"
+            "    invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;\n"
+            "\n"
+            "    move-result-object v0\n"
+            "\n"
+            "    new-instance v1, Ljava/io/File;\n"
+            "\n"
+            '    const-string v2, "AndUnpr"\n'
+            "\n"
+            "    invoke-direct {v1, v0, v2}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V\n"
+            "\n"
+            "    invoke-virtual {v1}, Ljava/io/File;->mkdirs()Z\n"
+            "\n"
+            "    return-object v1\n"
+            ".end method\n"
+        )
+    path.write_text(updated, encoding="utf-8")
+    return True
+
+
+def _rewrite_fifa_fc27_native_internal_root(
+    path: Path,
+    *,
+    method_signature: str,
+    expected_locals: str,
+    apply: bool,
+) -> bool:
+    """Pass the same files/AndUnpr root to EAIO/rwfilesystem native startup."""
+    text = path.read_text(encoding="utf-8")
+    block, start, end = _extract_fifa_smali_method(text, method_signature)
+    if not any(line.strip() == expected_locals for line in block.splitlines()):
+        raise ValueError(
+            method_signature + " register layout changed; refusing to patch the wrong call."
+        )
+
+    instructions = _fifa_smali_instructions(block)
+    old_indices = [
+        index for index, line in enumerate(instructions)
+        if line == _FIFA_FC27_NATIVE_GET_FILES_DIR_CALL
+    ]
+    new_indices = [
+        index for index, line in enumerate(instructions)
+        if line == _FIFA_FC27_NATIVE_STORAGE_HELPER_CALL
+    ]
+
+    def result_register(index: int) -> str | None:
+        if index + 1 >= len(instructions):
+            return None
+        match = re.fullmatch(
+            r"move-result-object ([vp][0-9]+)", instructions[index + 1]
+        )
+        return match.group(1) if match else None
+
+    if len(old_indices) == 0 and len(new_indices) == 1:
+        if result_register(new_indices[0]) != "v1":
+            raise ValueError(
+                method_signature + " private-root helper no longer feeds v1."
+            )
+        return True
+
+    if len(old_indices) != 1 or len(new_indices) != 0:
+        raise ValueError(
+            method_signature + " has an unexpected filesDir/private-root call count."
+        )
+    old_index = old_indices[0]
+    if result_register(old_index) != "v1":
+        raise ValueError(
+            method_signature + " filesDir result no longer feeds v1."
+        )
+    if not apply:
+        return False
+
+    lines = text.splitlines(keepends=True)
+    method_lines = lines[start:end + 1]
+    raw_indices = [
+        index for index, line in enumerate(method_lines)
+        if line.split("#", 1)[0].strip() == _FIFA_FC27_NATIVE_GET_FILES_DIR_CALL
+    ]
+    if len(raw_indices) != 1:
+        raise ValueError(
+            method_signature + " could not uniquely locate its internal filesDir call."
+        )
+    line_index = raw_indices[0]
+    indent = method_lines[line_index][
+        :len(method_lines[line_index]) - len(method_lines[line_index].lstrip())
+    ]
+    method_lines[line_index] = indent + _FIFA_FC27_NATIVE_STORAGE_HELPER_CALL + "\n"
+    lines[start:end + 1] = method_lines
+    path.write_text("".join(lines), encoding="utf-8")
+    return True
 
 
 def _rewrite_fifa_fc27_altered_context(path: Path, *, apply: bool) -> bool:
@@ -550,10 +783,30 @@ def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
         settings_loader = _find_fifa_smali_file(
             decoded_dir, "SettingsLoader.smali"
         )
+        storage_directory = _find_fifa_ea_smali_file(
+            decoded_dir, "EAMIO", "StorageDirectory.smali"
+        )
+        eaio = _find_fifa_ea_smali_file(decoded_dir, "EAIO", "EAIO.smali")
+        rwfilesystem = _find_fifa_ea_smali_file(
+            decoded_dir, "rwfilesystem", "rwfilesystem.smali"
+        )
         return (
             _rewrite_fifa_fc27_altered_context(altered_context, apply=False)
             and _rewrite_fifa_fc27_settings_loader(settings_loader, apply=False)
             and _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=False)
+            and _rewrite_fifa_fc27_storage_directory(storage_directory, apply=False)
+            and _rewrite_fifa_fc27_native_internal_root(
+                eaio,
+                method_signature=".method public static Startup(Landroid/app/Activity;)V",
+                expected_locals=".locals 4",
+                apply=False,
+            )
+            and _rewrite_fifa_fc27_native_internal_root(
+                rwfilesystem,
+                method_signature=".method public static Startup(Landroid/app/Activity;)V",
+                expected_locals=".locals 5",
+                apply=False,
+            )
         )
     except (OSError, ValueError):
         return False
@@ -566,12 +819,32 @@ def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
     settings_loader = _find_fifa_smali_file(
         decoded_dir, "SettingsLoader.smali"
     )
+    storage_directory = _find_fifa_ea_smali_file(
+        decoded_dir, "EAMIO", "StorageDirectory.smali"
+    )
+    eaio = _find_fifa_ea_smali_file(decoded_dir, "EAIO", "EAIO.smali")
+    rwfilesystem = _find_fifa_ea_smali_file(
+        decoded_dir, "rwfilesystem", "rwfilesystem.smali"
+    )
     _rewrite_fifa_fc27_altered_context(altered_context, apply=True)
     _rewrite_fifa_fc27_settings_loader(settings_loader, apply=True)
     _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=True)
+    _rewrite_fifa_fc27_storage_directory(storage_directory, apply=True)
+    _rewrite_fifa_fc27_native_internal_root(
+        eaio,
+        method_signature=".method public static Startup(Landroid/app/Activity;)V",
+        expected_locals=".locals 4",
+        apply=True,
+    )
+    _rewrite_fifa_fc27_native_internal_root(
+        rwfilesystem,
+        method_signature=".method public static Startup(Landroid/app/Activity;)V",
+        expected_locals=".locals 5",
+        apply=True,
+    )
     if not _fifa_fc27_smali_is_patched(decoded_dir):
         raise ValueError(
-            "FIFA private filesDir and AndUnpr .nomedia smali patches failed post-edit verification."
+            "FIFA Fastman92, EAIO, rwfilesystem and AndUnpr .nomedia smali patches failed post-edit verification."
         )
 
 
@@ -579,7 +852,7 @@ def _is_dex_root_patched(
     apk_path: Path,
     tools: FifaFc27SdkTools,
 ) -> bool:
-    """Verify private-root and AndUnpr startup smali edits by decoding the actual APK."""
+    """Verify Fastman92, EAIO and rwfilesystem private-root edits in the actual APK."""
     try:
         with zipfile.ZipFile(apk_path, "r") as archive:
             names = set(archive.namelist())
