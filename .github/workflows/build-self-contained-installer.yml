@@ -22,6 +22,7 @@ on:
       - feature/kafianet-fc27-private-storage-20261219
       - feature/unified-android-game-storage-20261220
       - feature/game-private-direct-ingest-20261220
+      - fix/private-game-batch-stream-20261220
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'

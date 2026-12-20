@@ -1362,56 +1362,26 @@ def run_fifa_fc27_private_install(
         transfer_id = "fc27-" + secrets.token_hex(12)
         total_bytes = sources.total_bytes
         total_files = sources.total_files
-        completed_bytes = 0
-        completed_files = 0
-
         engine.progressChanged.emit(5, "--", "--")
-        transfer.upload_tree(
-            sources.data1.path,
-            "data/" + FIFA_FC27_DATA1_NAME,
-            label="DATA 1 - " + FIFA_FC27_DATA1_NAME,
+        uploaded_files, planned_files = transfer.upload_trees(
+            [
+                (sources.data1.path, "data/" + FIFA_FC27_DATA1_NAME),
+                (sources.data2.path, "data/" + FIFA_FC27_DATA2_NAME),
+                (sources.obb.path, "obb/" + FIFA_FC27_OBB_NAME),
+            ],
             progress_callback=progress,
             transfer_id=transfer_id,
-            completed_before=completed_bytes,
+            completed_before=0,
             total_bytes=total_bytes,
-            file_index_before=completed_files,
+            file_index_before=0,
             total_file_count=total_files,
         )
-        completed_bytes += sources.data1.total_bytes
-        completed_files += sources.data1.file_count
+        if uploaded_files != total_files or planned_files != total_files:
+            raise RuntimeError(
+                f"دفعة FIFA لم تتضمن جميع الملفات المطلوبة: {uploaded_files}/{total_files}."
+            )
         if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء نقل DATA 1؛ تبقى الملفات المكتملة في وجهاتها النهائية داخل FIFA.")
-
-        transfer.upload_tree(
-            sources.data2.path,
-            "data/" + FIFA_FC27_DATA2_NAME,
-            label="DATA 2 - " + FIFA_FC27_DATA2_NAME,
-            progress_callback=progress,
-            transfer_id=transfer_id,
-            completed_before=completed_bytes,
-            total_bytes=total_bytes,
-            file_index_before=completed_files,
-            total_file_count=total_files,
-        )
-        completed_bytes += sources.data2.total_bytes
-        completed_files += sources.data2.file_count
-        if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء نقل DATA 2؛ تبقى الملفات المكتملة في وجهاتها النهائية داخل FIFA.")
-
-        transfer.upload_tree(
-            sources.obb.path,
-            "obb/" + FIFA_FC27_OBB_NAME,
-            label="OBB - " + FIFA_FC27_OBB_NAME,
-            progress_callback=progress,
-            transfer_id=transfer_id,
-            completed_before=completed_bytes,
-            total_bytes=total_bytes,
-            file_index_before=completed_files,
-            total_file_count=total_files,
-        )
-
-        if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء استقبال OBB؛ تبقى الملفات المكتملة داخل FIFA.")
+            raise RuntimeError("تم إلغاء استقبال دفعة FIFA؛ الملفات المكتملة تبقى داخل وجهاتها النهائية.")
 
         # Verify the three destination trees in-place through the receiver that
         # owns the protected directory. No ADB shell reads or promotion copy.

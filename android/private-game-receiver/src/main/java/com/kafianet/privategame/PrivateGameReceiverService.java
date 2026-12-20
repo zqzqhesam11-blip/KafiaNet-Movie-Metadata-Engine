@@ -42,6 +42,10 @@ public final class PrivateGameReceiverService extends Service {
     private static final String CHANNEL_ID = "cnph_private_game_transfer";
     private static final int NOTIFICATION_ID = 43862;
     private static final long MAX_FILE_BYTES = 200L * 1024L * 1024L * 1024L;
+    private static final long MAX_BATCH_BYTES = 1024L * 1024L * 1024L * 1024L;
+    private static final int MAX_BATCH_FILES = 250000;
+    private static final int MAX_METADATA_BYTES = 65536;
+    private static final int BATCH_BUFFER_BYTES = 4 * 1024 * 1024;
 
     private final ExecutorService clients = Executors.newFixedThreadPool(2);
     private volatile boolean running;
@@ -181,6 +185,10 @@ public final class PrivateGameReceiverService extends Service {
                 respond(output, 200, health().toString());
                 return;
             }
+            if ("POST".equals(method) && "/batch".equals(route)) {
+                handleBatch(input, output, headers);
+                return;
+            }
 
             Map<String, String> query = parseQuery(target);
             String relativePath = query.get("path");
@@ -257,26 +265,8 @@ public final class PrivateGameReceiverService extends Service {
                 respond(output, 500, error("Cannot create destination directory"));
                 return;
             }
-            if (destination.exists()) {
-                drainExactly(input, length);
-                if (!destination.isFile() || destination.length() != length) {
-                    JSONObject conflict = new JSONObject();
-                    conflict.put("ok", false);
-                    conflict.put("code", "DESTINATION_CONFLICT");
-                    conflict.put("error", "An existing private game file has a different size; it was preserved.");
-                    conflict.put("name", destination.getName());
-                    conflict.put("size", destination.isFile() ? destination.length() : -1L);
-                    respond(output, 409, conflict.toString());
-                    return;
-                }
-                JSONObject skipped = new JSONObject();
-                skipped.put("ok", true);
-                skipped.put("skipped", true);
-                skipped.put("name", destination.getName());
-                skipped.put("bytes", 0L);
-                skipped.put("size", destination.length());
-                skipped.put("path", destination.getAbsolutePath());
-                respond(output, 200, skipped.toString());
+            if (destination.exists() && !destination.isFile()) {
+                respond(output, 409, error("A directory already exists at the destination file path."));
                 return;
             }
             if (parent.getUsableSpace() < length) {
@@ -298,36 +288,18 @@ public final class PrivateGameReceiverService extends Service {
             long copied;
             try (FileOutputStream file = new FileOutputStream(partial, false)) {
                 copied = copyExactly(input, file, length);
-                file.flush();
-                file.getFD().sync();
+                // Closing the stream flushes userspace buffers; no per-file fsync.
             }
-            if (destination.exists()) {
-                // A concurrent upload completed first. Preserve its final file.
-                //noinspection ResultOfMethodCallIgnored
-                partial.delete();
-                partial = null;
-                if (!destination.isFile() || destination.length() != length) {
-                    respond(output, 409, error("An existing private game file has a different size; it was preserved."));
-                    return;
-                }
-                JSONObject skipped = new JSONObject();
-                skipped.put("ok", true);
-                skipped.put("skipped", true);
-                skipped.put("name", destination.getName());
-                skipped.put("bytes", 0L);
-                skipped.put("size", destination.length());
-                skipped.put("path", destination.getAbsolutePath());
-                respond(output, 200, skipped.toString());
-                return;
-            }
-            if (!partial.renameTo(destination)) {
-                throw new IOException("Could not atomically finalize received file");
+            boolean replaced = destination.exists();
+            if (!replaceFile(partial, destination)) {
+                throw new IOException("Could not atomically replace received game file");
             }
             partial = null;
 
             JSONObject accepted = new JSONObject();
             accepted.put("ok", true);
             accepted.put("skipped", false);
+            accepted.put("replaced", replaced);
             accepted.put("name", destination.getName());
             accepted.put("bytes", copied);
             accepted.put("size", destination.length());
@@ -349,6 +321,141 @@ public final class PrivateGameReceiverService extends Service {
         } finally {
             try { socket.close(); } catch (IOException ignored) { }
         }
+    }
+
+
+    private void handleBatch(InputStream input, OutputStream output,
+                             Map<String, String> headers) throws Exception {
+        if ("chunked".equalsIgnoreCase(headers.get("transfer-encoding"))) {
+            respond(output, 501, error("Chunked batch uploads are not supported"));
+            return;
+        }
+        long bodyLength = parseLength(headers.get("content-length"));
+        long fileCountValue = parseLength(headers.get("x-cnph-batch-file-count"));
+        long overallFileCount = parseLength(headers.get("x-cnph-transfer-file-count"));
+        long totalFileBytes = parseLength(headers.get("x-cnph-transfer-total-bytes"));
+        long batchFileBytes = parseLength(headers.get("x-cnph-batch-bytes"));
+        if (bodyLength < 1L || bodyLength > MAX_BATCH_BYTES
+                || fileCountValue < 1L || fileCountValue > MAX_BATCH_FILES
+                || totalFileBytes < 0L || batchFileBytes < 0L) {
+            respond(output, 413, error("Batch size or file count is outside the allowed range"));
+            return;
+        }
+
+        if (overallFileCount < 1L) overallFileCount = fileCountValue;
+        int fileCount = (int) fileCountValue;
+        File root = receiverRoot();
+        byte[] copyBuffer = new byte[BATCH_BUFFER_BYTES];
+        long consumed = 0L;
+        long copiedBytes = 0L;
+        int replacedFiles = 0;
+
+        for (int index = 1; index <= fileCount; index++) {
+            int pathLength = readInt32(input);
+            long fileLength = readInt64(input);
+            int displayIndex = readInt32(input);
+            consumed += 16L;
+            if (pathLength < 1 || pathLength > MAX_METADATA_BYTES
+                    || consumed + pathLength > bodyLength) {
+                throw new IOException("Invalid private game batch path header");
+            }
+            byte[] pathBytes = new byte[pathLength];
+            readExactly(input, pathBytes, pathLength);
+            consumed += pathLength;
+            String relativePath = new String(pathBytes, StandardCharsets.UTF_8);
+            if (fileLength < 0L || fileLength > MAX_FILE_BYTES
+                    || consumed + fileLength > bodyLength) {
+                respond(output, 413, error("A batch file size is outside the allowed range"));
+                return;
+            }
+
+            File destination = resolveDestination(relativePath);
+            if (destination == null) {
+                respond(output, 400, error("Unsafe destination path in batch"));
+                return;
+            }
+            File parent = destination.getParentFile();
+            if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+                respond(output, 500, error("Cannot create batch destination directory"));
+                return;
+            }
+            if (destination.exists() && !destination.isFile()) {
+                respond(output, 409, error("A directory already exists at a batch file destination"));
+                return;
+            }
+            if (parent.getUsableSpace() < fileLength) {
+                // Drain the rest of this HTTP request before replying so the
+                // sender receives a clean 507 instead of a broken USB socket.
+                drainExactly(input, bodyLength - consumed);
+                consumed = bodyLength;
+                JSONObject noSpace = new JSONObject();
+                noSpace.put("ok", false);
+                noSpace.put("code", "INSUFFICIENT_STORAGE");
+                noSpace.put("error", "Not enough free space for " + destination.getName());
+                respond(output, 507, noSpace.toString());
+                return;
+            }
+
+            String displayName = destination.getName();
+            if (index == 1 || index % 1000 == 0 || index == fileCount) {
+                updateNotification("استقبال " + displayName
+                        + " (" + displayIndex + "/" + overallFileCount + ")");
+            }
+
+            File partial = new File(parent,
+                    "." + destination.getName() + "." + UUID.randomUUID() + ".cnph-part");
+            boolean completed = false;
+            try {
+                long copied;
+                try (FileOutputStream file = new FileOutputStream(partial, false)) {
+                    copied = copyExactly(input, file, fileLength, copyBuffer);
+                }
+                consumed += copied;
+                copiedBytes += copied;
+                boolean replacing = destination.exists();
+                if (!replaceFile(partial, destination)) {
+                    throw new IOException("Could not atomically replace batch file: " + destination.getName());
+                }
+                if (replacing) replacedFiles++;
+                completed = true;
+            } finally {
+                if (!completed && partial.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    partial.delete();
+                }
+            }
+        }
+
+        if (consumed != bodyLength || copiedBytes != batchFileBytes
+                || copiedBytes > totalFileBytes) {
+            throw new IOException("Private game batch framing or byte totals did not match");
+        }
+        JSONObject accepted = new JSONObject();
+        accepted.put("ok", true);
+        accepted.put("files", fileCount);
+        accepted.put("bytes", copiedBytes);
+        accepted.put("replaced", replacedFiles);
+        accepted.put("path", root.getAbsolutePath());
+        respond(output, 201, accepted.toString());
+        updateNotification("اكتمل استقبال " + fileCount + " ملف");
+    }
+
+    private static boolean replaceFile(File partial, File destination) {
+        if (!destination.exists()) return partial.renameTo(destination);
+        if (!destination.isFile()) return false;
+        if (partial.renameTo(destination)) return true;
+
+        File backup = new File(destination.getParentFile(),
+                "." + destination.getName() + "." + UUID.randomUUID() + ".cnph-backup");
+        if (!destination.renameTo(backup)) return false;
+        if (partial.renameTo(destination)) {
+            //noinspection ResultOfMethodCallIgnored
+            backup.delete();
+            return true;
+        }
+        //noinspection ResultOfMethodCallIgnored
+        backup.renameTo(destination);
+        return false;
     }
 
     private JSONObject health() throws Exception {
@@ -476,9 +583,40 @@ public final class PrivateGameReceiverService extends Service {
         }
     }
 
+    private static int readInt32(InputStream input) throws IOException {
+        int a = input.read();
+        int b = input.read();
+        int c = input.read();
+        int d = input.read();
+        if ((a | b | c | d) < 0) throw new IOException("Connection closed inside batch frame header");
+        return ((a & 0xff) << 24) | ((b & 0xff) << 16)
+                | ((c & 0xff) << 8) | (d & 0xff);
+    }
+
+    private static long readInt64(InputStream input) throws IOException {
+        long high = ((long) readInt32(input)) & 0xffffffffL;
+        long low = ((long) readInt32(input)) & 0xffffffffL;
+        return (high << 32) | low;
+    }
+
+    private static void readExactly(InputStream input, byte[] buffer, int length)
+            throws IOException {
+        int offset = 0;
+        while (offset < length) {
+            int count = input.read(buffer, offset, length - offset);
+            if (count < 0) throw new IOException("Connection closed inside batch metadata");
+            if (count == 0) continue;
+            offset += count;
+        }
+    }
+
     private static long copyExactly(InputStream input, OutputStream output, long length)
             throws IOException {
-        byte[] buffer = new byte[1024 * 1024];
+        return copyExactly(input, output, length, new byte[1024 * 1024]);
+    }
+
+    private static long copyExactly(InputStream input, OutputStream output, long length,
+                                    byte[] buffer) throws IOException {
         long remaining = length;
         while (remaining > 0) {
             int count = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));

@@ -1,8 +1,10 @@
 """Regression tests for ADB-forwarded writes through each game's own private receiver."""
 from __future__ import annotations
 
+import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 import sys
 
@@ -101,6 +103,140 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         with self.assertRaises(PrivateGameTransferError):
             session._health()
 
+    def test_batch_upload_uses_one_connection_for_multiple_files(self):
+        session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
+        session.host_port = 45678
+
+        class FakeResponse:
+            status = 201
+
+            @staticmethod
+            def read(_limit):
+                return b'{"ok":true,"files":2,"bytes":3,"replaced":1}'
+
+        class FakeConnection:
+            def __init__(self):
+                self.headers = {}
+                self.body = bytearray()
+                self.request = None
+                self.closed = False
+
+            def putrequest(self, method, path):
+                self.request = (method, path)
+
+            def putheader(self, key, value):
+                self.headers[key.lower()] = value
+
+            def endheaders(self):
+                pass
+
+            def send(self, payload):
+                self.body.extend(payload)
+
+            @staticmethod
+            def getresponse():
+                return FakeResponse()
+
+            def close(self):
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first = root / "one.bin"
+            second = root / "two.bin"
+            first.write_bytes(b"A")
+            second.write_bytes(b"BC")
+            connection = FakeConnection()
+            with patch(
+                "engine.private_game_transfer.http.client.HTTPConnection",
+                return_value=connection,
+            ) as connection_factory:
+                result = session._upload_batch(
+                    [(first, "data/one.bin", 1), (second, "data/two.bin", 2)],
+                    transfer_total_bytes=3,
+                    transfer_file_count=2,
+                )
+
+            connection_factory.assert_called_once()
+            self.assertEqual(connection.request, ("POST", "/batch"))
+            self.assertTrue(connection.closed)
+            self.assertEqual(int(connection.headers["content-length"]), len(connection.body))
+            self.assertEqual(connection.headers["x-cnph-batch-file-count"], "2")
+            self.assertEqual(connection.headers["x-cnph-batch-bytes"], "3")
+            cursor = 0
+            records = []
+            for _ in range(2):
+                path_length, size, _file_index = struct.unpack_from(">IQI", connection.body, cursor)
+                cursor += 16
+                path = bytes(connection.body[cursor:cursor + path_length]).decode("utf-8")
+                cursor += path_length
+                content = bytes(connection.body[cursor:cursor + size])
+                cursor += size
+                records.append((path, content))
+            self.assertEqual(cursor, len(connection.body))
+            self.assertEqual(records, [("data/one.bin", b"A"), ("data/two.bin", b"BC")])
+            self.assertFalse(result["skipped"])
+
+    def test_single_file_upload_uses_batch_and_never_skips_same_name(self):
+        session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
+        session.host_port = 45678
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "replacement.bin"
+            source.write_bytes(b"new-data")
+            observed = []
+
+            def fake_batch(entries, **kwargs):
+                observed.extend(entries)
+                return {"ok": True, "files": 1, "bytes": 8, "replaced": 1}
+
+            session._upload_batch = fake_batch
+            result = session.upload_file(source, "data/replacement.bin")
+
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(observed[0][1], "data/replacement.bin")
+        self.assertFalse(result["skipped"])
+        self.assertEqual(result["bytes"], 8)
+        self.assertEqual(result["replaced"], 1)
+
+    def test_upload_trees_combines_multiple_game_roots_into_one_batch(self):
+        session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
+        session.host_port = 45678
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data1 = root / "data1"
+            data2 = root / "data2"
+            obb = root / "obb"
+            data1.mkdir()
+            data2.mkdir()
+            obb.mkdir()
+            (data1 / "a.bin").write_bytes(b"DATA1")
+            (data2 / "b.bin").write_bytes(b"DATA2")
+            (obb / "main.obb").write_bytes(b"OBB!")
+            captured = []
+
+            def fake_batch(entries, **kwargs):
+                captured.append((list(entries), kwargs))
+                return {"ok": True, "files": len(entries), "bytes": 14}
+
+            session._upload_batch = fake_batch
+            transferred, file_count = session.upload_trees(
+                [
+                    (data1, "data/DATA1"),
+                    (data2, "data/DATA2"),
+                    (obb, "obb/FIFA"),
+                ],
+                total_bytes=14,
+                total_file_count=3,
+            )
+
+        self.assertEqual((transferred, file_count), (3, 3))
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(
+            [entry[1] for entry in captured[0][0]],
+            ["data/DATA1/a.bin", "data/DATA2/b.bin", "obb/FIFA/main.obb"],
+        )
+        self.assertEqual(captured[0][1]["transfer_file_count"], 3)
+
     def test_upload_tree_streams_source_relative_paths_without_local_rewrite(self):
         session = self.make_session("com.kafianet.libertyrecomp", "install")
         with tempfile.TemporaryDirectory() as temporary:
@@ -109,12 +245,18 @@ class PrivateGameTransferSimulation(unittest.TestCase):
             (root / "disc" / "game.iso").write_bytes(b"iso")
             (root / "title-update.bin").write_bytes(b"tu8")
             observed: list[tuple[str, str]] = []
+            session.host_port = 45678
 
-            def fake_upload(source, relative, **kwargs):
-                observed.append((Path(source).name, relative))
-                return {"ok": True, "skipped": False, "size": Path(source).stat().st_size}
+            def fake_batch(entries, **kwargs):
+                observed.extend((Path(source).name, relative) for source, relative, _size in entries)
+                return {
+                    "ok": True,
+                    "files": len(entries),
+                    "bytes": sum(size for _source, _relative, size in entries),
+                    "replaced": 1,
+                }
 
-            session.upload_file = fake_upload
+            session._upload_batch = fake_batch
             transferred, file_count = session.upload_tree(
                 root,
                 "install",
@@ -141,6 +283,24 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertIn('["forward", "tcp:0"', source)
         self.assertNotIn("Android/data", source.split("def upload_file(", 1)[1].split("def upload_tree(", 1)[0])
         self.assertNotIn("push", source.split("def upload_file(", 1)[1].split("def upload_tree(", 1)[0])
+        self.assertIn('connection.putrequest("POST", "/batch")', source)
+        self.assertIn('"X-CNPH-Batch-File-Count"', source)
+        receiver = (
+            ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
+            / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"/batch"', receiver)
+        self.assertIn("replaceFile(partial, destination)", receiver)
+        self.assertNotIn("getFD().sync()", receiver)
+        fifa_source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
+        self.assertIn("transfer.upload_trees(", fifa_source)
+        self.assertIn("(sources.data1.path,", fifa_source)
+        self.assertIn("(sources.data2.path,", fifa_source)
+        self.assertIn("(sources.obb.path,", fifa_source)
+        self.assertNotIn("transfer.upload_tree(", fifa_source)
+        gta_source = (ROOT / "engine" / "gta_iv_auto_install.py").read_text(encoding="utf-8")
+        self.assertIn("transfer.upload_files(", gta_source)
+        self.assertNotIn("transfer.upload_file(", gta_source)
 
 
 if __name__ == "__main__":

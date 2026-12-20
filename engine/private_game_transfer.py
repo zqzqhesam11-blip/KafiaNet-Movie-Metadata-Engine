@@ -11,6 +11,7 @@ import json
 import re
 import secrets
 import socket
+import struct
 import time
 from pathlib import Path
 from urllib.parse import urlencode
@@ -216,6 +217,218 @@ class PrivateGameTransferSession:
             raise PrivateGameTransferError("مسار الملف النسبي إلى اللعبة غير آمن.")
         return "/".join(parts)
 
+
+    def _upload_batch(
+        self,
+        entries: list[tuple[Path, str, int]],
+        *,
+        progress_callback=None,
+        transfer_id: str = "",
+        transfer_total_bytes: int = 0,
+        transfer_completed_bytes: int = 0,
+        transfer_file_index: int = 1,
+        transfer_file_count: int = 1,
+    ) -> dict[str, Any]:
+        """Send a complete file group over one authenticated HTTP/ADB connection.
+
+        Each record has a compact binary header (path length, byte length,
+        file index, UTF-8 path) followed by exactly the file's raw bytes.
+        Replaying the whole batch is safe because destination files are replaced.
+        """
+        if not entries:
+            raise PrivateGameTransferError("لا توجد ملفات لإرسالها.")
+        if self.host_port is None:
+            raise PrivateGameTransferError("قناة ADB Forward غير جاهزة.")
+
+        frames: list[tuple[Path, int, bytes]] = []
+        data_bytes = 0
+        wire_bytes = 0
+        for offset, (source, relative, length) in enumerate(entries, 1):
+            self._check_cancelled()
+            if not source.is_file() or source.is_symlink():
+                raise PrivateGameTransferError(
+                    "ملف المصدر غير موجود أو ليس ملفًا عاديًا: " + str(source)
+                )
+            safe_relative = self._safe_relative_path(relative)
+            actual_length = source.stat().st_size
+            if actual_length != int(length):
+                raise PrivateGameTransferError("حجم الملف تغير قبل بدء الإرسال: " + str(source))
+            path_bytes = safe_relative.encode("utf-8")
+            if not path_bytes or len(path_bytes) > 65536:
+                raise PrivateGameTransferError("مسار الملف تجاوز الحد المسموح.")
+            frame_header = struct.pack(
+                ">IQI",
+                len(path_bytes),
+                actual_length,
+                int(transfer_file_index) + offset - 1,
+            ) + path_bytes
+            frames.append((source, actual_length, frame_header))
+            data_bytes += actual_length
+            wire_bytes += len(frame_header) + actual_length
+
+        all_bytes = max(data_bytes, int(transfer_total_bytes or data_bytes))
+        file_count = max(1, int(transfer_file_count or len(entries)))
+        base_completed = max(0, int(transfer_completed_bytes or 0))
+        start_index = int(transfer_file_index or 1)
+
+        for attempt in range(2):
+            self._check_cancelled()
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", int(self.host_port or 0), timeout=4 * 60 * 60
+            )
+            sent_data = 0
+            try:
+                connection.putrequest("POST", "/batch")
+                headers = {
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(wire_bytes),
+                    "X-CNPH-Token": self.token,
+                    "X-CNPH-Transfer-Id": transfer_id or "private-game",
+                    "X-CNPH-Transfer-Total-Bytes": str(all_bytes),
+                    "X-CNPH-Transfer-Completed-Bytes": str(base_completed),
+                    "X-CNPH-Transfer-File-Index": str(start_index),
+                    "X-CNPH-Transfer-File-Count": str(file_count),
+                    "X-CNPH-Batch-File-Count": str(len(entries)),
+                    "X-CNPH-Batch-Bytes": str(data_bytes),
+                    "Connection": "close",
+                }
+                for key, value in headers.items():
+                    connection.putheader(key, value)
+                connection.endheaders()
+                last_progress_at = 0.0
+
+                def emit_progress(done_bytes: int, file_number: int, file_name: str, *, force: bool = False) -> None:
+                    nonlocal last_progress_at
+                    if progress_callback is None:
+                        return
+                    now = time.monotonic()
+                    if force or now - last_progress_at >= 0.15:
+                        progress_callback(
+                            min(all_bytes, base_completed + done_bytes),
+                            all_bytes,
+                            file_number,
+                            file_count,
+                            file_name,
+                        )
+                        last_progress_at = now
+
+                for offset, (source, length, frame_header) in enumerate(frames, 1):
+                    self._check_cancelled()
+                    connection.send(frame_header)
+                    sent_file = 0
+                    with source.open("rb") as stream:
+                        while True:
+                            self._check_cancelled()
+                            chunk = stream.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            connection.send(chunk)
+                            sent_file += len(chunk)
+                            sent_data += len(chunk)
+                            emit_progress(
+                                sent_data,
+                                start_index + offset - 1,
+                                source.name,
+                            )
+                    if sent_file != length:
+                        raise PrivateGameTransferError(
+                            f"حجم الملف تغير أثناء الإرسال: المتوقع {length} والمُرسل {sent_file}."
+                        )
+                    emit_progress(
+                        sent_data,
+                        start_index + offset - 1,
+                        source.name,
+                    )
+
+                response = connection.getresponse()
+                raw = response.read(1024 * 1024)
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise PrivateGameTransferError(
+                        f"رد مستقبل اللعبة غير صالح (HTTP {response.status})."
+                    ) from exc
+                if not isinstance(payload, dict):
+                    raise PrivateGameTransferError("رد مستقبل اللعبة لا يحتوي JSON object.")
+                if response.status == 507 or payload.get("code") == "INSUFFICIENT_STORAGE":
+                    raise PrivateGameInsufficientStorageError(
+                        "INSUFFICIENT_STORAGE: "
+                        + str(payload.get("error") or "لا توجد مساحة كافية.")
+                    )
+                if response.status not in (200, 201) or payload.get("ok") is not True:
+                    raise PrivateGameTransferError(
+                        str(payload.get("error") or f"فشل استقبال دفعة الملفات (HTTP {response.status}).")
+                    )
+                if int(payload.get("files") or 0) != len(entries):
+                    raise PrivateGameTransferError("المستقبل لم يؤكد عدد الملفات الكامل للدفعة.")
+                if int(payload.get("bytes") or 0) != data_bytes:
+                    raise PrivateGameTransferError("المستقبل لم يؤكد حجم البيانات الكامل للدفعة.")
+                emit_progress(
+                    data_bytes,
+                    start_index + len(entries) - 1,
+                    frames[-1][0].name,
+                    force=True,
+                )
+                payload["skipped"] = False
+                payload["bytes"] = data_bytes
+                payload["size"] = data_bytes
+                return payload
+            except ConnectionError:
+                if attempt:
+                    raise
+                self._recover_connection()
+            except (OSError, http.client.HTTPException, TimeoutError) as exc:
+                if attempt:
+                    raise PrivateGameTransferError(
+                        "تعذر إرسال دفعة الملفات إلى التخزين المحمي: " + str(exc)
+                    ) from exc
+                self._recover_connection()
+            finally:
+                connection.close()
+        raise PrivateGameTransferError("فشل نقل دفعة الملفات بعد محاولتين.")
+
+    def upload_files(
+        self,
+        files: list[tuple[str | Path, str]],
+        *,
+        progress_callback=None,
+        transfer_id: str = "",
+        transfer_total_bytes: int | None = None,
+        transfer_completed_bytes: int = 0,
+        transfer_file_index: int = 1,
+        transfer_file_count: int | None = None,
+    ) -> dict[str, Any]:
+        entries: list[tuple[Path, str, int]] = []
+        for source_path, relative_path in files:
+            source = Path(source_path)
+            if not source.is_file() or source.is_symlink():
+                raise PrivateGameTransferError(
+                    "ملف المصدر غير موجود أو ليس ملفًا عاديًا: " + str(source)
+                )
+            entries.append((
+                source,
+                self._safe_relative_path(relative_path),
+                source.stat().st_size,
+            ))
+        if not entries:
+            raise PrivateGameTransferError("لا توجد ملفات لإرسالها.")
+        bytes_to_send = sum(length for _source, _relative, length in entries)
+        return self._upload_batch(
+            entries,
+            progress_callback=progress_callback,
+            transfer_id=transfer_id,
+            transfer_total_bytes=(
+                bytes_to_send if transfer_total_bytes is None
+                else max(bytes_to_send, int(transfer_total_bytes))
+            ),
+            transfer_completed_bytes=transfer_completed_bytes,
+            transfer_file_index=transfer_file_index,
+            transfer_file_count=(
+                len(entries) if transfer_file_count is None
+                else int(transfer_file_count)
+            ),
+        )
+
     def upload_file(
         self,
         source_path: str | Path,
@@ -229,115 +442,80 @@ class PrivateGameTransferSession:
         transfer_file_count: int = 1,
     ) -> dict[str, Any]:
         source = Path(source_path)
-        if not source.is_file() or source.is_symlink():
-            raise PrivateGameTransferError("ملف المصدر غير موجود أو ليس ملفًا عاديًا: " + str(source))
-        relative = self._safe_relative_path(relative_path)
-        length = source.stat().st_size
-        query = urlencode({"path": relative})
+        length = source.stat().st_size if source.is_file() else 0
 
-        for attempt in range(2):
-            self._check_cancelled()
-            try:
-                status, check = self._http_json(
-                    "GET", "/upload/check?" + query, timeout=60
-                )
-                if status != 200 or check.get("ok") is not True:
-                    raise PrivateGameTransferError(
-                        str(check.get("error") or f"فشل فحص الملف (HTTP {status}).")
-                    )
-                if check.get("exists"):
-                    existing_size = int(check.get("size") or 0)
-                    if existing_size != length:
-                        raise PrivateGameTransferError(
-                            "يوجد ملف بالاسم نفسه داخل تخزين اللعبة لكن حجمه مختلف؛ "
-                            "حافظنا عليه ولم نستبدله: " + relative
-                        )
-                    return {
-                        "ok": True, "skipped": True, "name": source.name,
-                        "bytes": 0, "size": existing_size, "path": check.get("path", ""),
-                    }
-                free_bytes = int(check.get("free_bytes") or 0)
-                if free_bytes < length:
-                    raise PrivateGameInsufficientStorageError(
-                        "INSUFFICIENT_STORAGE: المساحة الحرة داخل التخزين المحمي غير كافية "
-                        f"(المطلوب {length} بايت والمتاح {free_bytes} بايت)."
-                    )
+        def single_progress(done: int, total: int, index: int, count: int, name: str) -> None:
+            if progress_callback is not None:
+                progress_callback(done - max(0, int(transfer_completed_bytes or 0)), length)
 
-                connection = http.client.HTTPConnection(
-                    "127.0.0.1", int(self.host_port or 0), timeout=120
-                )
-                sent = 0
-                try:
-                    connection.putrequest("POST", "/upload?" + query)
-                    headers = {
-                        "Content-Type": "application/octet-stream",
-                        "Content-Length": str(length),
-                        "X-CNPH-Token": self.token,
-                        "X-CNPH-Transfer-Id": transfer_id or "private-game",
-                        "X-CNPH-Transfer-Total-Bytes": str(max(length, int(transfer_total_bytes or length))),
-                        "X-CNPH-Transfer-Completed-Bytes": str(max(0, int(transfer_completed_bytes or 0))),
-                        "X-CNPH-Transfer-File-Index": str(max(1, int(transfer_file_index or 1))),
-                        "X-CNPH-Transfer-File-Count": str(max(1, int(transfer_file_count or 1))),
-                        "Connection": "close",
-                    }
-                    for key, value in headers.items():
-                        connection.putheader(key, value)
-                    connection.endheaders()
-                    with source.open("rb") as stream:
-                        while True:
-                            self._check_cancelled()
-                            chunk = stream.read(1024 * 1024)
-                            if not chunk:
-                                break
-                            connection.send(chunk)
-                            sent += len(chunk)
-                            if progress_callback is not None:
-                                progress_callback(sent, length)
-                    if sent != length:
-                        raise PrivateGameTransferError(
-                            f"حجم الملف تغير أثناء الإرسال: المتوقع {length} والمُرسل {sent}."
-                        )
-                    response = connection.getresponse()
-                    raw = response.read(1024 * 1024)
-                    try:
-                        payload = json.loads(raw.decode("utf-8"))
-                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                        raise PrivateGameTransferError(
-                            f"رد استقبال الملف غير صالح (HTTP {response.status})."
-                        ) from exc
-                    if not isinstance(payload, dict):
-                        raise PrivateGameTransferError("رد استقبال الملف غير صالح.")
-                    if response.status == 507 or payload.get("code") == "INSUFFICIENT_STORAGE":
-                        raise PrivateGameInsufficientStorageError(
-                            "INSUFFICIENT_STORAGE: "
-                            + str(payload.get("error") or "لا توجد مساحة كافية.")
-                        )
-                    if response.status not in (200, 201) or payload.get("ok") is not True:
-                        raise PrivateGameTransferError(
-                            str(payload.get("error") or f"فشل استقبال الملف (HTTP {response.status}).")
-                        )
-                    if payload.get("skipped") is True:
-                        if int(payload.get("size") or 0) != length:
-                            raise PrivateGameTransferError("الملف الموجود لا يطابق حجم المصدر.")
-                        return payload
-                    if int(payload.get("bytes") or 0) != length or int(payload.get("size") or 0) != length:
-                        raise PrivateGameTransferError(
-                            "المستقبل لم يؤكد كتابة الحجم الكامل للملف في التخزين المحمي."
-                        )
-                    return payload
-                finally:
-                    connection.close()
-            except ConnectionError:
-                if attempt:
-                    raise
-                self._recover_connection()
-            except (OSError, http.client.HTTPException, TimeoutError) as exc:
-                if attempt:
+        result = self.upload_files(
+            [(source_path, relative_path)],
+            progress_callback=single_progress,
+            transfer_id=transfer_id,
+            transfer_total_bytes=max(length, int(transfer_total_bytes or length)),
+            transfer_completed_bytes=transfer_completed_bytes,
+            transfer_file_index=transfer_file_index,
+            transfer_file_count=transfer_file_count,
+        )
+        result["path"] = self._safe_relative_path(relative_path)
+        result["size"] = length
+        result["bytes"] = length
+        result["skipped"] = False
+        return result
+
+
+    def upload_trees(
+        self,
+        trees: list[tuple[str | Path, str]],
+        *,
+        progress_callback=None,
+        transfer_id: str = "",
+        completed_before: int = 0,
+        total_bytes: int | None = None,
+        file_index_before: int = 0,
+        total_file_count: int | None = None,
+    ) -> tuple[int, int]:
+        entries: list[tuple[Path, str, int]] = []
+        for source_root, remote_root in trees:
+            source = Path(source_root).resolve(strict=True)
+            if not source.is_dir():
+                raise PrivateGameTransferError("مصدر اللعبة ليس مجلدًا: " + str(source))
+            files: list[Path] = []
+            for item in source.rglob("*"):
+                if item.is_symlink():
                     raise PrivateGameTransferError(
-                        "تعذر إرسال الملف إلى التخزين المحمي: " + str(exc)
-                    ) from exc
-                self._recover_connection()
-        raise PrivateGameTransferError("فشل نقل الملف بعد محاولتين.")
+                        "مصدر اللعبة يحتوي رابطًا رمزيًا: " + str(item)
+                    )
+                if item.is_file():
+                    files.append(item)
+            files.sort(
+                key=lambda item: item.relative_to(source).as_posix().casefold()
+            )
+            if not files:
+                raise PrivateGameTransferError("مجلد مصدر اللعبة فارغ: " + str(source))
+
+            for item in files:
+                relative = item.relative_to(source).as_posix()
+                remote = self._safe_relative_path(
+                    str(remote_root).rstrip("/") + "/" + relative
+                )
+                entries.append((item, remote, item.stat().st_size))
+
+        if not entries:
+            raise PrivateGameTransferError("لا توجد مجلدات لعبة لإرسالها.")
+        bytes_to_send = sum(length for _path, _remote, length in entries)
+        all_bytes = int(total_bytes if total_bytes is not None else bytes_to_send)
+        all_files = int(total_file_count if total_file_count is not None else len(entries))
+        self._upload_batch(
+            entries,
+            progress_callback=progress_callback,
+            transfer_id=transfer_id,
+            transfer_total_bytes=max(bytes_to_send, all_bytes),
+            transfer_completed_bytes=completed_before,
+            transfer_file_index=int(file_index_before) + 1,
+            transfer_file_count=all_files,
+        )
+        return len(entries), len(entries)
 
     def upload_tree(
         self,
@@ -352,71 +530,15 @@ class PrivateGameTransferSession:
         file_index_before: int = 0,
         total_file_count: int | None = None,
     ) -> tuple[int, int]:
-        source = Path(source_root).resolve(strict=True)
-        if not source.is_dir():
-            raise PrivateGameTransferError("مصدر اللعبة ليس مجلدًا: " + str(source))
-        files: list[Path] = []
-        for item in source.rglob("*"):
-            if item.is_symlink():
-                raise PrivateGameTransferError("مصدر اللعبة يحتوي رابطًا رمزيًا: " + str(item))
-            if item.is_file():
-                files.append(item)
-        files.sort(key=lambda item: item.relative_to(source).as_posix().casefold())
-        if not files:
-            raise PrivateGameTransferError("مجلد مصدر اللعبة فارغ: " + str(source))
-
-        sizes = {item: item.stat().st_size for item in files}
-        bytes_in_tree = sum(sizes.values())
-        all_bytes = int(total_bytes if total_bytes is not None else bytes_in_tree)
-        all_files = int(total_file_count if total_file_count is not None else len(files))
-        completed_bytes = int(completed_before)
-        transferred_files = 0
-        start_index = int(file_index_before)
-
-        for index, item in enumerate(files, 1):
-            self._check_cancelled()
-            relative = item.relative_to(source).as_posix()
-            remote = self._safe_relative_path(
-                str(remote_root).rstrip("/") + "/" + relative
-            )
-            source_size = sizes[item]
-            last_file_sent = 0
-
-            def on_file_progress(sent: int, length: int) -> None:
-                nonlocal last_file_sent
-                current = completed_bytes + sent
-                if progress_callback is not None:
-                    progress_callback(
-                        min(all_bytes, current),
-                        all_bytes,
-                        start_index + index,
-                        all_files,
-                        item.name,
-                    )
-                last_file_sent = sent
-
-            result = self.upload_file(
-                item,
-                remote,
-                progress_callback=on_file_progress,
-                transfer_id=transfer_id,
-                transfer_total_bytes=all_bytes,
-                transfer_completed_bytes=completed_bytes,
-                transfer_file_index=start_index + index,
-                transfer_file_count=all_files,
-            )
-            if result.get("skipped") is not True:
-                transferred_files += 1
-            completed_bytes += source_size
-            if progress_callback is not None:
-                progress_callback(
-                    min(all_bytes, completed_bytes),
-                    all_bytes,
-                    start_index + index,
-                    all_files,
-                    item.name,
-                )
-        return transferred_files, len(files)
+        return self.upload_trees(
+            [(source_root, remote_root)],
+            progress_callback=progress_callback,
+            transfer_id=transfer_id,
+            completed_before=completed_before,
+            total_bytes=total_bytes,
+            file_index_before=file_index_before,
+            total_file_count=total_file_count,
+        )
 
     def tree_summary(self, relative_directory: str) -> tuple[int, int]:
         relative = self._safe_relative_path(relative_directory)

@@ -760,25 +760,37 @@ def run_gta_iv_private_install(
             (str(sources.iso_size) + ":" + str(sources.update_size)).encode("ascii")
         ).hexdigest()[:20]
 
-        def make_progress(start: int, end: int, label: str):
-            def on_progress(sent: int, length: int) -> None:
-                fraction = 0.0 if length <= 0 else max(0.0, min(1.0, sent / length))
-                percent = start + int((end - start) * fraction)
-                engine.progressChanged.emit(percent, "--", "--")
-                engine.statusChanged.emit(
-                    f"استقبال {label} مباشرة داخل GTA IV: {sent / (1024**2):.0f} / "
-                    f"{length / (1024**2):.0f} MiB"
-                )
-            return on_progress
+        def on_batch_progress(done: int, total: int, index: int, count: int, name: str) -> None:
+            if index <= 1:
+                current = min(sources.iso_size, done)
+                fraction = 0.0 if sources.iso_size <= 0 else current / sources.iso_size
+                percent = int(48 * max(0.0, min(1.0, fraction)))
+                label = "ISO"
+                file_done = current
+                file_total = sources.iso_size
+            else:
+                current = max(0, done - sources.iso_size)
+                fraction = 0.0 if sources.update_size <= 0 else current / sources.update_size
+                percent = 48 + int(7 * max(0.0, min(1.0, fraction)))
+                label = "Title Update 8"
+                file_done = current
+                file_total = sources.update_size
+            engine.progressChanged.emit(percent, "--", "--")
+            engine.statusChanged.emit(
+                f"استقبال {label} مباشرة داخل GTA IV: {file_done / (1024**2):.0f} / "
+                f"{file_total / (1024**2):.0f} MiB"
+            )
 
         engine.statusChanged.emit(
-            "بدأ GTA IV استقبال ISO وTitle Update 8 داخل files/install المحمي؛ لا توجد وجهة Android/data."
+            "بدأ GTA IV استقبال ISO وTitle Update 8 معًا في تدفق USB واحد داخل files/install المحمي؛ لا توجد وجهة Android/data."
         )
         engine.progressChanged.emit(0, "--", "--")
-        iso_result = transfer.upload_file(
-            iso,
-            GTA_IV_INPUT_ISO,
-            progress_callback=make_progress(0, 48, "ISO"),
+        batch_result = transfer.upload_files(
+            [
+                (iso, GTA_IV_INPUT_ISO),
+                (update, GTA_IV_INPUT_TU8),
+            ],
+            progress_callback=on_batch_progress,
             transfer_id=transfer_id,
             transfer_total_bytes=total_bytes,
             transfer_completed_bytes=0,
@@ -786,30 +798,15 @@ def run_gta_iv_private_install(
             transfer_file_count=2,
         )
         if (
-            iso_result.get("ok") is not True
-            or int(iso_result.get("size") or 0) != sources.iso_size
+            batch_result.get("ok") is not True
+            or int(batch_result.get("files") or 0) != 2
+            or int(batch_result.get("bytes") or 0) != total_bytes
         ):
-            raise RuntimeError("لم يؤكد مستقبل GTA IV استقبال حجم ملف ISO بالكامل.")
+            raise RuntimeError(
+                "لم يؤكد مستقبل GTA IV استقبال ملفي ISO وTitle Update 8 كاملين في الدفعة."
+            )
         if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء GTA IV بعد استقبال ISO؛ بقي ملف ISO داخل مساحة التطبيق المحمية.")
-
-        update_result = transfer.upload_file(
-            update,
-            GTA_IV_INPUT_TU8,
-            progress_callback=make_progress(48, 55, "Title Update 8"),
-            transfer_id=transfer_id,
-            transfer_total_bytes=total_bytes,
-            transfer_completed_bytes=sources.iso_size,
-            transfer_file_index=2,
-            transfer_file_count=2,
-        )
-        if (
-            update_result.get("ok") is not True
-            or int(update_result.get("size") or 0) != sources.update_size
-        ):
-            raise RuntimeError("لم يؤكد مستقبل GTA IV استقبال حجم Title Update 8 بالكامل.")
-        if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء GTA IV بعد استقبال Title Update 8؛ بقيت ملفات الإدخال داخل مساحة التطبيق.")
+            raise RuntimeError("تم إلغاء GTA IV بعد استقبال دفعة ISO وTitle Update 8 داخل مساحة التطبيق.")
 
         _require_ok(
             adb.run(
