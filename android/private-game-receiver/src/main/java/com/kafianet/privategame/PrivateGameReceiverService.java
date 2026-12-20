@@ -196,8 +196,9 @@ public final class PrivateGameReceiverService extends Service {
                 }
                 JSONObject checkpoint = new JSONObject();
                 checkpoint.put("ok", true);
+                Integer lastCompleted = batchProgress.get(transferId);
                 checkpoint.put("last_completed_file_index",
-                        batchProgress.getOrDefault(transferId, 0));
+                        lastCompleted == null ? 0 : lastCompleted);
                 respond(output, 200, checkpoint.toString());
                 return;
             }

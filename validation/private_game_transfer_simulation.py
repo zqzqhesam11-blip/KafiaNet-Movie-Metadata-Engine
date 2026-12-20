@@ -412,6 +412,8 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertIn("batchProgress.put(transferId, displayIndex)", receiver)
         self.assertIn("replaceFile(partial, destination)", receiver)
         self.assertNotIn("getFD().sync()", receiver)
+        self.assertNotIn("getOrDefault(", receiver)
+        self.assertNotIn("Math::max", receiver)
         fifa_source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
         self.assertIn("transfer.upload_trees(", fifa_source)
         self.assertIn("(sources.data1.path,", fifa_source)
