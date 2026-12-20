@@ -1,0 +1,204 @@
+name: CN PlayHub - Fast Updater Only
+
+on:
+  push:
+    branches:
+      - feature/game-private-direct-ingest-20261220
+    paths:
+      - 'scripts/apply_cn_playhub_update.ps1'
+  workflow_dispatch:
+
+concurrency:
+  group: cn-playhub-fast-updater
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Validate and publish updater-only package
+    runs-on: windows-latest
+    steps:
+      - name: Checkout updater script
+        uses: actions/checkout@v4
+
+      - name: Validate updater and publish fast differential update
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scriptPath = Join-Path $PWD 'scripts\apply_cn_playhub_update.ps1'
+          if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+            throw 'The CN PlayHub updater script is missing.'
+          }
+
+          $tokens = $null
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            $scriptPath, [ref]$tokens, [ref]$parseErrors
+          )
+          if ($parseErrors.Count -gt 0) {
+            throw "PowerShell syntax validation failed: $($parseErrors[0].Message)"
+          }
+          Write-Host 'UPDATER POWERSHELL SYNTAX: PASS' -ForegroundColor Green
+
+          $releaseListRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list existing CN PlayHub releases.' }
+          $releaseList = @($releaseListRaw | ConvertFrom-Json)
+          $priorCandidates = @(
+            $releaseList |
+            Where-Object {
+              $_.name -like 'CN PlayHub - In-App Private Game Direct Transfer Experimental *' -and
+              [bool]$_.prerelease -and -not [bool]$_.draft -and
+              @($_.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update.zip' }).Count -eq 1 -and
+              @($_.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update_SHA256.txt' }).Count -eq 1
+            } |
+            Sort-Object -Property published_at -Descending
+          )
+          if ($priorCandidates.Count -eq 0) {
+            throw 'No previous differential CN PlayHub update release was found. Use the full build pipeline once to create the first package.'
+          }
+          $prior = $priorCandidates[0]
+          $priorUpdateAsset = @($prior.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update.zip' } | Select-Object -First 1)
+          if ($priorUpdateAsset.Count -ne 1) { throw 'Previous differential update asset is ambiguous.' }
+          Write-Host "REUSING APP PAYLOAD FROM: $($prior.tag_name)"
+
+          $workRoot = Join-Path $env:RUNNER_TEMP ('cn-playhub-fast-update-' + [Guid]::NewGuid().ToString('N'))
+          $downloadRoot = Join-Path $workRoot 'download'
+          $packageRoot = Join-Path $workRoot 'package'
+          $verifyRoot = Join-Path $workRoot 'verify'
+          New-Item -ItemType Directory -Force -Path $downloadRoot, $packageRoot, $verifyRoot | Out-Null
+          try {
+            gh release download $prior.tag_name --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --dir $downloadRoot
+            if ($LASTEXITCODE -ne 0) { throw "Could not download prior update package: $($prior.tag_name)" }
+            $inputZip = Join-Path $downloadRoot 'CN_PLAYHUB_Update.zip'
+            if (-not (Test-Path -LiteralPath $inputZip -PathType Leaf) -or
+                (Get-Item -LiteralPath $inputZip).Length -ne [int64]$priorUpdateAsset[0].size) {
+              throw 'Downloaded previous update ZIP does not match its published asset size.'
+            }
+
+            Expand-Archive -LiteralPath $inputZip -DestinationPath $packageRoot -Force
+            $manifestPath = Join-Path $packageRoot 'manifest.json'
+            $payloadRoot = Join-Path $packageRoot 'payload'
+            if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or
+                -not (Test-Path -LiteralPath $payloadRoot -PathType Container)) {
+              throw 'Previous update package has no valid manifest or payload.'
+            }
+            foreach ($requiredEntry in @('Update_CN_PLAYHUB.cmd', 'README_AR.txt')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $packageRoot $requiredEntry) -PathType Leaf)) {
+                throw "Previous update package is missing: $requiredEntry"
+              }
+            }
+
+            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+            if ([int]$manifest.schema_version -ne 1 -or
+                [string]$manifest.product -ne 'CN PlayHub' -or
+                @($manifest.files).Count -lt 1 -or
+                ([string]$manifest.base_exe_sha256) -notmatch '^[a-fA-F0-9]{64}$' -or
+                ([string]$manifest.target_exe_sha256) -notmatch '^[a-fA-F0-9]{64}$') {
+              throw 'Previous update manifest is invalid.'
+            }
+
+            $payloadFull = [System.IO.Path]::GetFullPath($payloadRoot).TrimEnd('\') + '\'
+            foreach ($file in @($manifest.files)) {
+              $relative = [string]$file.path
+              if ([string]::IsNullOrWhiteSpace($relative) -or
+                  $relative.StartsWith('/') -or
+                  $relative -match '^[A-Za-z]:' -or
+                  ($relative -split '/') -contains '..' -or
+                  ($relative -split '/') -contains '.' -or
+                  ($relative -split '/') -contains '') {
+                throw "Unsafe payload path in previous manifest: $relative"
+              }
+              $payloadFile = [System.IO.Path]::GetFullPath((Join-Path $payloadRoot ($relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))))
+              if (-not $payloadFile.StartsWith($payloadFull, [System.StringComparison]::OrdinalIgnoreCase) -or
+                  -not (Test-Path -LiteralPath $payloadFile -PathType Leaf)) {
+                throw "Previous update payload is missing or escaped its folder: $relative"
+              }
+              $actualHash = (Get-FileHash -LiteralPath $payloadFile -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actualHash -ne ([string]$file.sha256).ToLowerInvariant()) {
+                throw "Previous update payload SHA256 mismatch: $relative"
+              }
+            }
+            Write-Host "PRESERVED APP PAYLOAD FILES: $(@($manifest.files).Count)" -ForegroundColor Green
+
+            Copy-Item -LiteralPath $scriptPath -Destination (Join-Path $packageRoot 'Apply_Update.ps1') -Force
+
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $outputZip = Join-Path $workRoot 'CN_PLAYHUB_Update.zip'
+            $shaFile = Join-Path $workRoot 'CN_PLAYHUB_Update_SHA256.txt'
+            [System.IO.Compression.ZipFile]::CreateFromDirectory(
+              $packageRoot, $outputZip,
+              [System.IO.Compression.CompressionLevel]::Optimal, $false
+            )
+
+            Expand-Archive -LiteralPath $outputZip -DestinationPath $verifyRoot -Force
+            foreach ($requiredEntry in @('Apply_Update.ps1', 'Update_CN_PLAYHUB.cmd', 'README_AR.txt', 'manifest.json')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $verifyRoot $requiredEntry) -PathType Leaf)) {
+                throw "Rebuilt update package is missing: $requiredEntry"
+              }
+            }
+            $rebuiltUpdater = Join-Path $verifyRoot 'Apply_Update.ps1'
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              $rebuiltUpdater, [ref]$tokens, [ref]$parseErrors
+            )
+            if ($parseErrors.Count -gt 0) {
+              throw "Packaged updater syntax validation failed: $($parseErrors[0].Message)"
+            }
+            foreach ($file in @($manifest.files)) {
+              $relative = [string]$file.path
+              $payloadFile = Join-Path (Join-Path $verifyRoot 'payload') ($relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+              if (-not (Test-Path -LiteralPath $payloadFile -PathType Leaf)) {
+                throw "Rebuilt package omitted app payload file: $relative"
+              }
+              $actualHash = (Get-FileHash -LiteralPath $payloadFile -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actualHash -ne ([string]$file.sha256).ToLowerInvariant()) {
+                throw "Rebuilt package changed app payload file: $relative"
+              }
+            }
+
+            $digest = (Get-FileHash -LiteralPath $outputZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            "SHA256  CN_PLAYHUB_Update.zip  $digest" | Set-Content -LiteralPath $shaFile -Encoding ascii
+
+            $shortSha = $env:GITHUB_SHA.Substring(0, 12)
+            $tag = "cn-playhub-updater-$shortSha-$env:GITHUB_RUN_ID"
+            $title = "CN PlayHub - In-App Private Game Direct Transfer Experimental Updater $shortSha"
+            $notes = @"
+          Fast updater-only release.
+          App payload and the original base/target executable hashes were preserved from $($prior.tag_name).
+          Only Apply_Update.ps1 was replaced and syntax-checked from commit $env:GITHUB_SHA.
+          This release did not rebuild Python, Android, Gradle, the Windows executable, or the full installer.
+          "@
+            $releaseArgs = @(
+              'release', 'create', $tag, $outputZip, $shaFile,
+              '--repo', $env:GITHUB_REPOSITORY,
+              '--title', $title,
+              '--notes', $notes,
+              '--prerelease',
+              '--target', $env:GITHUB_SHA
+            )
+            & gh @releaseArgs
+            if ($LASTEXITCODE -ne 0) { throw 'Could not publish the fast CN PlayHub updater release.' }
+
+            $publishedRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not verify the newly published updater release.' }
+            $published = $publishedRaw | ConvertFrom-Json
+            $expectedAssets = @('CN_PLAYHUB_Update.zip', 'CN_PLAYHUB_Update_SHA256.txt')
+            foreach ($assetName in $expectedAssets) {
+              if (@($published.assets | Where-Object { $_.name -eq $assetName }).Count -ne 1) {
+                throw "Published updater release is missing a unique asset: $assetName"
+              }
+            }
+            Write-Host "FAST UPDATER RELEASE: $($published.html_url)" -ForegroundColor Green
+            Write-Host "UPDATE ZIP SHA256: $digest"
+            Write-Host 'FAST UPDATER PACKAGE: PASS' -ForegroundColor Green
+          }
+          finally {
+            if (Test-Path -LiteralPath $workRoot) {
+              Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
