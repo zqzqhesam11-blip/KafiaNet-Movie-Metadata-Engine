@@ -408,6 +408,8 @@ jobs:
             'engine\gta_iv_auto_install.py',
             'validation\gta_iv_auto_install_simulation.py',
             'scripts\build_kafianet_gta_iv_android.ps1',
+            'scripts\create_cn_playhub_update.ps1',
+            'scripts\apply_cn_playhub_update.ps1',
             'android\kafianet-gta-iv\patches\kafianet-private-storage.patch',
             'android\kafianet-gta-iv\README.md',
             'android-helper\reddead-bootstrap\build.gradle',
@@ -448,6 +450,14 @@ jobs:
               throw "Required app file missing: $file"
             }
           }
+          foreach ($scriptPath in @('scripts\create_cn_playhub_update.ps1', 'scripts\apply_cn_playhub_update.ps1')) {
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $scriptPath), [ref]$null, [ref]$parseErrors)
+            if ($parseErrors.Count -gt 0) {
+              throw "PowerShell syntax validation failed for $scriptPath :: $($parseErrors[0].Message)"
+            }
+          }
+          Write-Host 'DIFFERENTIAL UPDATE POWERSHELL SYNTAX: PASS' -ForegroundColor Green
 
           @'
           import os, sys
@@ -845,14 +855,28 @@ jobs:
             Where-Object {
               $_.name -like 'CN PlayHub - In-App Private Game Direct Transfer Experimental *' -and
               [bool]$_.prerelease -and -not [bool]$_.draft -and
-              [string]$_.target_commitish -ne $env:GITHUB_SHA
+              [string]$_.target_commitish -ne $env:GITHUB_SHA -and
+              @($_.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Portable.zip' }).Count -eq 1
             } |
             Sort-Object -Property published_at -Descending
           )
-          if ($baseCandidates.Count -lt 1) {
-            throw 'No published previous direct-ingest release was found; refusing to create an unbased update package.'
+          # First update supports the #568 installation already distributed.
+          # Future updates chain from the newest release that includes an updater.
+          $updateCapableBases = @(
+            $baseCandidates |
+            Where-Object { @($_.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update.zip' }).Count -eq 1 } |
+            Sort-Object -Property published_at -Descending
+          )
+          if ($updateCapableBases.Count -gt 0) {
+            $baseRelease = $updateCapableBases[0]
+          } else {
+            $initialBaseTag = 'cn-playhub-windows-76ec94ce5608-50557018036-1'
+            $initialBase = @($baseCandidates | Where-Object { $_.tag_name -eq $initialBaseTag } | Select-Object -First 1)
+            if ($initialBase.Count -ne 1) {
+              throw "The one-time installed base release was not found: $initialBaseTag"
+            }
+            $baseRelease = $initialBase[0]
           }
-          $baseRelease = $baseCandidates[0]
           $basePortable = @($baseRelease.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Portable.zip' } | Select-Object -First 1)
           if ($basePortable.Count -ne 1) {
             throw "The selected base release has no unique CN_PLAYHUB_Portable.zip asset: $($baseRelease.tag_name)"

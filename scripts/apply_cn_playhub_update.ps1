@@ -11,10 +11,13 @@ try {
     $isAdministrator = $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdministrator) {
         $quotedScript = '"' + $PSCommandPath + '"'
-        Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @(
+        $elevatedProcess = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList @(
             '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $quotedScript
         )
-        exit 0
+        if (-not $elevatedProcess) {
+            throw 'Windows did not start the elevated update process.'
+        }
+        exit [int]$elevatedProcess.ExitCode
     }
 
     $manifestPath = Join-Path $PSScriptRoot 'manifest.json'
@@ -41,12 +44,22 @@ try {
         foreach ($key in Get-ChildItem -LiteralPath $uninstallRoot -ErrorAction SilentlyContinue) {
             $entry = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
             if (-not $entry) { continue }
+
+            # Uninstall entries do not all expose every optional property.
+            # Read property metadata so StrictMode remains safe for unrelated apps.
+            $displayNameProperty = $entry.PSObject.Properties['DisplayName']
+            $installLocationProperty = $entry.PSObject.Properties['InstallLocation']
+            $uninstallStringProperty = $entry.PSObject.Properties['UninstallString']
+            $displayName = if ($displayNameProperty) { [string]$displayNameProperty.Value } else { '' }
+            $installLocation = if ($installLocationProperty) { [string]$installLocationProperty.Value } else { '' }
+            $uninstallString = if ($uninstallStringProperty) { [string]$uninstallStringProperty.Value } else { '' }
+
             $knownAppKey = $key.PSChildName -match '(?i)DCE1D2AB-50A0-49A0-9ED1-8DA445E54C91'
-            if ([string]$entry.DisplayName -eq 'CN PlayHub' -or $knownAppKey) {
-                if (-not [string]::IsNullOrWhiteSpace([string]$entry.InstallLocation)) {
-                    $candidateRoots.Add([string]$entry.InstallLocation)
+            if ($displayName -eq 'CN PlayHub' -or $knownAppKey) {
+                if (-not [string]::IsNullOrWhiteSpace($installLocation)) {
+                    $candidateRoots.Add($installLocation)
                 }
-                if ([string]$entry.UninstallString -match '(?i)/DIR="([^"]+)"') {
+                if ($uninstallString -match '(?i)/DIR="([^"]+)"') {
                     $candidateRoots.Add([string]$Matches[1])
                 }
             }
