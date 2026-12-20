@@ -244,6 +244,15 @@ _FIFA_FC27_ALTERED_CONTEXT_SIGNATURE = (
 _FIFA_FC27_SETTINGS_LOADER_SIGNATURE = (
     ".method public static InitializeSettings(Landroid/content/Context;Z)V"
 )
+_FIFA_FC27_NOMEDIA_METHOD_DESCRIPTOR = "CheckIfDirectoryExists(ZLjava/io/File;ZZ)V"
+_FIFA_FC27_NOMEDIA_ANCHOR = "if-eqz p2, :cond_0"
+_FIFA_FC27_NOMEDIA_GUARD_INSTRUCTIONS = [
+    'const-string v0, "AndUnpr"',
+    "sget-object v1, Lcom/fastman92/main_activity_launcher/Settings;->AndroidDirectory:Ljava/lang/String;",
+    "invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
+    "move-result v0",
+    "if-nez v0, :cond_0",
+]
 _FIFA_FC27_OLD_FILES_DIR_CALL = (
     "invoke-virtual {p0, v0}, "
     "Lcom/fastman92/main_activity_launcher/AlteredContext;"
@@ -445,6 +454,94 @@ def _rewrite_fifa_fc27_settings_loader(path: Path, *, apply: bool) -> bool:
     )
 
 
+def _rewrite_fifa_fc27_nomedia_guard(path: Path, *, apply: bool) -> bool:
+    """Skip only the optional synchronous .nomedia check in AndUnpr mode."""
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    starts = [
+        index for index, line in enumerate(lines)
+        if (
+            line.strip().startswith(".method ")
+            and _FIFA_FC27_NOMEDIA_METHOD_DESCRIPTOR in line.strip()
+        )
+    ]
+    if len(starts) != 1:
+        raise ValueError(
+            "Expected exactly one Fastman92 CheckIfDirectoryExists method."
+        )
+    start = starts[0]
+    ends = [
+        index for index in range(start + 1, len(lines))
+        if lines[index].strip() == ".end method"
+    ]
+    if not ends:
+        raise ValueError("CheckIfDirectoryExists has no .end method.")
+    end = ends[0]
+    block = "".join(lines[start:end + 1])
+    if not any(line.strip() == ".locals 9" for line in block.splitlines()):
+        raise ValueError(
+            "CheckIfDirectoryExists register layout changed; "
+            "the AndUnpr guard cannot safely use v0/v1."
+        )
+    if sum(1 for line in block.splitlines() if line.strip() == ":cond_0") != 1:
+        raise ValueError(
+            "CheckIfDirectoryExists no longer has one verified :cond_0 target."
+        )
+
+    instructions = _fifa_smali_instructions(block)
+    anchor_indices = [
+        index for index, instruction in enumerate(instructions)
+        if instruction == _FIFA_FC27_NOMEDIA_ANCHOR
+    ]
+    if len(anchor_indices) != 1:
+        raise ValueError(
+            "CheckIfDirectoryExists no longer has one verified .nomedia gate."
+        )
+    anchor_index = anchor_indices[0]
+    guard = _FIFA_FC27_NOMEDIA_GUARD_INSTRUCTIONS
+    guard_positions = [
+        index for index in range(len(instructions) - len(guard) + 1)
+        if instructions[index:index + len(guard)] == guard
+    ]
+    if guard_positions == [anchor_index + 1]:
+        return True
+    if guard_positions:
+        raise ValueError(
+            "An AndUnpr .nomedia guard exists in an unexpected location; "
+            "refusing to duplicate or move it."
+        )
+    if not apply:
+        return False
+
+    method_lines = lines[start:end + 1]
+    raw_anchor_indices = [
+        index for index, line in enumerate(method_lines)
+        if line.split("#", 1)[0].strip() == _FIFA_FC27_NOMEDIA_ANCHOR
+    ]
+    if len(raw_anchor_indices) != 1:
+        raise ValueError("Could not uniquely locate the .nomedia gate line.")
+    anchor_line_index = raw_anchor_indices[0]
+    indent = method_lines[anchor_line_index][
+        :len(method_lines[anchor_line_index])
+        - len(method_lines[anchor_line_index].lstrip())
+    ]
+    newline = "\r\n" if "\r\n" in text else "\n"
+    injected = [
+        indent + "# AndUnpr does not need this optional marker; avoid blocking the UI on shared-storage FUSE.\n",
+        indent + 'const-string v0, "AndUnpr"\n',
+        indent + "sget-object v1, Lcom/fastman92/main_activity_launcher/Settings;->AndroidDirectory:Ljava/lang/String;\n",
+        indent + "invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z\n",
+        indent + "move-result v0\n",
+        indent + "if-nez v0, :cond_0\n",
+    ]
+    if newline != "\n":
+        injected = [line.replace("\n", newline) for line in injected]
+    method_lines[anchor_line_index + 1:anchor_line_index + 1] = injected
+    lines[start:end + 1] = method_lines
+    path.write_text("".join(lines), encoding="utf-8")
+    return True
+
+
 def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
     try:
         altered_context = _find_fifa_smali_file(
@@ -456,6 +553,7 @@ def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
         return (
             _rewrite_fifa_fc27_altered_context(altered_context, apply=False)
             and _rewrite_fifa_fc27_settings_loader(settings_loader, apply=False)
+            and _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=False)
         )
     except (OSError, ValueError):
         return False
@@ -470,9 +568,10 @@ def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
     )
     _rewrite_fifa_fc27_altered_context(altered_context, apply=True)
     _rewrite_fifa_fc27_settings_loader(settings_loader, apply=True)
+    _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=True)
     if not _fifa_fc27_smali_is_patched(decoded_dir):
         raise ValueError(
-            "FIFA private filesDir smali patch did not pass its post-edit check."
+            "FIFA private filesDir and AndUnpr .nomedia smali patches failed post-edit verification."
         )
 
 
@@ -480,7 +579,7 @@ def _is_dex_root_patched(
     apk_path: Path,
     tools: FifaFc27SdkTools,
 ) -> bool:
-    """Verify both private-root smali edits by decoding the actual APK."""
+    """Verify private-root and AndUnpr startup smali edits by decoding the actual APK."""
     try:
         with zipfile.ZipFile(apk_path, "r") as archive:
             names = set(archive.namelist())

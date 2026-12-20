@@ -62,6 +62,16 @@ def _make_private_root_smali_fixture(root: Path) -> Path:
         "    invoke-virtual {p0}, Landroid/content/Context;->getFilesDir()Ljava/io/File;\n"
         "    move-result-object v5\n"
         "    return-void\n"
+        ".end method\n"
+        "\n"
+        ".method public static CheckIfDirectoryExists(ZLjava/io/File;ZZ)V\n"
+        "    .locals 9\n"
+        "    .line 750\n"
+        "    if-eqz p2, :cond_0\n"
+        "    .line 751\n"
+        "    const-string v2, \"Android\"\n"
+        "    :cond_0\n"
+        "    return-void\n"
         ".end method\n",
         encoding="utf-8",
     )
@@ -106,7 +116,7 @@ def _make_fc27_source(root: Path) -> Path:
 
 
 class FifaFc27AutoInstallSimulation(unittest.TestCase):
-    def test_private_root_smali_patch_changes_both_required_methods_only(self):
+    def test_private_root_and_andunpr_nomedia_patches_change_only_required_methods(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = _make_private_root_smali_fixture(Path(temporary))
             package = root / "smali" / "com" / "fastman92" / "main_activity_launcher"
@@ -134,6 +144,23 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertNotIn(
                 "invoke-static {}, Landroid/os/Environment;"
                 "->getExternalStorageDirectory()Ljava/io/File;",
+                settings,
+            )
+            self.assertIn('const-string v0, "AndUnpr"', settings)
+            self.assertIn(
+                "sget-object v1, "
+                "Lcom/fastman92/main_activity_launcher/Settings;"
+                "->AndroidDirectory:Ljava/lang/String;",
+                settings,
+            )
+            self.assertIn(
+                "invoke-virtual {v0, v1}, "
+                "Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
+                settings,
+            )
+            self.assertIn("if-nez v0, :cond_0", settings)
+            self.assertIn(
+                ".method public static CheckIfDirectoryExists(ZLjava/io/File;ZZ)V",
                 settings,
             )
             self.assertEqual(
