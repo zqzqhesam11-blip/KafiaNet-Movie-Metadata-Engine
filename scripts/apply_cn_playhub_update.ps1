@@ -34,6 +34,7 @@ try {
         throw 'Update manifest is invalid or contains no files.'
     }
 
+    # Match the exact executable build; stale folders must never create an ambiguous target.
     $baseExeHash = ([string]$manifest.base_exe_sha256).ToLowerInvariant()
     $targetExeHash = ([string]$manifest.target_exe_sha256).ToLowerInvariant()
     if ($baseExeHash -notmatch '^[a-f0-9]{64}$' -or $targetExeHash -notmatch '^[a-f0-9]{64}$') {
