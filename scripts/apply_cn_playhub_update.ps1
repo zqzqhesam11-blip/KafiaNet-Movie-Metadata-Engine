@@ -189,6 +189,13 @@ try {
         }
     }
 
+    # Normalize once so attrib.exe never receives a quoted path ending in a backslash.
+    $installRoot = [System.IO.Path]::GetFullPath($installRoot)
+    $installRootDrive = [System.IO.Path]::GetPathRoot($installRoot)
+    if ($installRoot.Length -gt $installRootDrive.Length) {
+        $installRoot = $installRoot.TrimEnd([char[]]@('\', '/'))
+    }
+
     $installedExe = Join-Path $installRoot 'CN_PLAYHUB.exe'
     $currentExeHash = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($currentExeHash -eq $targetExeHash) {
