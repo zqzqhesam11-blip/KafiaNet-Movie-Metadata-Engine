@@ -14,6 +14,12 @@ function Invoke-CnPlayHubIcacls([string]$Executable, [string]$TargetPath, [strin
         $normalizedTarget = $normalizedTarget.Substring(1, $normalizedTarget.Length - 2)
     }
     $normalizedTarget = [System.IO.Path]::GetFullPath($normalizedTarget)
+    $pathRoot = [System.IO.Path]::GetPathRoot($normalizedTarget)
+    if ($normalizedTarget.Length -gt $pathRoot.Length) {
+        # A trailing backslash immediately before a closing quote escapes that quote
+        # in Windows command-line parsing (e.g. "C:\Program Files\CN PlayHub\").
+        $normalizedTarget = $normalizedTarget.TrimEnd([char[]]@('\', '/'))
+    }
     if (-not (Test-Path -LiteralPath $normalizedTarget -PathType Container)) {
         throw "CN PlayHub installation directory does not exist: $normalizedTarget"
     }
