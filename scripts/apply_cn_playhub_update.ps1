@@ -31,8 +31,16 @@ function Invoke-CnPlayHubIcacls([string]$Executable, [string]$TargetPath, [strin
     $stderrPath = Join-Path $env:TEMP ('cn-playhub-icacls-' + [Guid]::NewGuid().ToString('N') + '.err')
     try {
         $process = Start-Process -FilePath $Executable -ArgumentList $argumentLine -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
-        $stdout = if (Test-Path -LiteralPath $stdoutPath) { (Get-Content -LiteralPath $stdoutPath -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
-        $stderr = if (Test-Path -LiteralPath $stderrPath) { (Get-Content -LiteralPath $stderrPath -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
+        $stdout = ''
+        if (Test-Path -LiteralPath $stdoutPath) {
+            $stdoutRaw = Get-Content -LiteralPath $stdoutPath -Raw -ErrorAction SilentlyContinue
+            if ($null -ne $stdoutRaw) { $stdout = ([string]$stdoutRaw).Trim() }
+        }
+        $stderr = ''
+        if (Test-Path -LiteralPath $stderrPath) {
+            $stderrRaw = Get-Content -LiteralPath $stderrPath -Raw -ErrorAction SilentlyContinue
+            if ($null -ne $stderrRaw) { $stderr = ([string]$stderrRaw).Trim() }
+        }
         if ($process.ExitCode -ne 0) {
             $detail = (@($stdout, $stderr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ' | '
             throw "icacls $Operation failed for [$normalizedTarget] (exit $($process.ExitCode)): $detail"
