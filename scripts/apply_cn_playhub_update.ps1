@@ -5,6 +5,37 @@ function Show-UpdateMessage([string]$Message) {
     Write-Host $Message -ForegroundColor Cyan
 }
 
+function Invoke-CnPlayHubIcacls([string]$Executable, [string]$TargetPath, [string]$Operation, [string]$Sid) {
+    $normalizedTarget = [string]$TargetPath
+    $normalizedTarget = $normalizedTarget.Trim()
+    if (($normalizedTarget.StartsWith('"') -and $normalizedTarget.EndsWith('"')) -or
+        ($normalizedTarget.StartsWith("'") -and $normalizedTarget.EndsWith("'"))) {
+        $normalizedTarget = $normalizedTarget.Substring(1, $normalizedTarget.Length - 2)
+    }
+    $normalizedTarget = [System.IO.Path]::GetFullPath($normalizedTarget)
+    if (-not (Test-Path -LiteralPath $normalizedTarget -PathType Container)) {
+        throw "CN PlayHub installation directory does not exist: $normalizedTarget"
+    }
+
+    # Start-Process receives one explicitly quoted Win32 command-line string.
+    # This avoids native-argument parsing differences for Program Files paths.
+    $argumentLine = '"{0}" /{1} "{2}" /Q' -f $normalizedTarget, $Operation, $Sid
+    $stdoutPath = Join-Path $env:TEMP ('cn-playhub-icacls-' + [Guid]::NewGuid().ToString('N') + '.out')
+    $stderrPath = Join-Path $env:TEMP ('cn-playhub-icacls-' + [Guid]::NewGuid().ToString('N') + '.err')
+    try {
+        $process = Start-Process -FilePath $Executable -ArgumentList $argumentLine -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+        $stdout = if (Test-Path -LiteralPath $stdoutPath) { (Get-Content -LiteralPath $stdoutPath -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
+        $stderr = if (Test-Path -LiteralPath $stderrPath) { (Get-Content -LiteralPath $stderrPath -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
+        if ($process.ExitCode -ne 0) {
+            $detail = (@($stdout, $stderr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ' | '
+            throw "icacls $Operation failed for [$normalizedTarget] (exit $($process.ExitCode)): $detail"
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
 try {
     $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [System.Security.Principal.WindowsPrincipal]::new($identity)
@@ -208,8 +239,7 @@ try {
     $unlocked = $false
 
     try {
-        & $icacls $installRoot '/remove:d' '*S-1-5-11' '/Q' | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Could not temporarily release the CN PlayHub install-folder access restriction.' }
+        Invoke-CnPlayHubIcacls -Executable $icacls -TargetPath $installRoot -Operation 'remove:d' -Sid '*S-1-5-11'
         $unlocked = $true
         & $attrib '-h' '-s' $installRoot
         if ($LASTEXITCODE -ne 0) { throw 'Could not temporarily reveal the CN PlayHub install folder.' }
@@ -264,12 +294,18 @@ try {
     }
     finally {
         if ($unlocked) {
-            & $icacls $installRoot '/deny' '*S-1-5-11:(RD)' '/Q' | Out-Null
-            $aclExit = $LASTEXITCODE
+            $aclRestoreError = $null
+            try {
+                Invoke-CnPlayHubIcacls -Executable $icacls -TargetPath $installRoot -Operation 'deny' -Sid '*S-1-5-11:(RD)'
+            } catch {
+                $aclRestoreError = $_.Exception.Message
+            }
             & $attrib '+h' '+s' $installRoot
             $attribExit = $LASTEXITCODE
-            if ($aclExit -ne 0 -or $attribExit -ne 0) {
-                throw 'The application files were processed, but Windows could not restore the install-folder protection. Check folder attributes and ACL before launching CN PlayHub.'
+            if ($aclRestoreError -or $attribExit -ne 0) {
+                $detail = @($aclRestoreError, $(if ($attribExit -ne 0) { "attrib restore exit code: $attribExit" })) |
+                    Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
+                throw ('The application files were processed, but Windows could not restore the install-folder protection: ' + ($detail -join ' | '))
             }
         }
     }
