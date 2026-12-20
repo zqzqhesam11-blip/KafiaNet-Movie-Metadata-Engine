@@ -708,6 +708,16 @@ def _ensure_aosp_test_key_serialized(tools: FifaFc27SdkTools) -> tuple[Path, Pat
 
 
 def _ensure_fifa_private_receiver_manifest(manifest_path: Path) -> None:
+    # Apktool's --no-res (-r) option copies AndroidManifest.xml as binary AXML.
+    # This function edits decoded XML, so fail with a targeted message if a
+    # future invocation accidentally leaves the binary manifest in place.
+    manifest_prefix = manifest_path.read_bytes()[:64].lstrip()
+    if not manifest_prefix.startswith((b"<?xml", b"<manifest")):
+        raise ValueError(
+            "Apktool ترك AndroidManifest.xml بصيغته الثنائية؛ "
+            "يجب فك ترميز Manifest قبل تعديله (لا تستخدم -r)."
+        )
+
     android_ns = "http://schemas.android.com/apk/res/android"
     ET.register_namespace("android", android_ns)
     tree = ET.parse(manifest_path)
@@ -857,7 +867,9 @@ def patch_fifa_fc27_apk(
             str(java),
             [
                 "-jar", tools.apktool_jar,
-                "d", "-f", "-r", "-s",
+                # Do not pass -r/--no-res: Apktool then copies the binary
+                # AndroidManifest.xml unchanged and ElementTree cannot edit it.
+                "d", "-f", "-s",
                 "-o", str(decoded_dir),
                 str(source_ascii),
             ],
