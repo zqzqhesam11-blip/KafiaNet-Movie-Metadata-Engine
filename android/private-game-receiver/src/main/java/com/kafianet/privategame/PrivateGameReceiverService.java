@@ -80,7 +80,12 @@ public final class PrivateGameReceiverService extends Service {
                 return START_NOT_STICKY;
             }
             running = true;
-            Thread worker = new Thread(this::runServer, "CNPH-Private-Game-Receiver");
+            Thread worker = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    runServer();
+                }
+            }, "CNPH-Private-Game-Receiver");
             worker.setDaemon(true);
             serverThread = worker;
             worker.start();
@@ -120,7 +125,12 @@ public final class PrivateGameReceiverService extends Service {
                 Socket socket = local.accept();
                 socket.setSoTimeout(4 * 60 * 60 * 1000);
                 try {
-                    clients.execute(() -> handleClient(socket));
+                    clients.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            handleClient(socket);
+                        }
+                    });
                 } catch (RuntimeException rejected) {
                     try { socket.close(); } catch (IOException ignored) { }
                 }
