@@ -39,6 +39,8 @@ on:
       - 'android/kafianet-gta-iv/**'
       - 'android/private-game-receiver/**'
       - 'scripts/**'
+      - '!scripts/apply_cn_playhub_update.ps1'
+      - '!.github/workflows/build-self-contained-installer.yml'
   workflow_dispatch:
 
 concurrency:
