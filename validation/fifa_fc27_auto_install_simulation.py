@@ -190,6 +190,13 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
         twice = patch_fifa_fc27_dex(once)
         self.assertEqual(once, twice)
 
+    def test_fifa_manifest_editor_rejects_binary_axml_with_actionable_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest = Path(temporary) / "AndroidManifest.xml"
+            manifest.write_bytes(bytes.fromhex("03 00 08 00 18 5b 00 00"))
+            with self.assertRaisesRegex(ValueError, "بصيغته الثنائية"):
+                _ensure_fifa_private_receiver_manifest(manifest)
+
     def test_fifa_manifest_embeds_private_receiver_inside_target_package(self):
         android_ns = "http://schemas.android.com/apk/res/android"
         with tempfile.TemporaryDirectory() as temporary:
