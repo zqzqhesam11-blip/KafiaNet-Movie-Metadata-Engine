@@ -26,8 +26,6 @@ import threading
 import time
 import urllib.request
 import zipfile
-import struct
-import zlib
 from typing import Any
 
 from engine.android_game_storage import resolve_android_game_storage_layout
@@ -240,167 +238,279 @@ def resolve_fifa_fc27_sources(source_root: str | Path) -> FifaFc27Sources:
     )
 
 
-def _read_uleb128(data: bytes | bytearray, offset: int) -> tuple[int, int]:
-    value = 0
-    shift = 0
-    for _ in range(5):
-        if offset >= len(data):
-            raise ValueError("DEX ULEB128 خرج عن حدود الملف.")
-        byte = data[offset]
-        offset += 1
-        value |= (byte & 0x7F) << shift
-        if (byte & 0x80) == 0:
-            return value, offset
-        shift += 7
-    raise ValueError("DEX ULEB128 أطول من الحد المسموح.")
+_FIFA_FC27_ALTERED_CONTEXT_SIGNATURE = (
+    ".method public getFilesDir()Ljava/io/File;"
+)
+_FIFA_FC27_SETTINGS_LOADER_SIGNATURE = (
+    ".method public static InitializeSettings(Landroid/content/Context;Z)V"
+)
+_FIFA_FC27_OLD_FILES_DIR_CALL = (
+    "invoke-virtual {p0, v0}, "
+    "Lcom/fastman92/main_activity_launcher/AlteredContext;"
+    "->getExternalFilesDir(Ljava/lang/String;)Ljava/io/File;"
+)
+_FIFA_FC27_NEW_FILES_DIR_CALL = (
+    "invoke-super {p0}, "
+    "Landroid/content/ContextWrapper;->getFilesDir()Ljava/io/File;"
+)
+_FIFA_FC27_OLD_EXTERNAL_ROOT_CALL = (
+    "invoke-static {}, Landroid/os/Environment;"
+    "->getExternalStorageDirectory()Ljava/io/File;"
+)
+_FIFA_FC27_NEW_EXTERNAL_ROOT_CALL = (
+    "invoke-virtual {p0}, Landroid/content/Context;"
+    "->getFilesDir()Ljava/io/File;"
+)
+_FIFA_FC27_CONTEXT_FILES_DIR_TARGET = (
+    "Landroid/content/Context;->getFilesDir()Ljava/io/File;"
+)
 
 
-def _dex_strings(data: bytes | bytearray) -> list[str]:
-    if len(data) < 112 or not data.startswith(b"dex\n"):
-        raise ValueError("ملف classes.dex لا يحمل ترويسة DEX صالحة.")
-    count, offset = struct.unpack_from("<II", data, 56)
-    if count > 2_000_000 or offset + count * 4 > len(data):
-        raise ValueError("DEX string_ids غير صالحة.")
-    values: list[str] = []
-    for index in range(count):
-        string_offset = struct.unpack_from("<I", data, offset + index * 4)[0]
-        _, cursor = _read_uleb128(data, string_offset)
-        end = data.find(b"\0", cursor)
-        if end < 0:
-            raise ValueError("DEX string_data غير منتهية.")
-        # The strings used for framework class/method identities are ASCII.
-        values.append(bytes(data[cursor:end]).decode("utf-8", errors="replace"))
-    return values
-
-
-def _dex_method_index(
-    dex_bytes: bytes | bytearray,
-    *,
-    class_descriptor: str,
-    method_name: str,
-    return_descriptor: str,
-    parameter_descriptors: tuple[str, ...] = (),
-) -> int:
-    """Resolve an existing framework method ID instead of hard-coding DEX indexes."""
-    data = dex_bytes
-    if len(data) < 112 or not data.startswith(b"dex\n"):
-        raise ValueError("ملف classes.dex لا يحمل ترويسة DEX صالحة.")
-    strings = _dex_strings(data)
-
-    type_count, type_offset = struct.unpack_from("<II", data, 64)
-    if type_count > 2_000_000 or type_offset + type_count * 4 > len(data):
-        raise ValueError("DEX type_ids غير صالحة.")
-    descriptors = []
-    for index in range(type_count):
-        string_index = struct.unpack_from("<I", data, type_offset + index * 4)[0]
-        if string_index >= len(strings):
-            raise ValueError("DEX type_id يشير إلى string غير موجود.")
-        descriptors.append(strings[string_index])
-
-    proto_count, proto_offset = struct.unpack_from("<II", data, 72)
-    if proto_count > 2_000_000 or proto_offset + proto_count * 12 > len(data):
-        raise ValueError("DEX proto_ids غير صالحة.")
-    protos: list[tuple[str, tuple[str, ...]]] = []
-    for index in range(proto_count):
-        _, return_type_index, parameters_offset = struct.unpack_from(
-            "<III", data, proto_offset + index * 12
-        )
-        if return_type_index >= len(descriptors):
-            raise ValueError("DEX proto return type غير صالح.")
-        parameters: list[str] = []
-        if parameters_offset:
-            if parameters_offset + 4 > len(data):
-                raise ValueError("DEX proto parameters خارج حدود الملف.")
-            parameter_count = struct.unpack_from("<I", data, parameters_offset)[0]
-            if parameter_count > 65535 or parameters_offset + 4 + parameter_count * 2 > len(data):
-                raise ValueError("DEX proto parameter list غير صالحة.")
-            for parameter_index in range(parameter_count):
-                type_index = struct.unpack_from(
-                    "<H", data, parameters_offset + 4 + parameter_index * 2
-                )[0]
-                if type_index >= len(descriptors):
-                    raise ValueError("DEX proto parameter type غير صالح.")
-                parameters.append(descriptors[type_index])
-        protos.append((descriptors[return_type_index], tuple(parameters)))
-
-    method_count, method_offset = struct.unpack_from("<II", data, 88)
-    if method_count > 2_000_000 or method_offset + method_count * 8 > len(data):
-        raise ValueError("DEX method_ids غير صالحة.")
-    matches: list[int] = []
-    for index in range(method_count):
-        class_index, proto_index, name_index = struct.unpack_from(
-            "<HHI", data, method_offset + index * 8
-        )
-        if (
-            class_index >= len(descriptors)
-            or proto_index >= len(protos)
-            or name_index >= len(strings)
-        ):
-            raise ValueError("DEX method_id يحتوي فهرسًا خارج الحدود.")
-        if (
-            descriptors[class_index] == class_descriptor
-            and strings[name_index] == method_name
-            and protos[proto_index]
-            == (return_descriptor, tuple(parameter_descriptors))
-        ):
-            matches.append(index)
-    if len(matches) != 1:
+def _find_fifa_smali_file(decoded_dir: Path, file_name: str) -> Path:
+    candidates = sorted(decoded_dir.glob(
+        "smali*/com/fastman92/main_activity_launcher/" + file_name
+    ))
+    if len(candidates) != 1 or not candidates[0].is_file():
         raise ValueError(
-            "تعذر تحديد method_id وحيد لـ "
-            + class_descriptor + "->" + method_name
-            + "(" + ",".join(parameter_descriptors) + ")" + return_descriptor
-            + f" داخل DEX (matches={len(matches)})."
+            "Apktool must decode exactly one " + file_name
+            + " in the Fastman92 launcher package."
         )
-    return matches[0]
+    return candidates[0]
 
 
-def _fifa_files_dir_instruction(dex_bytes: bytes | bytearray) -> bytes:
-    method_index = _dex_method_index(
-        dex_bytes,
-        class_descriptor="Landroid/content/Context;",
-        method_name="getFilesDir",
-        return_descriptor="Ljava/io/File;",
-        parameter_descriptors=(),
+def _extract_fifa_smali_method(text: str, signature: str) -> tuple[str, int, int]:
+    lines = text.splitlines(keepends=True)
+    starts = [
+        index for index, line in enumerate(lines)
+        if line.strip() == signature
+    ]
+    if len(starts) != 1:
+        raise ValueError(
+            "Expected exactly one FIFA smali method: " + signature
+        )
+    start = starts[0]
+    ends = [
+        index for index in range(start + 1, len(lines))
+        if lines[index].strip() == ".end method"
+    ]
+    if not ends:
+        raise ValueError("FIFA smali method has no .end method: " + signature)
+    end = ends[0]
+    return "".join(lines[start:end + 1]), start, end
+
+
+def _fifa_smali_instructions(method_block: str) -> list[str]:
+    instructions: list[str] = []
+    for raw_line in method_block.splitlines()[1:-1]:
+        line = raw_line.split("#", 1)[0].strip()
+        if not line or line.startswith("."):
+            continue
+        instructions.append(line)
+    return instructions
+
+
+def _rewrite_fifa_fc27_altered_context(path: Path, *, apply: bool) -> bool:
+    text = path.read_text(encoding="utf-8")
+    block, start, end = _extract_fifa_smali_method(
+        text, _FIFA_FC27_ALTERED_CONTEXT_SIGNATURE
     )
-    if method_index > 0xFFFF:
-        raise ValueError("DEX method_id لـ Context.getFilesDir تجاوز 16-bit.")
-    # invoke-virtual {v8}, method@idx: 35c format, one receiver register.
-    return bytes((0x6E, 0x10)) + struct.pack("<H", method_index) + bytes((0x08, 0x00))
+    instructions = _fifa_smali_instructions(block)
+    old = [
+        "const/4 v0, 0x0",
+        _FIFA_FC27_OLD_FILES_DIR_CALL,
+        "move-result-object v0",
+        "return-object v0",
+    ]
+    new = [
+        _FIFA_FC27_NEW_FILES_DIR_CALL,
+        "move-result-object v0",
+        "return-object v0",
+    ]
+    if not any(line.strip() == ".locals 1" for line in block.splitlines()):
+        raise ValueError("AlteredContext.getFilesDir register layout changed.")
+    if instructions == new:
+        return True
+    if instructions != old:
+        raise ValueError(
+            "AlteredContext.getFilesDir no longer matches the verified "
+            "external-files override; refusing an unsafe patch."
+        )
+    if apply:
+        lines = text.splitlines(keepends=True)
+        replacement = (
+            ".method public getFilesDir()Ljava/io/File;\n"
+            "    .locals 1\n"
+            "\n"
+            "    invoke-super {p0}, "
+            "Landroid/content/ContextWrapper;->getFilesDir()Ljava/io/File;\n"
+            "\n"
+            "    move-result-object v0\n"
+            "\n"
+            "    return-object v0\n"
+            ".end method\n"
+        )
+        lines[start:end + 1] = [replacement]
+        path.write_text("".join(lines), encoding="utf-8")
+    return True
 
 
-def _dex_uses_files_dir(dex_bytes: bytes | bytearray) -> bool:
+def _rewrite_fifa_fc27_settings_loader(path: Path, *, apply: bool) -> bool:
+    text = path.read_text(encoding="utf-8")
+    block, start, end = _extract_fifa_smali_method(
+        text, _FIFA_FC27_SETTINGS_LOADER_SIGNATURE
+    )
+    if not any(line.strip() == ".locals 8" for line in block.splitlines()):
+        raise ValueError(
+            "SettingsLoader.InitializeSettings register layout changed; "
+            "the Context parameter is no longer guaranteed to use v8/p0."
+        )
+    instructions = _fifa_smali_instructions(block)
+    old_indices = [
+        index for index, line in enumerate(instructions)
+        if line == _FIFA_FC27_OLD_EXTERNAL_ROOT_CALL
+    ]
+    context_files_dir_indices = [
+        index for index, line in enumerate(instructions)
+        if (
+            line.startswith("invoke-virtual {")
+            and _FIFA_FC27_CONTEXT_FILES_DIR_TARGET in line
+        )
+    ]
+
+    def result_register(index: int) -> str | None:
+        if index + 1 >= len(instructions):
+            return None
+        match = re.fullmatch(
+            r"move-result-object ([vp][0-9]+)", instructions[index + 1]
+        )
+        return match.group(1) if match else None
+
+    if len(old_indices) == 1:
+        old_index = old_indices[0]
+        if result_register(old_index) != "v1":
+            raise ValueError(
+                "SettingsLoader.InitializeSettings root call no longer feeds v1."
+            )
+        # This game version already has a separate Context.getFilesDir() call
+        # in its non-activity branch; it must continue feeding v5 untouched.
+        if (
+            len(context_files_dir_indices) != 1
+            or result_register(context_files_dir_indices[0]) != "v5"
+        ):
+            raise ValueError(
+                "SettingsLoader.InitializeSettings existing filesDir branch "
+                "changed; refusing to patch an unrecognised method layout."
+            )
+        if not apply:
+            return False
+        lines = text.splitlines(keepends=True)
+        method_lines = lines[start:end + 1]
+        matches = [
+            index for index, line in enumerate(method_lines)
+            if line.strip() == _FIFA_FC27_OLD_EXTERNAL_ROOT_CALL
+        ]
+        if len(matches) != 1:
+            raise ValueError(
+                "Could not uniquely locate the original settings root call."
+            )
+        line_index = matches[0]
+        indent = method_lines[line_index][:len(method_lines[line_index]) -
+                                           len(method_lines[line_index].lstrip())]
+        method_lines[line_index] = (
+            indent + _FIFA_FC27_NEW_EXTERNAL_ROOT_CALL + "\n"
+        )
+        lines[start:end + 1] = method_lines
+        path.write_text("".join(lines), encoding="utf-8")
+        return True
+
+    if len(old_indices) == 0:
+        if len(context_files_dir_indices) != 2:
+            raise ValueError(
+                "SettingsLoader.InitializeSettings must contain the patched "
+                "v1 root call and the original v5 branch call exactly once."
+            )
+        result_registers = {
+            result_register(index) for index in context_files_dir_indices
+        }
+        if result_registers != {"v1", "v5"}:
+            raise ValueError(
+                "SettingsLoader.InitializeSettings filesDir calls no longer "
+                "feed the verified v1/v5 result registers."
+            )
+        return True
+
+    raise ValueError(
+        "SettingsLoader.InitializeSettings has an unexpected external "
+        "storage root call count; refusing to patch the wrong method."
+    )
+
+
+def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
     try:
-        expected = _fifa_files_dir_instruction(dex_bytes)
-        offset = FIFA_FC27_APK_PATCH_OFFSET
-        return bytes(dex_bytes[offset:offset + len(expected)]) == expected
-    except (ValueError, struct.error):
+        altered_context = _find_fifa_smali_file(
+            decoded_dir, "AlteredContext.smali"
+        )
+        settings_loader = _find_fifa_smali_file(
+            decoded_dir, "SettingsLoader.smali"
+        )
+        return (
+            _rewrite_fifa_fc27_altered_context(altered_context, apply=False)
+            and _rewrite_fifa_fc27_settings_loader(settings_loader, apply=False)
+        )
+    except (OSError, ValueError):
         return False
 
 
-def patch_fifa_fc27_dex(dex_bytes: bytes) -> bytes:
-    """Change the pinned FC 27 root call to Context.getFilesDir()."""
-    data = bytearray(dex_bytes)
-    if len(data) <= FIFA_FC27_APK_PATCH_OFFSET + len(FIFA_FC27_APK_OLD_INSTRUCTION):
-        raise ValueError("classes.dex أصغر من موضع تعديل مسار FC 27.")
-    if not data.startswith(b"dex\n"):
-        raise ValueError("ملف classes.dex لا يحمل ترويسة DEX صالحة.")
-
-    offset = FIFA_FC27_APK_PATCH_OFFSET
-    current = bytes(data[offset:offset + len(FIFA_FC27_APK_OLD_INSTRUCTION)])
-    replacement = _fifa_files_dir_instruction(data)
-    if current == replacement:
-        return bytes(data)
-    if current != FIFA_FC27_APK_OLD_INSTRUCTION:
+def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
+    altered_context = _find_fifa_smali_file(
+        decoded_dir, "AlteredContext.smali"
+    )
+    settings_loader = _find_fifa_smali_file(
+        decoded_dir, "SettingsLoader.smali"
+    )
+    _rewrite_fifa_fc27_altered_context(altered_context, apply=True)
+    _rewrite_fifa_fc27_settings_loader(settings_loader, apply=True)
+    if not _fifa_fc27_smali_is_patched(decoded_dir):
         raise ValueError(
-            "نسخة APK لا تطابق تعليمات FC 27 V2.2 المعروفة عند "
-            f"0x{offset:X}؛ لم نعدّل أي بايت."
+            "FIFA private filesDir smali patch did not pass its post-edit check."
         )
 
-    data[offset:offset + len(replacement)] = replacement
-    # DEX header: SHA-1 signature at [12:32], Adler-32 checksum at [8:12].
-    data[12:32] = hashlib.sha1(data[32:]).digest()
-    data[8:12] = struct.pack("<I", zlib.adler32(data[12:]) & 0xFFFFFFFF)
-    return bytes(data)
+
+def _is_dex_root_patched(
+    apk_path: Path,
+    tools: FifaFc27SdkTools,
+) -> bool:
+    """Verify both private-root smali edits by decoding the actual APK."""
+    try:
+        with zipfile.ZipFile(apk_path, "r") as archive:
+            names = set(archive.namelist())
+            if "classes.dex" not in names or "classes3.dex" not in names:
+                return False
+            receiver_dex = archive.read("classes3.dex")
+            if not receiver_dex.startswith(b"dex\n"):
+                return False
+        with tempfile.TemporaryDirectory(
+            prefix="cnplayhub_fc27_verify_"
+        ) as temporary:
+            root = Path(temporary)
+            ascii_apk = root / "fifa_verify.apk"
+            decoded_dir = root / "decoded"
+            shutil.copy2(apk_path, ascii_apk)
+            java = Path(tools.java_home) / "bin" / "java.exe"
+            _run_checked_tool(
+                tools,
+                str(java),
+                [
+                    "-jar", tools.apktool_jar,
+                    "d", "-f",
+                    "-o", str(decoded_dir),
+                    str(ascii_apk),
+                ],
+                timeout=600,
+            )
+            return _fifa_fc27_smali_is_patched(decoded_dir)
+    except Exception:
+        return False
 
 
 def _windows_hidden_flags() -> int:
@@ -831,9 +941,7 @@ def patch_fifa_fc27_apk(
 
     if output_apk.is_file():
         try:
-            with zipfile.ZipFile(output_apk, "r") as archive:
-                dex = archive.read("classes.dex")
-            already_patched = _dex_uses_files_dir(dex)
+            already_patched = _is_dex_root_patched(output_apk, tools)
             _verify_apk_identity(output_apk, tools)
             _verify_apk_signature(output_apk, tools)
             if already_patched and _apk_has_private_receiver(output_apk, receiver_dex):
@@ -861,7 +969,7 @@ def patch_fifa_fc27_apk(
         aligned_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.aligned.apk"
         signed_apk = temporary_root / "FC_27_MOBILE_CNPlayHub.signed.apk"
 
-        # Decode only the Manifest and preserve original DEX byte-for-byte.
+        # Decode DEX to smali so both private-root overrides can be patched safely.
         _run_checked_tool(
             tools,
             str(java),
@@ -869,7 +977,7 @@ def patch_fifa_fc27_apk(
                 "-jar", tools.apktool_jar,
                 # Do not pass -r/--no-res: Apktool then copies the binary
                 # AndroidManifest.xml unchanged and ElementTree cannot edit it.
-                "d", "-f", "-s",
+                "d", "-f",
                 "-o", str(decoded_dir),
                 str(source_ascii),
             ],
@@ -879,6 +987,7 @@ def patch_fifa_fc27_apk(
         if not manifest_path.is_file():
             raise RuntimeError("Apktool لم يُخرج AndroidManifest.xml لنسخة FIFA.")
         _ensure_fifa_private_receiver_manifest(manifest_path)
+        _patch_fifa_fc27_smali(decoded_dir)
 
         _run_checked_tool(
             tools,
@@ -900,7 +1009,6 @@ def patch_fifa_fc27_apk(
                     raise ValueError("APK FIFA الأصلي فقد classes2.dex أثناء إعادة البناء.")
                 if "classes3.dex" in names:
                     raise ValueError("APK FIFA المصدر يحتوي classes3.dex محجوزًا لمستقبل CN PlayHub.")
-                dex = patch_fifa_fc27_dex(archive.read("classes.dex"))
                 with zipfile.ZipFile(unsigned_apk, "w") as rebuilt:
                     rebuilt.comment = archive.comment
                     for info in archive.infolist():
@@ -913,7 +1021,7 @@ def patch_fifa_fc27_apk(
                             or upper_name == "META-INF/MANIFEST.MF"
                         ):
                             continue
-                        payload = dex if info.filename == "classes.dex" else archive.read(info.filename)
+                        payload = archive.read(info.filename)
                         rebuilt.writestr(info, payload)
                     rebuilt.writestr(
                         "classes3.dex",
@@ -928,9 +1036,10 @@ def patch_fifa_fc27_apk(
                 raise ValueError("فشل فحص ZIP بعد إضافة مستقبل FIFA الخاص.")
             if rebuilt.read("classes3.dex") != receiver_dex:
                 raise ValueError("DEX مستقبل FIFA المدمج لا يطابق النسخة التي بُنيت في CI.")
-            patched_dex = rebuilt.read("classes.dex")
-            if not _dex_uses_files_dir(patched_dex):
-                raise ValueError("لم يتم تأكيد تحويل جذر FIFA إلى Context.getFilesDir().")
+        if not _is_dex_root_patched(unsigned_apk, tools):
+            raise ValueError(
+                "FIFA APK failed decoded-smali verification for both private filesDir patches."
+            )
 
         _run_checked_tool(
             tools,
@@ -982,10 +1091,14 @@ def patch_fifa_fc27_apk(
             timeout=120,
         )
         with zipfile.ZipFile(signed_apk, "r") as signed_archive:
-            signed_dex = signed_archive.read("classes.dex")
             signed_receiver = signed_archive.read("classes3.dex")
-        if not _dex_uses_files_dir(signed_dex) or signed_receiver != receiver_dex:
-            raise ValueError("APK FIFA النهائي لا يحتوي مسار filesDir ومستقبل النقل المدمج.")
+        if (
+            not _is_dex_root_patched(signed_apk, tools)
+            or signed_receiver != receiver_dex
+        ):
+            raise ValueError(
+                "Signed FIFA APK failed private filesDir or receiver verification."
+            )
 
         # Publish atomically; never expose a half-written APK to a phone worker.
         temporary_output = output_apk.with_name(
@@ -1139,15 +1252,6 @@ def _pull_installed_base_apk(
     return local_apk
 
 
-def _is_dex_root_patched(apk_path: Path) -> bool:
-    try:
-        with zipfile.ZipFile(apk_path, "r") as archive:
-            dex = archive.read("classes.dex")
-            receiver_dex = archive.read("classes3.dex")
-        return _dex_uses_files_dir(dex) and receiver_dex.startswith(b"dex\n")
-    except (OSError, KeyError, zipfile.BadZipFile):
-        return False
-
 def _ensure_fifa_apk_installed(
     adb: _SafeGtaIvAdb,
     engine: Any,
@@ -1192,7 +1296,7 @@ def _ensure_fifa_apk_installed(
             if (
                 version_code == FIFA_FC27_VERSION_CODE
                 and version_name == FIFA_FC27_VERSION_NAME
-                and _is_dex_root_patched(installed_base)
+                and _is_dex_root_patched(installed_base, tools)
             ):
                 engine.statusChanged.emit(
                     "APK FIFA الصحيح مثبت بالفعل ويستخدم جذر التخزين الخاص بالتطبيق؛ لن نعيد تثبيته."
@@ -1226,7 +1330,7 @@ def _ensure_fifa_apk_installed(
         )
         if _verify_apk_signature(installed_base, tools) != FIFA_FC27_TEST_CERT_SHA256:
             raise RuntimeError("التوقيع المثبت بعد التحديث لا يطابق شهادة FC 27.")
-        if not _is_dex_root_patched(installed_base):
+        if not _is_dex_root_patched(installed_base, tools):
             raise RuntimeError(
                 "نسخة FIFA المثبتة لا تحتوي مستقبل النقل المدمج أو لا تستخدم Context.getFilesDir()."
             )

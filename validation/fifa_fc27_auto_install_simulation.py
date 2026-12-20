@@ -16,96 +16,68 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.fifa_fc27_auto_install import (
-    FIFA_FC27_APK_NEW_INSTRUCTION_PREFIX,
-    FIFA_FC27_APK_OLD_INSTRUCTION,
-    FIFA_FC27_APK_PATCH_OFFSET,
     FIFA_FC27_DATA1_NAME,
     FIFA_FC27_DATA2_NAME,
     FIFA_FC27_FINAL_ROOT,
     FIFA_FC27_OBB_NAME,
     FifaFc27TreeStats,
-    _dex_method_index,
-    _dex_uses_files_dir,
-    _is_dex_root_patched,
+    _apk_has_private_receiver,
+    _fifa_fc27_smali_is_patched,
+    _patch_fifa_fc27_smali,
     _ensure_fifa_private_receiver_manifest,
-    _fifa_files_dir_instruction,
     _tree_summary_matches,
     classify_fifa_fc27_device,
-    patch_fifa_fc27_dex,
     resolve_fifa_fc27_sources,
 )
 
 
-def _write_uleb128(value: int) -> bytes:
-    result = bytearray()
-    number = int(value)
-    while True:
-        byte = number & 0x7F
-        number >>= 7
-        if number:
-            result.append(byte | 0x80)
-        else:
-            result.append(byte)
-            return bytes(result)
 
-
-def _make_test_dex() -> bytes:
-    # Minimal structurally valid DEX tables that include
-    # Context.getFilesDir()Ljava/io/File; as method_id #0.
-    dex = bytearray(112)
-    dex[:8] = b"dex\n039\0"
-
-    strings = [
-        "Landroid/content/Context;",
-        "getFilesDir",
-        "Ljava/io/File;",
-        "L",
-    ]
-    string_ids_off = len(dex)
-    dex.extend(b"\0" * (4 * len(strings)))
-
-    type_ids_off = len(dex)
-    type_string_indices = (0, 2)
-    for string_index in type_string_indices:
-        dex.extend(struct.pack("<I", string_index))
-
-    proto_ids_off = len(dex)
-    dex.extend(struct.pack("<III", 3, 1, 0))
-
-    method_ids_off = len(dex)
-    dex.extend(struct.pack("<HHI", 0, 0, 1))
-
-    for index, value in enumerate(strings):
-        encoded = value.encode("utf-8")
-        string_data_off = len(dex)
-        struct.pack_into("<I", dex, string_ids_off + index * 4, string_data_off)
-        dex.extend(_write_uleb128(len(value)))
-        dex.extend(encoded)
-        dex.append(0)
-
-    struct.pack_into("<II", dex, 56, len(strings), string_ids_off)
-    struct.pack_into("<II", dex, 64, len(type_string_indices), type_ids_off)
-    struct.pack_into("<II", dex, 72, 1, proto_ids_off)
-    struct.pack_into("<II", dex, 88, 1, method_ids_off)
-
-    dex.extend(
-        b"\0" * max(
-            0,
-            FIFA_FC27_APK_PATCH_OFFSET + len(FIFA_FC27_APK_OLD_INSTRUCTION) + 64 - len(dex),
-        )
+def _make_private_root_smali_fixture(root: Path) -> Path:
+    package = root / "smali" / "com" / "fastman92" / "main_activity_launcher"
+    package.mkdir(parents=True)
+    (package / "AlteredContext.smali").write_text(
+        ".class public Lcom/fastman92/main_activity_launcher/AlteredContext;\n"
+        ".super Landroid/content/ContextWrapper;\n"
+        "\n"
+        ".method public getFilesDir()Ljava/io/File;\n"
+        "    .locals 1\n"
+        "    .line 42\n"
+        "    const/4 v0, 0x0\n"
+        "    invoke-virtual {p0, v0}, "
+        "Lcom/fastman92/main_activity_launcher/AlteredContext;"
+        "->getExternalFilesDir(Ljava/lang/String;)Ljava/io/File;\n"
+        "    move-result-object v0\n"
+        "    return-object v0\n"
+        ".end method\n",
+        encoding="utf-8",
     )
-    offset = FIFA_FC27_APK_PATCH_OFFSET
-    dex[offset:offset + len(FIFA_FC27_APK_OLD_INSTRUCTION)] = (
-        FIFA_FC27_APK_OLD_INSTRUCTION
+    (package / "SettingsLoader.smali").write_text(
+        ".class public Lcom/fastman92/main_activity_launcher/SettingsLoader;\n"
+        ".method public static InitializeSettings(Landroid/content/Context;Z)V\n"
+        "    .locals 8\n"
+        "    .line 451\n"
+        "    invoke-static {}, Landroid/os/Environment;"
+        "->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v1\n"
+        "    invoke-virtual {p0}, Landroid/content/Context;->getFilesDir()Ljava/io/File;\n"
+        "    move-result-object v5\n"
+        "    return-void\n"
+        ".end method\n",
+        encoding="utf-8",
     )
+    (package / "Functions.smali").write_text(
+        ".class public Lcom/fastman92/main_activity_launcher/Functions;\n"
+        ".method public static getLegacyRoot()Ljava/io/File;\n"
+        "    .locals 1\n"
+        "    invoke-static {}, Landroid/os/Environment;"
+        "->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v0\n"
+        "    return-object v0\n"
+        ".end method\n",
+        encoding="utf-8",
+    )
+    return root
 
-    struct.pack_into("<I", dex, 32, len(dex))
-    struct.pack_into("<I", dex, 36, 112)
-    struct.pack_into("<I", dex, 40, 0x12345678)
-    struct.pack_into("<II", dex, 104, len(dex) - 112, 112)
-    dex[12:32] = hashlib.sha1(dex[32:]).digest()
-    dex[8:12] = struct.pack("<I", zlib.adler32(dex[12:]) & 0xFFFFFFFF)
-    return bytes(dex)
 
 
 def _make_fc27_source(root: Path) -> Path:
@@ -127,68 +99,101 @@ def _make_fc27_source(root: Path) -> Path:
     apk = root / "FC_27_MOBILE.apk"
     with zipfile.ZipFile(apk, "w", compression=zipfile.ZIP_STORED) as archive:
         archive.writestr("AndroidManifest.xml", b"fixture-manifest")
-        archive.writestr("classes.dex", _make_test_dex())
+        archive.writestr("classes.dex", b"dex\\n039\\x00fixture-main-dex")
         archive.writestr("classes2.dex", b"dex\n039\0fixture-secondary-dex")
         archive.writestr("large-payload.bin", b"A" * (10 * 1024 * 1024))
     return apk
 
 
 class FifaFc27AutoInstallSimulation(unittest.TestCase):
-    def test_dex_patch_replaces_external_root_call_with_context_files_dir(self):
-        original = _make_test_dex()
-        expected = bytes.fromhex("6e 10 00 00 08 00")
-        self.assertEqual(FIFA_FC27_APK_NEW_INSTRUCTION_PREFIX, bytes.fromhex("6e 10"))
-        self.assertEqual(_fifa_files_dir_instruction(original), expected)
-        self.assertEqual(
-            _dex_method_index(
-                original,
-                class_descriptor="Landroid/content/Context;",
-                method_name="getFilesDir",
-                return_descriptor="Ljava/io/File;",
-            ),
-            0,
-        )
+    def test_private_root_smali_patch_changes_both_required_methods_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_private_root_smali_fixture(Path(temporary))
+            package = root / "smali" / "com" / "fastman92" / "main_activity_launcher"
+            functions_before = (package / "Functions.smali").read_text(encoding="utf-8")
 
-        patched = patch_fifa_fc27_dex(original)
-        offset = FIFA_FC27_APK_PATCH_OFFSET
-        self.assertNotEqual(original, patched)
-        self.assertEqual(
-            original[offset:offset + len(FIFA_FC27_APK_OLD_INSTRUCTION)],
-            FIFA_FC27_APK_OLD_INSTRUCTION,
-        )
-        self.assertEqual(patched[offset:offset + len(expected)], expected)
-        self.assertTrue(_dex_uses_files_dir(patched))
-        self.assertEqual(original[:8], patched[:8])
-        self.assertEqual(original[32:offset], patched[32:offset])
-        self.assertNotEqual(original[8:32], patched[8:32])
-        self.assertEqual(
-            original[offset + len(FIFA_FC27_APK_OLD_INSTRUCTION):],
-            patched[offset + len(expected):],
-        )
-        self.assertEqual(patched[12:32], hashlib.sha1(patched[32:]).digest())
-        self.assertEqual(
-            struct.unpack("<I", patched[8:12])[0],
-            zlib.adler32(patched[12:]) & 0xFFFFFFFF,
-        )
+            _patch_fifa_fc27_smali(root)
 
-    def test_dex_patch_rejects_unrecognised_apk_build(self):
-        original = bytearray(_make_test_dex())
-        original[FIFA_FC27_APK_PATCH_OFFSET] ^= 0x01
-        with self.assertRaisesRegex(ValueError, "لا تطابق"):
-            patch_fifa_fc27_dex(bytes(original))
+            altered = (package / "AlteredContext.smali").read_text(encoding="utf-8")
+            settings = (package / "SettingsLoader.smali").read_text(encoding="utf-8")
+            self.assertTrue(_fifa_fc27_smali_is_patched(root))
+            self.assertIn(
+                "invoke-super {p0}, "
+                "Landroid/content/ContextWrapper;->getFilesDir()Ljava/io/File;",
+                altered,
+            )
+            self.assertNotIn(
+                "getExternalFilesDir(Ljava/lang/String;)Ljava/io/File;",
+                altered,
+            )
+            self.assertIn(
+                "invoke-virtual {p0}, "
+                "Landroid/content/Context;->getFilesDir()Ljava/io/File;",
+                settings,
+            )
+            self.assertNotIn(
+                "invoke-static {}, Landroid/os/Environment;"
+                "->getExternalStorageDirectory()Ljava/io/File;",
+                settings,
+            )
+            self.assertEqual(
+                (package / "Functions.smali").read_text(encoding="utf-8"),
+                functions_before,
+            )
 
-    def test_dex_patch_rejects_dex_without_context_get_files_dir_reference(self):
-        original = bytearray(_make_test_dex())
-        # method_id name_idx points at the File descriptor rather than getFilesDir.
-        method_offset = struct.unpack_from("<I", original, 92)[0]
-        struct.pack_into("<I", original, method_offset + 4, 2)
-        with self.assertRaisesRegex(ValueError, "method_id"):
-            patch_fifa_fc27_dex(bytes(original))
+    def test_private_root_smali_patch_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_private_root_smali_fixture(Path(temporary))
+            _patch_fifa_fc27_smali(root)
+            package = root / "smali" / "com" / "fastman92" / "main_activity_launcher"
+            first = {
+                name: (package / name).read_bytes()
+                for name in ("AlteredContext.smali", "SettingsLoader.smali")
+            }
+            _patch_fifa_fc27_smali(root)
+            second = {
+                name: (package / name).read_bytes()
+                for name in ("AlteredContext.smali", "SettingsLoader.smali")
+            }
+            self.assertEqual(first, second)
 
-    def test_dex_patch_is_idempotent_for_already_patched_source(self):
-        once = patch_fifa_fc27_dex(_make_test_dex())
-        twice = patch_fifa_fc27_dex(once)
-        self.assertEqual(once, twice)
+    def test_private_root_smali_patch_rejects_unrecognised_override(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_private_root_smali_fixture(Path(temporary))
+            altered_path = (
+                root / "smali" / "com" / "fastman92"
+                / "main_activity_launcher" / "AlteredContext.smali"
+            )
+            text = altered_path.read_text(encoding="utf-8").replace(
+                "const/4 v0, 0x0",
+                "const/4 v0, 0x1",
+            )
+            altered_path.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "no longer matches"):
+                _patch_fifa_fc27_smali(root)
+
+    def test_private_root_smali_patch_rejects_duplicate_settings_root_call(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_private_root_smali_fixture(Path(temporary))
+            settings_path = (
+                root / "smali" / "com" / "fastman92"
+                / "main_activity_launcher" / "SettingsLoader.smali"
+            )
+            text = settings_path.read_text(encoding="utf-8")
+            call = (
+                "invoke-static {}, Landroid/os/Environment;"
+                "->getExternalStorageDirectory()Ljava/io/File;"
+            )
+            text = text.replace(
+                "    move-result-object v1\n",
+                "    invoke-static {}, Landroid/os/Environment;"
+                "->getExternalStorageDirectory()Ljava/io/File;\n"
+                "    move-result-object v1\n",
+                1,
+            )
+            settings_path.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "call count"):
+                _patch_fifa_fc27_smali(root)
 
     def test_fifa_manifest_editor_rejects_binary_axml_with_actionable_error(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -248,20 +253,22 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 service.attrib.get("{" + android_ns + "}foregroundServiceType"), "dataSync"
             )
 
-    def test_installed_apk_verification_requires_receiver_dex_with_valid_magic(self):
+    def test_apk_private_receiver_validation_requires_valid_classes3_dex(self):
         with tempfile.TemporaryDirectory() as temporary:
             apk = Path(temporary) / "patched.apk"
+            receiver = b"dex\n" + (b"receiver" * 700)
             with zipfile.ZipFile(apk, "w") as archive:
-                archive.writestr("classes.dex", patch_fifa_fc27_dex(_make_test_dex()))
-                archive.writestr("classes2.dex", b"dex\nsecondary")
-                archive.writestr("classes3.dex", b"dex\nreceiver")
-            self.assertTrue(_is_dex_root_patched(apk))
+                archive.writestr("AndroidManifest.xml", b"<manifest/>")
+                archive.writestr("classes.dex", b"dex\nbase")
+                archive.writestr("classes3.dex", receiver)
+            self.assertTrue(_apk_has_private_receiver(apk, receiver))
 
             bad_apk = Path(temporary) / "bad-receiver.apk"
             with zipfile.ZipFile(bad_apk, "w") as archive:
-                archive.writestr("classes.dex", patch_fifa_fc27_dex(_make_test_dex()))
+                archive.writestr("AndroidManifest.xml", b"<manifest/>")
+                archive.writestr("classes.dex", b"dex\nbase")
                 archive.writestr("classes3.dex", b"not-a-dex")
-            self.assertFalse(_is_dex_root_patched(bad_apk))
+            self.assertFalse(_apk_has_private_receiver(bad_apk))
 
     def test_fifa_final_layout_is_internal_and_not_external_android_data(self):
         self.assertEqual(

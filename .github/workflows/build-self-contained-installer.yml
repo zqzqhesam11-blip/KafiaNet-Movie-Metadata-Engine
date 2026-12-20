@@ -20,6 +20,7 @@ on:
       - fix/break-window-wifi-resume-skip-storage-20261211
       - feature/kafianet-gta-iv-desktop-auto-install-20261216
       - feature/kafianet-fc27-private-storage-20261219
+      - feature/kafianet-fc27-private-storage-20261220
       - feature/unified-android-game-storage-20261220
       - feature/game-private-direct-ingest-20261220
       - fix/private-game-batch-stream-20261220
@@ -1138,7 +1139,7 @@ jobs:
           $isRedDeadRepeatFixBranch = $env:GITHUB_REF -eq 'refs/heads/fix/red-dead-repeat-install-handles-20261208'
           $isBreakWindowWifiFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/break-window-wifi-receiver-smart-folder-20261208'
           $isGtaIvFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-gta-iv-desktop-auto-install-20261216'
-          $isFifaFc27FeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-fc27-private-storage-20261219'
+          $isFifaFc27FeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-fc27-private-storage-20261219' -or $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-fc27-private-storage-20261220'
           $isUnifiedAndroidStorageBranch = $env:GITHUB_REF -eq 'refs/heads/feature/unified-android-game-storage-20261220'
           $isPrivateGameDirectIngestBranch = $env:GITHUB_REF -eq 'refs/heads/feature/game-private-direct-ingest-20261220'
           $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch -or $isFifaFc27FeatureBranch -or $isUnifiedAndroidStorageBranch -or $isPrivateGameDirectIngestBranch
@@ -1233,7 +1234,7 @@ jobs:
           } elseif ($isGtaIvFeatureBranch) {
             $releaseNotes = 'Experimental CN PlayHub GTA IV private-storage installer. Bundles a dedicated KafiaNet Android launcher, checks Android API/ARM64/Adreno/storage, stages ISO and Title Update 8 through ADB, and drives the app internal installer. It refuses mismatched installed app versions and does not overwrite original Liberty Recompiled data. Actual game runtime and Vulkan/Turnip compatibility still require on-device gameplay testing.'
           } elseif ($isFifaFc27FeatureBranch) {
-            $releaseNotes = 'Experimental CN PlayHub FIFA 16 MOD FC 27 V2.2 private-storage installer. Creates a separate APK with the external-storage root redirected to the FC 27 package app-specific external files directory, then stages the already-extracted DATA 1, DATA 2 and OBB folders and verifies them before promotion. The original APK and source folders are retained. Actual installation and gameplay still require testing on the target Android device.'
+            $releaseNotes = 'Experimental CN PlayHub FIFA 16 MOD FC 27 V2.2 private-storage installer. Patches SettingsLoader to use Context.getFilesDir() and fixes Fastman92 AlteredContext.getFilesDir() to delegate to ContextWrapper.getFilesDir(), so DATA and OBB resolve under the game package's private files/AndUnpr root instead of redirected external files storage. The already-extracted DATA 1, DATA 2 and OBB folders are verified before promotion; the original APK and source folders are retained. Device launch has reached the age-verification screen; full gameplay still requires user confirmation on the target Android device.'
           } elseif ($isUnifiedAndroidStorageBranch) {
             $releaseNotes = 'Experimental unified Android game storage build. GTA IV appears as a Grand Theft Auto library version and uses the app-owned private installer; FC 27 is discovered only when its full configured source exists. Standard installed games are checked by Package Manager and copied to their official Android/data and Android/obb package roots. Actual phone transfer and gameplay still require device testing.'
           } elseif ($isPrivateGameDirectIngestBranch) {
