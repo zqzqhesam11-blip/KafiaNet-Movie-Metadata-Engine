@@ -6,6 +6,7 @@ on:
       - feature/game-private-direct-ingest-20261220
     paths:
       - 'scripts/apply_cn_playhub_update.ps1'
+      - '.github/workflows/build-cn-playhub-update-fast.yml'
   workflow_dispatch:
 
 concurrency:
@@ -43,6 +44,32 @@ jobs:
             throw "PowerShell syntax validation failed: $($parseErrors[0].Message)"
           }
           Write-Host 'UPDATER POWERSHELL SYNTAX: PASS' -ForegroundColor Green
+
+          $icaclsPath = Join-Path $env:SystemRoot 'System32\icacls.exe'
+          if (-not (Test-Path -LiteralPath $icaclsPath -PathType Leaf)) {
+            throw 'Windows icacls.exe is missing on the build runner.'
+          }
+          $aclTestRoot = Join-Path $env:RUNNER_TEMP 'CN PlayHub ACL Test With Spaces'
+          New-Item -ItemType Directory -Force -Path $aclTestRoot | Out-Null
+          $aclOut = Join-Path $env:RUNNER_TEMP 'cn-playhub-icacls-test.out'
+          $aclErr = Join-Path $env:RUNNER_TEMP 'cn-playhub-icacls-test.err'
+          function Invoke-AclTest([string]$Operation, [string]$Sid) {
+            $argumentLine = '"{0}" /{1} "{2}" /Q' -f $aclTestRoot, $Operation, $Sid
+            $process = Start-Process -FilePath $icaclsPath -ArgumentList $argumentLine -Wait -PassThru -NoNewWindow -RedirectStandardOutput $aclOut -RedirectStandardError $aclErr
+            if ($process.ExitCode -ne 0) {
+              $detail = @((Get-Content -LiteralPath $aclOut -Raw -ErrorAction SilentlyContinue),(Get-Content -LiteralPath $aclErr -Raw -ErrorAction SilentlyContinue)) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+              throw "Quoted icacls test failed for /$Operation (exit $($process.ExitCode)): $($detail -join ' | ')"
+            }
+          }
+          try {
+            Invoke-AclTest -Operation 'deny' -Sid '*S-1-5-11:(RD)'
+            Invoke-AclTest -Operation 'remove:d' -Sid '*S-1-5-11'
+            Write-Host 'ICACLS QUOTED PROGRAM-FILES PATH TEST: PASS' -ForegroundColor Green
+          }
+          finally {
+            Remove-Item -LiteralPath $aclTestRoot -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $aclOut, $aclErr -Force -ErrorAction SilentlyContinue
+          }
 
           $releaseListRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100"
           if ($LASTEXITCODE -ne 0) { throw 'Could not list existing CN PlayHub releases.' }
