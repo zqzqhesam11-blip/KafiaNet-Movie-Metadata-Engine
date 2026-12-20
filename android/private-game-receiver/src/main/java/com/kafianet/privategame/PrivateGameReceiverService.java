@@ -31,6 +31,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -48,6 +49,7 @@ public final class PrivateGameReceiverService extends Service {
     private static final int BATCH_BUFFER_BYTES = 4 * 1024 * 1024;
 
     private final ExecutorService clients = Executors.newFixedThreadPool(2);
+    private final Map<String, Integer> batchProgress = new ConcurrentHashMap<>();
     private volatile boolean running;
     private volatile ServerSocket serverSocket;
     private volatile Thread serverThread;
@@ -183,6 +185,20 @@ public final class PrivateGameReceiverService extends Service {
             String route = target.split("\\?", 2)[0];
             if ("GET".equals(method) && "/health".equals(route)) {
                 respond(output, 200, health().toString());
+                return;
+            }
+            if ("GET".equals(method) && "/batch/status".equals(route)) {
+                Map<String, String> statusQuery = parseQuery(target);
+                String transferId = statusQuery.get("transfer_id");
+                if (transferId == null || transferId.trim().isEmpty()) {
+                    respond(output, 400, error("Missing transfer ID for batch status"));
+                    return;
+                }
+                JSONObject checkpoint = new JSONObject();
+                checkpoint.put("ok", true);
+                checkpoint.put("last_completed_file_index",
+                        batchProgress.getOrDefault(transferId, 0));
+                respond(output, 200, checkpoint.toString());
                 return;
             }
             if ("POST".equals(method) && "/batch".equals(route)) {
@@ -344,6 +360,11 @@ public final class PrivateGameReceiverService extends Service {
 
         if (overallFileCount < 1L) overallFileCount = fileCountValue;
         int fileCount = (int) fileCountValue;
+        String transferId = headers.get("x-cnph-transfer-id");
+        if (transferId == null || transferId.trim().isEmpty()) {
+            respond(output, 400, error("Missing transfer ID for batch checkpoint"));
+            return;
+        }
         File root = receiverRoot();
         byte[] copyBuffer = new byte[BATCH_BUFFER_BYTES];
         long consumed = 0L;
@@ -417,6 +438,10 @@ public final class PrivateGameReceiverService extends Service {
                     throw new IOException("Could not atomically replace batch file: " + destination.getName());
                 }
                 if (replacing) replacedFiles++;
+                Integer previousIndex = batchProgress.get(transferId);
+                if (previousIndex == null || displayIndex > previousIndex) {
+                    batchProgress.put(transferId, displayIndex);
+                }
                 completed = true;
             } finally {
                 if (!completed && partial.exists()) {

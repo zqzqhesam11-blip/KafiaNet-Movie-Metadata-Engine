@@ -229,20 +229,20 @@ class PrivateGameTransferSession:
         transfer_file_index: int = 1,
         transfer_file_count: int = 1,
     ) -> dict[str, Any]:
-        """Send a complete file group over one authenticated HTTP/ADB connection.
+        """Send a file group over one authenticated HTTP/ADB connection.
 
         Each record has a compact binary header (path length, byte length,
-        file index, UTF-8 path) followed by exactly the file's raw bytes.
-        Replaying the whole batch is safe because destination files are replaced.
+        global file index, UTF-8 path) followed by its raw bytes. If USB drops,
+        query the receiver's in-memory checkpoint and continue at the first
+        file it did not atomically commit.
         """
         if not entries:
             raise PrivateGameTransferError("لا توجد ملفات لإرسالها.")
         if self.host_port is None:
             raise PrivateGameTransferError("قناة ADB Forward غير جاهزة.")
 
-        frames: list[tuple[Path, int, bytes]] = []
-        data_bytes = 0
-        wire_bytes = 0
+        original_frames: list[tuple[Path, int, bytes, int]] = []
+        expected_data_bytes = 0
         for offset, (source, relative, length) in enumerate(entries, 1):
             self._check_cancelled()
             if not source.is_file() or source.is_symlink():
@@ -256,23 +256,46 @@ class PrivateGameTransferSession:
             path_bytes = safe_relative.encode("utf-8")
             if not path_bytes or len(path_bytes) > 65536:
                 raise PrivateGameTransferError("مسار الملف تجاوز الحد المسموح.")
+            global_index = int(transfer_file_index or 1) + offset - 1
             frame_header = struct.pack(
-                ">IQI",
-                len(path_bytes),
-                actual_length,
-                int(transfer_file_index) + offset - 1,
+                ">IQI", len(path_bytes), actual_length, global_index
             ) + path_bytes
-            frames.append((source, actual_length, frame_header))
-            data_bytes += actual_length
-            wire_bytes += len(frame_header) + actual_length
+            original_frames.append((source, actual_length, frame_header, global_index))
+            expected_data_bytes += actual_length
 
-        all_bytes = max(data_bytes, int(transfer_total_bytes or data_bytes))
+        all_bytes = max(expected_data_bytes, int(transfer_total_bytes or expected_data_bytes))
         file_count = max(1, int(transfer_file_count or len(entries)))
-        base_completed = max(0, int(transfer_completed_bytes or 0))
-        start_index = int(transfer_file_index or 1)
+        initial_completed = max(0, int(transfer_completed_bytes or 0))
+        transfer_key = str(transfer_id or secrets.token_urlsafe(18))
+        frames = list(original_frames)
+        committed_in_batch_bytes = 0
 
         for attempt in range(2):
             self._check_cancelled()
+            if not frames:
+                payload = {
+                    "ok": True,
+                    "files": len(original_frames),
+                    "bytes": expected_data_bytes,
+                    "size": expected_data_bytes,
+                    "skipped": False,
+                    "resumed_complete": True,
+                }
+                if progress_callback is not None:
+                    progress_callback(
+                        min(all_bytes, initial_completed + expected_data_bytes),
+                        all_bytes,
+                        file_count,
+                        file_count,
+                        original_frames[-1][0].name,
+                    )
+                return payload
+
+            batch_data_bytes = sum(length for _source, length, _header, _index in frames)
+            wire_bytes = sum(
+                len(header) + length for _source, length, header, _index in frames
+            )
+            start_index = frames[0][3]
             connection = http.client.HTTPConnection(
                 "127.0.0.1", int(self.host_port or 0), timeout=4 * 60 * 60
             )
@@ -283,13 +306,15 @@ class PrivateGameTransferSession:
                     "Content-Type": "application/octet-stream",
                     "Content-Length": str(wire_bytes),
                     "X-CNPH-Token": self.token,
-                    "X-CNPH-Transfer-Id": transfer_id or "private-game",
+                    "X-CNPH-Transfer-Id": transfer_key,
                     "X-CNPH-Transfer-Total-Bytes": str(all_bytes),
-                    "X-CNPH-Transfer-Completed-Bytes": str(base_completed),
+                    "X-CNPH-Transfer-Completed-Bytes": str(
+                        initial_completed + committed_in_batch_bytes
+                    ),
                     "X-CNPH-Transfer-File-Index": str(start_index),
                     "X-CNPH-Transfer-File-Count": str(file_count),
-                    "X-CNPH-Batch-File-Count": str(len(entries)),
-                    "X-CNPH-Batch-Bytes": str(data_bytes),
+                    "X-CNPH-Batch-File-Count": str(len(frames)),
+                    "X-CNPH-Batch-Bytes": str(batch_data_bytes),
                     "Connection": "close",
                 }
                 for key, value in headers.items():
@@ -297,14 +322,23 @@ class PrivateGameTransferSession:
                 connection.endheaders()
                 last_progress_at = 0.0
 
-                def emit_progress(done_bytes: int, file_number: int, file_name: str, *, force: bool = False) -> None:
+                def emit_progress(
+                    done_bytes: int,
+                    file_number: int,
+                    file_name: str,
+                    *,
+                    force: bool = False,
+                ) -> None:
                     nonlocal last_progress_at
                     if progress_callback is None:
                         return
                     now = time.monotonic()
                     if force or now - last_progress_at >= 0.15:
                         progress_callback(
-                            min(all_bytes, base_completed + done_bytes),
+                            min(
+                                all_bytes,
+                                initial_completed + committed_in_batch_bytes + done_bytes,
+                            ),
                             all_bytes,
                             file_number,
                             file_count,
@@ -312,7 +346,7 @@ class PrivateGameTransferSession:
                         )
                         last_progress_at = now
 
-                for offset, (source, length, frame_header) in enumerate(frames, 1):
+                for source, length, frame_header, global_index in frames:
                     self._check_cancelled()
                     connection.send(frame_header)
                     sent_file = 0
@@ -325,20 +359,12 @@ class PrivateGameTransferSession:
                             connection.send(chunk)
                             sent_file += len(chunk)
                             sent_data += len(chunk)
-                            emit_progress(
-                                sent_data,
-                                start_index + offset - 1,
-                                source.name,
-                            )
+                            emit_progress(sent_data, global_index, source.name)
                     if sent_file != length:
                         raise PrivateGameTransferError(
                             f"حجم الملف تغير أثناء الإرسال: المتوقع {length} والمُرسل {sent_file}."
                         )
-                    emit_progress(
-                        sent_data,
-                        start_index + offset - 1,
-                        source.name,
-                    )
+                    emit_progress(sent_data, global_index, source.name)
 
                 response = connection.getresponse()
                 raw = response.read(1024 * 1024)
@@ -359,19 +385,21 @@ class PrivateGameTransferSession:
                     raise PrivateGameTransferError(
                         str(payload.get("error") or f"فشل استقبال دفعة الملفات (HTTP {response.status}).")
                     )
-                if int(payload.get("files") or 0) != len(entries):
+                if int(payload.get("files") or 0) != len(frames):
                     raise PrivateGameTransferError("المستقبل لم يؤكد عدد الملفات الكامل للدفعة.")
-                if int(payload.get("bytes") or 0) != data_bytes:
+                if int(payload.get("bytes") or 0) != batch_data_bytes:
                     raise PrivateGameTransferError("المستقبل لم يؤكد حجم البيانات الكامل للدفعة.")
+
                 emit_progress(
-                    data_bytes,
-                    start_index + len(entries) - 1,
-                    frames[-1][0].name,
+                    batch_data_bytes,
+                    original_frames[-1][3],
+                    original_frames[-1][0].name,
                     force=True,
                 )
+                payload["files"] = len(original_frames)
+                payload["bytes"] = expected_data_bytes
+                payload["size"] = expected_data_bytes
                 payload["skipped"] = False
-                payload["bytes"] = data_bytes
-                payload["size"] = data_bytes
                 return payload
             except ConnectionError:
                 if attempt:
@@ -385,6 +413,34 @@ class PrivateGameTransferSession:
                 self._recover_connection()
             finally:
                 connection.close()
+
+            # The receiver keeps the last atomically completed file index while
+            # its foreground service remains alive. Query only after reconnect;
+            # normal transfers still use a single request for the whole batch.
+            try:
+                status, checkpoint = self._http_json(
+                    "GET",
+                    "/batch/status?" + urlencode({"transfer_id": transfer_key}),
+                    timeout=20,
+                )
+            except (ConnectionError, PrivateGameTransferError) as exc:
+                raise PrivateGameTransferError(
+                    "عاد USB لكن تعذر قراءة نقطة استكمال النقل: " + str(exc)
+                ) from exc
+            if status != 200 or checkpoint.get("ok") is not True:
+                raise PrivateGameTransferError(
+                    str(checkpoint.get("error") or "تعذر قراءة نقطة استكمال دفعة الملفات.")
+                )
+            last_completed_index = int(
+                checkpoint.get("last_completed_file_index") or 0
+            )
+            newly_committed = [
+                frame for frame in frames if frame[3] <= last_completed_index
+            ]
+            if newly_committed:
+                committed_in_batch_bytes += sum(frame[1] for frame in newly_committed)
+            frames = [frame for frame in frames if frame[3] > last_completed_index]
+
         raise PrivateGameTransferError("فشل نقل دفعة الملفات بعد محاولتين.")
 
     def upload_files(

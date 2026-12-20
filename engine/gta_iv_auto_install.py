@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import hashlib
 import os
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -758,7 +759,7 @@ def run_gta_iv_private_install(
         total_bytes = sources.iso_size + sources.update_size
         transfer_id = "gtaiv-" + hashlib.sha256(
             (str(sources.iso_size) + ":" + str(sources.update_size)).encode("ascii")
-        ).hexdigest()[:20]
+        ).hexdigest()[:12] + "-" + secrets.token_hex(8)
 
         def on_batch_progress(done: int, total: int, index: int, count: int, name: str) -> None:
             if index <= 1:

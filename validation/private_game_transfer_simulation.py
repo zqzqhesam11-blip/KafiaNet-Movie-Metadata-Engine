@@ -177,6 +177,124 @@ class PrivateGameTransferSimulation(unittest.TestCase):
             self.assertEqual(records, [("data/one.bin", b"A"), ("data/two.bin", b"BC")])
             self.assertFalse(result["skipped"])
 
+    def test_batch_reconnect_resumes_after_last_committed_file(self):
+        session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
+        session.host_port = 45678
+
+        class FakeResponse:
+            status = 201
+
+            def __init__(self, files, byte_count):
+                self.files = files
+                self.byte_count = byte_count
+
+            def read(self, _limit):
+                return (
+                    '{"ok":true,"files":'
+                    + str(self.files)
+                    + ',"bytes":'
+                    + str(self.byte_count)
+                    + '}'
+                ).encode("ascii")
+
+        class FirstConnection:
+            def __init__(self):
+                self.send_count = 0
+                self.closed = False
+
+            def putrequest(self, method, path):
+                self.request = (method, path)
+
+            def putheader(self, _key, _value):
+                pass
+
+            def endheaders(self):
+                pass
+
+            def send(self, _payload):
+                self.send_count += 1
+                # File 1's header and bytes reached the receiver; the next
+                # record is interrupted before its body starts.
+                if self.send_count == 3:
+                    raise BrokenPipeError("simulated USB disconnect")
+
+            def close(self):
+                self.closed = True
+
+        class RetryConnection:
+            def __init__(self):
+                self.headers = {}
+                self.body = bytearray()
+                self.closed = False
+
+            def putrequest(self, method, path):
+                self.request = (method, path)
+
+            def putheader(self, key, value):
+                self.headers[key.lower()] = value
+
+            def endheaders(self):
+                pass
+
+            def send(self, payload):
+                self.body.extend(payload)
+
+            @staticmethod
+            def getresponse():
+                return FakeResponse(2, 5)
+
+            def close(self):
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sources = []
+            for name, payload in (("one.bin", b"A"), ("two.bin", b"BC"), ("three.bin", b"DEF")):
+                source = root / name
+                source.write_bytes(payload)
+                sources.append(source)
+
+            first = FirstConnection()
+            retry = RetryConnection()
+            with patch(
+                "engine.private_game_transfer.http.client.HTTPConnection",
+                side_effect=[first, retry],
+            ) as connection_factory:
+                session._recover_connection = lambda: None
+                session._http_json = lambda *args, **kwargs: (
+                    200,
+                    {"ok": True, "last_completed_file_index": 1},
+                )
+                result = session._upload_batch(
+                    [
+                        (sources[0], "data/one.bin", 1),
+                        (sources[1], "data/two.bin", 2),
+                        (sources[2], "data/three.bin", 3),
+                    ],
+                    transfer_id="resume-test",
+                    transfer_total_bytes=6,
+                    transfer_file_count=3,
+                )
+
+        connection_factory.assert_called()
+        self.assertEqual(retry.request, ("POST", "/batch"))
+        self.assertEqual(retry.headers["x-cnph-transfer-file-index"], "2")
+        self.assertEqual(retry.headers["x-cnph-batch-file-count"], "2")
+        self.assertEqual(result["files"], 3)
+        self.assertEqual(result["bytes"], 6)
+        cursor = 0
+        resumed_paths = []
+        for _ in range(2):
+            path_length, size, _file_index = struct.unpack_from(">IQI", retry.body, cursor)
+            cursor += 16
+            path = bytes(retry.body[cursor:cursor + path_length]).decode("utf-8")
+            cursor += path_length + size
+            resumed_paths.append(path)
+        self.assertEqual(
+            resumed_paths,
+            ["data/two.bin", "data/three.bin"],
+        )
+
     def test_single_file_upload_uses_batch_and_never_skips_same_name(self):
         session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
         session.host_port = 45678
@@ -290,6 +408,8 @@ class PrivateGameTransferSimulation(unittest.TestCase):
             / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
         ).read_text(encoding="utf-8")
         self.assertIn('"/batch"', receiver)
+        self.assertIn('"/batch/status"', receiver)
+        self.assertIn("batchProgress.put(transferId, displayIndex)", receiver)
         self.assertIn("replaceFile(partial, destination)", receiver)
         self.assertNotIn("getFD().sync()", receiver)
         fifa_source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
