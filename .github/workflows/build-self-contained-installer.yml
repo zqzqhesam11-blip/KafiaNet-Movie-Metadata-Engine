@@ -830,6 +830,53 @@ jobs:
           }
           Write-Host ("Verified portable release package: {0:N2} MB" -f ($zip.Length / 1MB))
 
+      - name: Create differential CN PlayHub update package
+        if: github.ref == 'refs/heads/feature/game-private-direct-ingest-20261220'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $releaseListRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not locate the previous direct-ingest release for the update base.' }
+          $releaseList = @($releaseListRaw | ConvertFrom-Json)
+          $baseCandidates = @(
+            $releaseList |
+            Where-Object {
+              $_.name -like 'CN PlayHub - In-App Private Game Direct Transfer Experimental *' -and
+              [bool]$_.prerelease -and -not [bool]$_.draft -and
+              [string]$_.target_commitish -ne $env:GITHUB_SHA
+            } |
+            Sort-Object -Property published_at -Descending
+          )
+          if ($baseCandidates.Count -lt 1) {
+            throw 'No published previous direct-ingest release was found; refusing to create an unbased update package.'
+          }
+          $baseRelease = $baseCandidates[0]
+          $basePortable = @($baseRelease.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Portable.zip' } | Select-Object -First 1)
+          if ($basePortable.Count -ne 1) {
+            throw "The selected base release has no unique CN_PLAYHUB_Portable.zip asset: $($baseRelease.tag_name)"
+          }
+
+          $baseDir = Join-Path $env:RUNNER_TEMP 'cn-playhub-update-base'
+          New-Item -ItemType Directory -Force -Path $baseDir | Out-Null
+          gh release download $baseRelease.tag_name --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Portable.zip' --dir $baseDir
+          if ($LASTEXITCODE -ne 0) { throw "Could not download the base portable package: $($baseRelease.tag_name)" }
+          $baseZip = Join-Path $baseDir 'CN_PLAYHUB_Portable.zip'
+          if (-not (Test-Path -LiteralPath $baseZip -PathType Leaf) -or
+              (Get-Item -LiteralPath $baseZip).Length -ne [int64]$basePortable[0].size) {
+            throw 'Downloaded update-base ZIP does not match the release asset size.'
+          }
+
+          & .\scripts\create_cn_playhub_update.ps1 -BaseZip $baseZip -CurrentBundleDir (Join-Path $PWD 'dist\CN_PLAYHUB') -ApplyScript (Join-Path $PWD 'scripts\apply_cn_playhub_update.ps1') -BaseTag ([string]$baseRelease.tag_name) -TargetCommit $env:GITHUB_SHA -OutputZip (Join-Path $PWD 'CN_PLAYHUB_Update.zip') -ChecksumPath (Join-Path $PWD 'CN_PLAYHUB_Update_SHA256.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Differential CN PlayHub update package creation failed.' }
+          foreach ($file in @('CN_PLAYHUB_Update.zip', 'CN_PLAYHUB_Update_SHA256.txt')) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Differential update output is missing: $file"
+            }
+          }
+          Write-Host "DIFFERENTIAL UPDATE BASE: $($baseRelease.tag_name)" -ForegroundColor Green
+
       - name: Verify protected install-folder access behavior
         shell: pwsh
         run: |
@@ -1122,6 +1169,10 @@ jobs:
             'CN_PLAYHUB_Portable.zip',
             'CN_PLAYHUB_Portable_SHA256.txt'
           )
+          if ($isPrivateGameDirectIngestBranch) {
+            $assets += 'CN_PLAYHUB_Update.zip'
+            $assets += 'CN_PLAYHUB_Update_SHA256.txt'
+          }
           if ($isBreakWindowWifiFeatureBranch) {
             $assets += 'wifi-receiver-android/app/build/outputs/apk/release/app-release.apk'
           }
@@ -1151,7 +1202,7 @@ jobs:
           } elseif ($isUnifiedAndroidStorageBranch) {
             $releaseNotes = 'Experimental unified Android game storage build. GTA IV appears as a Grand Theft Auto library version and uses the app-owned private installer; FC 27 is discovered only when its full configured source exists. Standard installed games are checked by Package Manager and copied to their official Android/data and Android/obb package roots. Actual phone transfer and gameplay still require device testing.'
           } elseif ($isPrivateGameDirectIngestBranch) {
-            $releaseNotes = 'Experimental direct in-app private game transfer for FIFA FC 27 and KafiaNet GTA IV. CN PlayHub streams files over ADB Forward to a receiver embedded in each target APK; the target app writes directly into its own protected filesDir. FIFA DATA/OBB go directly to files/AndUnpr; GTA IV ISO/TU8 go directly to files/install and the native installer extracts the final game to files/LibertyRecomp/game. No Android/data staging, companion receiver app, generic Wi-Fi receiver changes, or Break Window changes. Actual device transfer and gameplay still require on-device testing.'
+            $releaseNotes = 'Experimental direct in-app private game transfer for FIFA FC 27 and KafiaNet GTA IV. CN PlayHub streams files over ADB Forward to a receiver embedded in each target APK; the target app writes directly into its own protected filesDir. FIFA DATA/OBB go directly to files/AndUnpr; GTA IV ISO/TU8 go directly to files/install and the native installer extracts the final game to files/LibertyRecomp/game. This release also includes CN_PLAYHUB_Update.zip, a differential Windows updater containing only files changed from the previous direct-ingest release; it checks the installed base EXE hash, refuses mismatched builds, preserves user settings/history, and does not delete files. Prefer the update ZIP for an existing matching installation; use the full installer only for first install or if the base version does not match. No Android/data staging, companion receiver app, generic Wi-Fi receiver changes, or Break Window changes. Actual device transfer and gameplay still require on-device testing.'
           } else {
             $releaseNotes = 'CN PlayHub self-contained Windows installer and portable package. Android Shizuku helper APK is bundled in the Windows package. Built and smoke-tested by GitHub Actions.'
           }
@@ -1237,6 +1288,10 @@ jobs:
             'CN_PLAYHUB_Portable.zip',
             'CN_PLAYHUB_Portable_SHA256.txt'
           )
+          if ($isPrivateGameDirectIngestBranch) {
+            $expectedNames += 'CN_PLAYHUB_Update.zip'
+            $expectedNames += 'CN_PLAYHUB_Update_SHA256.txt'
+          }
           if ($isBreakWindowWifiFeatureBranch) {
             $expectedNames += 'app-release.apk'
           }
