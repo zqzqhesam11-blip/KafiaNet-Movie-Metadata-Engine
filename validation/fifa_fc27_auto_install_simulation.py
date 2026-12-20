@@ -241,12 +241,12 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             )
             self.assertRegex(
                 settings,
-                r"const/4 v2, 0x1\\s+invoke-static \\{v1, v2\\}, "
+                r"const/4 v2, 0x1\s+invoke-static \{v1, v2\}, "
                 r"Lcom/fastman92/main_activity_launcher/Functions;->getPathToAndroidUnprotectedDir",
             )
             self.assertNotRegex(
                 settings,
-                r"const/4 v2, 0x0\\s+invoke-static \\{v1, v2\\}, "
+                r"const/4 v2, 0x0\s+invoke-static \{v1, v2\}, "
                 r"Lcom/fastman92/main_activity_launcher/Functions;->getPathToAndroidUnprotectedDir",
             )
             self.assertIn(
@@ -286,10 +286,10 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             )
             text = settings_path.read_text(encoding="utf-8")
             old = (
-                "    const/4 v2, 0x0\\n"
+                "    const/4 v2, 0x0\n"
                 "    invoke-static {v1, v2}, "
                 "Lcom/fastman92/main_activity_launcher/Functions;"
-                "->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;\\n"
+                "->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;\n"
             )
             new = old.replace("const/4 v2, 0x0", "const/4 v2, 0x2")
             if text.count(old) != 1:
