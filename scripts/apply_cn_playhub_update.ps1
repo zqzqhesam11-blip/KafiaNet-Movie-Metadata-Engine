@@ -5,6 +5,7 @@ function Show-UpdateMessage([string]$Message) {
     Write-Host $Message -ForegroundColor Cyan
 }
 
+# Pass ACL arguments through one explicitly quoted Win32 command line for paths containing spaces.
 function Invoke-CnPlayHubIcacls([string]$Executable, [string]$TargetPath, [string]$Operation, [string]$Sid) {
     $normalizedTarget = [string]$TargetPath
     $normalizedTarget = $normalizedTarget.Trim()
