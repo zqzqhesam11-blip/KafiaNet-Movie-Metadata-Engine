@@ -71,6 +71,13 @@ def _make_private_root_smali_fixture(root: Path) -> Path:
         "    .line 751\n"
         "    const-string v2, \"Android\"\n"
         "    :cond_0\n"
+        "    new-instance v0, Ljava/io/File;\n"
+        "    invoke-virtual {p1}, Ljava/io/File;->getAbsolutePath()Ljava/lang/String;\n"
+        "    move-result-object v1\n"
+        "    const/4 v2, 0x0\n"
+        "    invoke-static {v1, v2}, Lcom/fastman92/main_activity_launcher/Functions;->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;\n"
+        "    move-result-object v1\n"
+        "    invoke-direct {v0, v1}, Ljava/io/File;-><init>(Ljava/lang/String;)V\n"
         "    return-void\n"
         ".end method\n",
         encoding="utf-8",
@@ -232,6 +239,16 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 ".method public static CheckIfDirectoryExists(ZLjava/io/File;ZZ)V",
                 settings,
             )
+            self.assertRegex(
+                settings,
+                r"const/4 v2, 0x1\\s+invoke-static \\{v1, v2\\}, "
+                r"Lcom/fastman92/main_activity_launcher/Functions;->getPathToAndroidUnprotectedDir",
+            )
+            self.assertNotRegex(
+                settings,
+                r"const/4 v2, 0x0\\s+invoke-static \\{v1, v2\\}, "
+                r"Lcom/fastman92/main_activity_launcher/Functions;->getPathToAndroidUnprotectedDir",
+            )
             self.assertIn(
                 ".method public static GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;",
                 storage,
@@ -258,6 +275,29 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 (package / "Functions.smali").read_text(encoding="utf-8"),
                 functions_before,
             )
+
+
+    def test_private_root_smali_patch_rejects_unrecognised_andunpr_creation_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_private_root_smali_fixture(Path(temporary))
+            settings_path = (
+                root / "smali" / "com" / "fastman92"
+                / "main_activity_launcher" / "SettingsLoader.smali"
+            )
+            text = settings_path.read_text(encoding="utf-8")
+            old = (
+                "    const/4 v2, 0x0\\n"
+                "    invoke-static {v1, v2}, "
+                "Lcom/fastman92/main_activity_launcher/Functions;"
+                "->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;\\n"
+            )
+            new = old.replace("const/4 v2, 0x0", "const/4 v2, 0x2")
+            if text.count(old) != 1:
+                raise AssertionError("fixture does not contain exactly one original AndUnpr root lookup")
+            settings_path.write_text(text.replace(old, new, 1), encoding="utf-8")
+            self.assertFalse(_fifa_fc27_smali_is_patched(root))
+            with self.assertRaisesRegex(ValueError, "AndUnpr root lookup changed or is duplicated"):
+                _patch_fifa_fc27_smali(root)
 
     def test_private_root_smali_patch_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temporary:

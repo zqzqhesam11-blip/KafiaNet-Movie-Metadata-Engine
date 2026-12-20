@@ -246,6 +246,11 @@ _FIFA_FC27_SETTINGS_LOADER_SIGNATURE = (
     ".method public static InitializeSettings(Landroid/content/Context;Z)V"
 )
 _FIFA_FC27_NOMEDIA_METHOD_DESCRIPTOR = "CheckIfDirectoryExists(ZLjava/io/File;ZZ)V"
+_FIFA_FC27_UNPROTECTED_ROOT_CALL = (
+    "invoke-static {v1, v2}, Lcom/fastman92/main_activity_launcher/Functions;"
+    "->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;"
+)
+_FIFA_FC27_UNPROTECTED_ROOT_METHOD_DESCRIPTOR = "CheckIfDirectoryExists(ZLjava/io/File;ZZ)V"
 _FIFA_FC27_NOMEDIA_ANCHOR = "if-eqz p2, :cond_0"
 _FIFA_FC27_NOMEDIA_GUARD_INSTRUCTIONS = [
     'const-string v0, "AndUnpr"',
@@ -358,7 +363,7 @@ def _find_fifa_ea_smali_file(
 
 
 def _rewrite_fifa_fc27_storage_directory(path: Path, *, apply: bool) -> bool:
-    """Route EA's internal directory into files/AndUnpr without changing the external root."""
+    """Route EA's internal directory into files/AndUnpr."""
     text = path.read_text(encoding="utf-8")
     helper_starts = [
         index for index, line in enumerate(text.splitlines())
@@ -775,6 +780,97 @@ def _rewrite_fifa_fc27_nomedia_guard(path: Path, *, apply: bool) -> bool:
     return True
 
 
+
+def _rewrite_fifa_fc27_private_andunpr_root(path: Path, *, apply: bool) -> bool:
+    """Keep Fastman92's generated AndUnpr directory under files/AndUnpr.
+
+    InitializeSettings already points Settings.ExternalStorageDirectory at
+    Context.getFilesDir(). This changes only the root-creation lookup from
+    the public external path (false) to that private base (true).
+    """
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    starts = [
+        index for index, line in enumerate(lines)
+        if (
+            line.strip().startswith(".method ")
+            and _FIFA_FC27_UNPROTECTED_ROOT_METHOD_DESCRIPTOR in line.strip()
+        )
+    ]
+    if len(starts) != 1:
+        raise ValueError(
+            "Expected exactly one Fastman92 CheckIfDirectoryExists method "
+            "for the private AndUnpr root."
+        )
+    start = starts[0]
+    ends = [
+        index for index in range(start + 1, len(lines))
+        if lines[index].strip() == ".end method"
+    ]
+    if not ends:
+        raise ValueError("CheckIfDirectoryExists has no .end method.")
+    end = ends[0]
+    block = "".join(lines[start:end + 1])
+    if not any(line.strip() == ".locals 9" for line in block.splitlines()):
+        raise ValueError(
+            "CheckIfDirectoryExists register layout changed; "
+            "refusing to redirect an unknown root."
+        )
+
+    instructions = _fifa_smali_instructions(block)
+    old_pattern = [
+        "invoke-virtual {p1}, Ljava/io/File;->getAbsolutePath()Ljava/lang/String;",
+        "move-result-object v1",
+        "const/4 v2, 0x0",
+        _FIFA_FC27_UNPROTECTED_ROOT_CALL,
+        "move-result-object v1",
+    ]
+    new_pattern = [
+        "invoke-virtual {p1}, Ljava/io/File;->getAbsolutePath()Ljava/lang/String;",
+        "move-result-object v1",
+        "const/4 v2, 0x1",
+        _FIFA_FC27_UNPROTECTED_ROOT_CALL,
+        "move-result-object v1",
+    ]
+
+    def positions(pattern: list[str]) -> list[int]:
+        return [
+            index for index in range(len(instructions) - len(pattern) + 1)
+            if instructions[index:index + len(pattern)] == pattern
+        ]
+
+    old_positions = positions(old_pattern)
+    new_positions = positions(new_pattern)
+    if not old_positions and len(new_positions) == 1:
+        return True
+    if len(old_positions) != 1 or new_positions:
+        raise ValueError(
+            "CheckIfDirectoryExists AndUnpr root lookup changed or is duplicated; "
+            "refusing to leave or create a shared-storage root."
+        )
+    if not apply:
+        return False
+
+    method_lines = lines[start:end + 1]
+    raw_instruction_indices = [
+        index for index in range(1, len(method_lines) - 1)
+        if (
+            method_lines[index].split("#", 1)[0].strip()
+            and not method_lines[index].split("#", 1)[0].strip().startswith(".")
+        )
+    ]
+    constant_instruction_index = raw_instruction_indices[old_positions[0] + 2]
+    original_line = method_lines[constant_instruction_index]
+    newline = "\r\n" if original_line.endswith("\r\n") else "\n"
+    indent = original_line[:len(original_line) - len(original_line.lstrip())]
+    method_lines[constant_instruction_index] = (
+        indent + "const/4 v2, 0x1" + newline
+    )
+    lines[start:end + 1] = method_lines
+    path.write_text("".join(lines), encoding="utf-8")
+    return True
+
+
 def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
     try:
         altered_context = _find_fifa_smali_file(
@@ -794,6 +890,7 @@ def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
             _rewrite_fifa_fc27_altered_context(altered_context, apply=False)
             and _rewrite_fifa_fc27_settings_loader(settings_loader, apply=False)
             and _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=False)
+            and _rewrite_fifa_fc27_private_andunpr_root(settings_loader, apply=False)
             and _rewrite_fifa_fc27_storage_directory(storage_directory, apply=False)
             and _rewrite_fifa_fc27_native_internal_root(
                 eaio,
@@ -829,6 +926,7 @@ def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
     _rewrite_fifa_fc27_altered_context(altered_context, apply=True)
     _rewrite_fifa_fc27_settings_loader(settings_loader, apply=True)
     _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=True)
+    _rewrite_fifa_fc27_private_andunpr_root(settings_loader, apply=True)
     _rewrite_fifa_fc27_storage_directory(storage_directory, apply=True)
     _rewrite_fifa_fc27_native_internal_root(
         eaio,
@@ -844,7 +942,7 @@ def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
     )
     if not _fifa_fc27_smali_is_patched(decoded_dir):
         raise ValueError(
-            "FIFA Fastman92, EAIO, rwfilesystem and AndUnpr .nomedia smali patches failed post-edit verification."
+            "FIFA Fastman92 private AndUnpr root, EAIO, rwfilesystem and .nomedia smali patches failed post-edit verification."
         )
 
 
