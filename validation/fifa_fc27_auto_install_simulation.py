@@ -1,13 +1,9 @@
-"""Regression tests for direct protected-storage ingestion of FIFA FC 27."""
+"""Regression tests for preserving FIFA FC 27 shared storage and skipping .nomedia."""
 from __future__ import annotations
 
-import hashlib
-import struct
 import tempfile
 import unittest
-import xml.etree.ElementTree as ET
 import zipfile
-import zlib
 from pathlib import Path
 import sys
 
@@ -21,10 +17,8 @@ from engine.fifa_fc27_auto_install import (
     FIFA_FC27_FINAL_ROOT,
     FIFA_FC27_OBB_NAME,
     FifaFc27TreeStats,
-    _apk_has_private_receiver,
     _fifa_fc27_smali_is_patched,
     _patch_fifa_fc27_smali,
-    _ensure_fifa_private_receiver_manifest,
     _tree_summary_matches,
     classify_fifa_fc27_device,
     resolve_fifa_fc27_sources,
@@ -32,7 +26,7 @@ from engine.fifa_fc27_auto_install import (
 
 
 
-def _make_private_root_smali_fixture(root: Path) -> Path:
+def _make_original_root_smali_fixture(root: Path) -> Path:
     package = root / "smali" / "com" / "fastman92" / "main_activity_launcher"
     package.mkdir(parents=True)
     (package / "AlteredContext.smali").write_text(
@@ -181,114 +175,73 @@ def _make_fc27_source(root: Path) -> Path:
 
 
 class FifaFc27AutoInstallSimulation(unittest.TestCase):
-    def test_private_root_and_andunpr_nomedia_patches_change_only_required_methods(self):
+    def test_fifa_smali_patch_only_skips_nomedia_and_preserves_all_original_roots(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = _make_private_root_smali_fixture(Path(temporary))
+            root = _make_original_root_smali_fixture(Path(temporary))
             package = root / "smali" / "com" / "fastman92" / "main_activity_launcher"
             ea_root = root / "smali" / "com" / "ea"
-            storage_path = ea_root / "EAMIO" / "StorageDirectory.smali"
-            eaio_path = ea_root / "EAIO" / "EAIO.smali"
-            rwfilesystem_path = ea_root / "rwfilesystem" / "rwfilesystem.smali"
-            functions_before = (package / "Functions.smali").read_text(encoding="utf-8")
-            primary_external_before = (
-                "invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;"
-                "->getExternalStorageDirectory()Ljava/io/File;"
-            )
+            paths = {
+                "altered": package / "AlteredContext.smali",
+                "settings": package / "SettingsLoader.smali",
+                "functions": package / "Functions.smali",
+                "storage": ea_root / "EAMIO" / "StorageDirectory.smali",
+                "eaio": ea_root / "EAIO" / "EAIO.smali",
+                "rwfilesystem": ea_root / "rwfilesystem" / "rwfilesystem.smali",
+            }
+            before = {key: path.read_bytes() for key, path in paths.items()}
 
             _patch_fifa_fc27_smali(root)
 
-            altered = (package / "AlteredContext.smali").read_text(encoding="utf-8")
-            settings = (package / "SettingsLoader.smali").read_text(encoding="utf-8")
-            storage = storage_path.read_text(encoding="utf-8")
-            eaio = eaio_path.read_text(encoding="utf-8")
-            rwfilesystem = rwfilesystem_path.read_text(encoding="utf-8")
+            after = {key: path.read_bytes() for key, path in paths.items()}
             self.assertTrue(_fifa_fc27_smali_is_patched(root))
-            self.assertIn(
-                "invoke-super {p0}, "
-                "Landroid/content/ContextWrapper;->getFilesDir()Ljava/io/File;",
-                altered,
-            )
-            self.assertNotIn(
-                "getExternalFilesDir(Ljava/lang/String;)Ljava/io/File;",
-                altered,
-            )
-            self.assertIn(
-                "invoke-virtual {p0}, "
-                "Landroid/content/Context;->getFilesDir()Ljava/io/File;",
-                settings,
-            )
-            self.assertNotIn(
-                "invoke-static {}, Landroid/os/Environment;"
-                "->getExternalStorageDirectory()Ljava/io/File;",
-                settings,
-            )
+            for key in ("altered", "functions", "storage", "eaio", "rwfilesystem"):
+                self.assertEqual(after[key], before[key], f"{key} must remain byte-for-byte original")
+
+            settings = paths["settings"].read_text(encoding="utf-8")
             self.assertIn('const-string v0, "AndUnpr"', settings)
             self.assertIn(
-                "sget-object v1, "
-                "Lcom/fastman92/main_activity_launcher/Settings;"
+                "sget-object v1, Lcom/fastman92/main_activity_launcher/Settings;"
                 "->AndroidDirectory:Ljava/lang/String;",
                 settings,
             )
             self.assertIn(
-                "invoke-virtual {v0, v1}, "
-                "Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
+                "invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
                 settings,
             )
             self.assertIn("if-nez v0, :cond_0", settings)
             self.assertIn(
-                ".method public static CheckIfDirectoryExists(ZLjava/io/File;ZZ)V",
+                "invoke-static {}, Landroid/os/Environment;"
+                "->getExternalStorageDirectory()Ljava/io/File;",
                 settings,
             )
             self.assertRegex(
                 settings,
-                r"const/4 v2, 0x1\s+invoke-static \{v1, v2\}, "
+                r"const/4 v2, 0x0\s+invoke-static \{v1, v2\}, "
                 r"Lcom/fastman92/main_activity_launcher/Functions;->getPathToAndroidUnprotectedDir",
             )
             self.assertNotRegex(
                 settings,
-                r"const/4 v2, 0x0\s+invoke-static \{v1, v2\}, "
+                r"const/4 v2, 0x1\s+invoke-static \{v1, v2\}, "
                 r"Lcom/fastman92/main_activity_launcher/Functions;->getPathToAndroidUnprotectedDir",
             )
-            self.assertIn(
-                ".method public static GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;",
-                storage,
-            )
-            self.assertIn('const-string v2, "AndUnpr"', storage)
-            self.assertIn("invoke-virtual {v1}, Ljava/io/File;->mkdirs()Z", storage)
-            self.assertIn(
-                "invoke-static {v0}, Lcom/ea/EAMIO/StorageDirectory;"
-                "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;",
-                storage,
-            )
-            self.assertIn(primary_external_before, storage)
-            native_private_root_call = (
-                "invoke-static {p0}, Lcom/ea/EAMIO/StorageDirectory;"
-                "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;"
-            )
-            self.assertIn(native_private_root_call, eaio)
-            self.assertNotIn(
-                "invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;",
-                eaio,
-            )
-            self.assertIn(
-                "invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;",
-                rwfilesystem,
-            )
-            self.assertNotIn(native_private_root_call, rwfilesystem)
+
+            patched_snapshot = {key: path.read_bytes() for key, path in paths.items()}
+            _patch_fifa_fc27_smali(root)
             self.assertEqual(
-                (package / "Functions.smali").read_text(encoding="utf-8"),
-                functions_before,
+                patched_snapshot,
+                {key: path.read_bytes() for key, path in paths.items()},
+                "re-running the .nomedia patch must be idempotent",
             )
 
 
-    def test_private_root_smali_patch_rejects_unrecognised_andunpr_creation_root(self):
+    def test_patch_rejects_changed_shared_root_before_modifying_nomedia(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = _make_private_root_smali_fixture(Path(temporary))
+            root = _make_original_root_smali_fixture(Path(temporary))
             settings_path = (
                 root / "smali" / "com" / "fastman92"
                 / "main_activity_launcher" / "SettingsLoader.smali"
             )
-            text = settings_path.read_text(encoding="utf-8")
+            original = settings_path.read_text(encoding="utf-8")
             old = (
                 "    const/4 v2, 0x0\n"
                 "    invoke-static {v1, v2}, "
@@ -296,213 +249,59 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 "->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;\n"
             )
             new = old.replace("const/4 v2, 0x0", "const/4 v2, 0x2")
-            if text.count(old) != 1:
-                raise AssertionError("fixture does not contain exactly one original AndUnpr root lookup")
-            settings_path.write_text(text.replace(old, new, 1), encoding="utf-8")
-            self.assertFalse(_fifa_fc27_smali_is_patched(root))
-            with self.assertRaisesRegex(ValueError, "AndUnpr root lookup changed or is duplicated"):
+            if original.count(old) != 1:
+                raise AssertionError("fixture must contain exactly one original shared-root lookup")
+            settings_path.write_text(original.replace(old, new, 1), encoding="utf-8")
+            changed = settings_path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "original shared-root path"):
                 _patch_fifa_fc27_smali(root)
+            self.assertEqual(settings_path.read_bytes(), changed)
+            self.assertNotIn('const-string v0, "AndUnpr"', settings_path.read_text(encoding="utf-8"))
 
 
-    def test_private_root_smali_patch_keeps_rwfilesystem_marker_base(self):
+    def test_patch_rejects_private_altered_context_redirect(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = _make_private_root_smali_fixture(Path(temporary))
-            rwfilesystem_path = (
-                root / "smali" / "com" / "ea" / "rwfilesystem" / "rwfilesystem.smali"
-            )
-            before = rwfilesystem_path.read_bytes()
-            _patch_fifa_fc27_smali(root)
-            after = rwfilesystem_path.read_bytes()
-            self.assertEqual(before, after)
-            self.assertTrue(_fifa_fc27_smali_is_patched(root))
-
-    def test_private_root_smali_patch_rejects_rwfilesystem_private_marker_root(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _make_private_root_smali_fixture(Path(temporary))
-            rwfilesystem_path = (
-                root / "smali" / "com" / "ea" / "rwfilesystem" / "rwfilesystem.smali"
-            )
-            text = rwfilesystem_path.read_text(encoding="utf-8")
-            old = (
-                "    invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;\n"
-                "    move-result-object v1\n"
-            )
-            new = (
-                "    invoke-static {p0}, Lcom/ea/EAMIO/StorageDirectory;"
-                "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;\n"
-                "    move-result-object v1\n"
-            )
-            if text.count(old) != 1:
-                raise AssertionError("rwfilesystem fixture must have one original filesDir base")
-            rwfilesystem_path.write_text(text.replace(old, new, 1), encoding="utf-8")
-            self.assertFalse(_fifa_fc27_smali_is_patched(root))
-            with self.assertRaisesRegex(ValueError, "rwfilesystem.Startup must keep"):
-                _patch_fifa_fc27_smali(root)
-
-    def test_private_root_smali_patch_is_idempotent(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _make_private_root_smali_fixture(Path(temporary))
-            _patch_fifa_fc27_smali(root)
-            package = root / "smali" / "com" / "fastman92" / "main_activity_launcher"
-            paths = (
-                package / "AlteredContext.smali",
-                package / "SettingsLoader.smali",
-                root / "smali" / "com" / "ea" / "EAMIO" / "StorageDirectory.smali",
-                root / "smali" / "com" / "ea" / "EAIO" / "EAIO.smali",
-                root / "smali" / "com" / "ea" / "rwfilesystem" / "rwfilesystem.smali",
-            )
-            first = {str(path): path.read_bytes() for path in paths}
-            _patch_fifa_fc27_smali(root)
-            second = {str(path): path.read_bytes() for path in paths}
-            self.assertEqual(first, second)
-
-    def test_private_root_smali_patch_rejects_unrecognised_override(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _make_private_root_smali_fixture(Path(temporary))
+            root = _make_original_root_smali_fixture(Path(temporary))
             altered_path = (
                 root / "smali" / "com" / "fastman92"
                 / "main_activity_launcher" / "AlteredContext.smali"
             )
-            text = altered_path.read_text(encoding="utf-8").replace(
-                "const/4 v0, 0x0",
-                "const/4 v0, 0x1",
+            original = altered_path.read_text(encoding="utf-8")
+            changed = original.replace(
+                "invoke-virtual {p0, v0}, "
+                "Lcom/fastman92/main_activity_launcher/AlteredContext;"
+                "->getExternalFilesDir(Ljava/lang/String;)Ljava/io/File;",
+                "invoke-super {p0}, Landroid/content/ContextWrapper;->getFilesDir()Ljava/io/File;",
             )
-            altered_path.write_text(text, encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "no longer matches"):
+            if changed == original:
+                raise AssertionError("fixture must contain the original external-files call")
+            altered_path.write_text(changed, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "original external-files root"):
                 _patch_fifa_fc27_smali(root)
 
-    def test_private_root_smali_patch_rejects_unrecognised_ea_native_root_register(self):
+
+    def test_patch_rejects_eaio_private_root_helper(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = _make_private_root_smali_fixture(Path(temporary))
+            root = _make_original_root_smali_fixture(Path(temporary))
             eaio_path = root / "smali" / "com" / "ea" / "EAIO" / "EAIO.smali"
-            text = eaio_path.read_text(encoding="utf-8").replace(
-                "    move-result-object v1\n",
-                "    move-result-object v2\n",
-                1,
+            original = eaio_path.read_text(encoding="utf-8")
+            changed = original.replace(
+                "invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;",
+                "invoke-static {p0}, Lcom/ea/EAMIO/StorageDirectory;"
+                "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;",
             )
-            eaio_path.write_text(text, encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "no longer feeds v1"):
+            if changed == original:
+                raise AssertionError("fixture must contain the original EAIO filesDir call")
+            eaio_path.write_text(changed, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unexpected EA private-root call"):
                 _patch_fifa_fc27_smali(root)
 
-    def test_private_root_smali_patch_rejects_modified_ea_private_helper(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _make_private_root_smali_fixture(Path(temporary))
-            _patch_fifa_fc27_smali(root)
-            storage_path = root / "smali" / "com" / "ea" / "EAMIO" / "StorageDirectory.smali"
-            text = storage_path.read_text(encoding="utf-8").replace(
-                'const-string v2, "AndUnpr"',
-                'const-string v2, "Android"',
-                1,
-            )
-            storage_path.write_text(text, encoding="utf-8")
-            self.assertFalse(_fifa_fc27_smali_is_patched(root))
-            with self.assertRaisesRegex(ValueError, "helper differs"):
-                _patch_fifa_fc27_smali(root)
 
-    def test_private_root_smali_patch_rejects_duplicate_settings_root_call(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _make_private_root_smali_fixture(Path(temporary))
-            settings_path = (
-                root / "smali" / "com" / "fastman92"
-                / "main_activity_launcher" / "SettingsLoader.smali"
-            )
-            text = settings_path.read_text(encoding="utf-8")
-            call = (
-                "invoke-static {}, Landroid/os/Environment;"
-                "->getExternalStorageDirectory()Ljava/io/File;"
-            )
-            text = text.replace(
-                "    move-result-object v1\n",
-                "    invoke-static {}, Landroid/os/Environment;"
-                "->getExternalStorageDirectory()Ljava/io/File;\n"
-                "    move-result-object v1\n",
-                1,
-            )
-            settings_path.write_text(text, encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "call count"):
-                _patch_fifa_fc27_smali(root)
+    def test_fifa_final_layout_is_the_original_shared_andunpr_root(self):
+        self.assertEqual(FIFA_FC27_FINAL_ROOT, "/storage/emulated/0/AndUnpr")
+        self.assertNotIn("/data/user/0/", FIFA_FC27_FINAL_ROOT)
+        self.assertNotIn("/Android/data/", FIFA_FC27_FINAL_ROOT)
 
-    def test_fifa_manifest_editor_rejects_binary_axml_with_actionable_error(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            manifest = Path(temporary) / "AndroidManifest.xml"
-            manifest.write_bytes(bytes.fromhex("03 00 08 00 18 5b 00 00"))
-            with self.assertRaisesRegex(ValueError, "بصيغته الثنائية"):
-                _ensure_fifa_private_receiver_manifest(manifest)
-
-    def test_fifa_manifest_embeds_private_receiver_inside_target_package(self):
-        android_ns = "http://schemas.android.com/apk/res/android"
-        with tempfile.TemporaryDirectory() as temporary:
-            manifest = Path(temporary) / "AndroidManifest.xml"
-            manifest.write_text(
-                '<?xml version="1.0" encoding="utf-8"?>'
-                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
-                'package="com.ea.gp.fifaworld1">'
-                '<uses-sdk android:minSdkVersion="19" android:targetSdkVersion="27"/>'
-                '<application android:name="com.fastman92.main_activity_launcher.Application"/>'
-                '</manifest>',
-                encoding="utf-8",
-            )
-            _ensure_fifa_private_receiver_manifest(manifest)
-            tree = ET.parse(manifest)
-            root = tree.getroot()
-            app = root.find("application")
-            self.assertIsNotNone(app)
-            permissions = {
-                node.attrib.get("{" + android_ns + "}name")
-                for node in root.findall("uses-permission")
-            }
-            self.assertIn("android.permission.INTERNET", permissions)
-            self.assertIn("android.permission.FOREGROUND_SERVICE", permissions)
-            self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", permissions)
-            metadata = next(
-                node for node in app.findall("meta-data")
-                if node.attrib.get("{" + android_ns + "}name")
-                == "com.kafianet.privategame.ROOT"
-            )
-            self.assertEqual(metadata.attrib.get("{" + android_ns + "}value"), "AndUnpr")
-            activity = next(
-                node for node in app.findall("activity")
-                if node.attrib.get("{" + android_ns + "}name")
-                == "com.kafianet.privategame.PrivateGameControlActivity"
-            )
-            self.assertEqual(activity.attrib.get("{" + android_ns + "}exported"), "true")
-            self.assertEqual(
-                activity.attrib.get("{" + android_ns + "}permission"),
-                "android.permission.DUMP",
-            )
-            service = next(
-                node for node in app.findall("service")
-                if node.attrib.get("{" + android_ns + "}name")
-                == "com.kafianet.privategame.PrivateGameReceiverService"
-            )
-            self.assertEqual(service.attrib.get("{" + android_ns + "}exported"), "false")
-            self.assertEqual(
-                service.attrib.get("{" + android_ns + "}foregroundServiceType"), "dataSync"
-            )
-
-    def test_apk_private_receiver_validation_requires_valid_classes3_dex(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            apk = Path(temporary) / "patched.apk"
-            receiver = b"dex\n" + (b"receiver" * 700)
-            with zipfile.ZipFile(apk, "w") as archive:
-                archive.writestr("AndroidManifest.xml", b"<manifest/>")
-                archive.writestr("classes.dex", b"dex\nbase")
-                archive.writestr("classes3.dex", receiver)
-            self.assertTrue(_apk_has_private_receiver(apk, receiver))
-
-            bad_apk = Path(temporary) / "bad-receiver.apk"
-            with zipfile.ZipFile(bad_apk, "w") as archive:
-                archive.writestr("AndroidManifest.xml", b"<manifest/>")
-                archive.writestr("classes.dex", b"dex\nbase")
-                archive.writestr("classes3.dex", b"not-a-dex")
-            self.assertFalse(_apk_has_private_receiver(bad_apk))
-
-    def test_fifa_final_layout_is_internal_and_not_external_android_data(self):
-        self.assertEqual(
-            FIFA_FC27_FINAL_ROOT,
-            "/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr",
-        )
-        self.assertNotIn("/sdcard/Android/data/", FIFA_FC27_FINAL_ROOT)
 
     def test_source_discovery_matches_data1_data2_and_obb_layout(self):
         with tempfile.TemporaryDirectory() as temporary:
