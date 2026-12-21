@@ -347,6 +347,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Remembered login / password settings simulation failed.' }
           python validation\transfer_modes_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Transfer mode / USB no-overwrite simulation failed.' }
+          python validation\transfer_sync_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Per-phone ADB/SAF Sync mode simulation failed.' }
           python validation\pull_path_mapping_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Phone-to-PC path mapping simulation failed.' }
           python validation\pull_transfer_simulation.py
