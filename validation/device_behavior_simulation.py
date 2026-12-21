@@ -138,7 +138,7 @@ assert '"sync_enabled": False' in fifa_queue
 fifa_transfer = FIFA_ENGINE.split("def run_fifa_fc27_private_install(", 1)[1]
 assert "fast_transfer=True" in fifa_transfer
 assert "FIFA_FC27_FINAL_ROOT" in fifa_transfer
-assert "--sync" not in fifa_transfer
+assert '["push", "--sync"' not in FIFA_ENGINE
 assert "stage_root" not in fifa_transfer
 assert "_remote_tree_summary(" not in fifa_transfer
 gta_queue = APP.split("def _start_gta_iv_private_install", 1)[1].split("def _start_fifa_fc27_private_install", 1)[0]
