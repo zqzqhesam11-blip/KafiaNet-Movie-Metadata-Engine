@@ -66,22 +66,23 @@ class TransferSyncSimulation(unittest.TestCase):
         ).read_text(encoding="utf-8")
         helper_source = (
             ROOT
-            / "efootball-saf-helper"
+            / "android-helper"
             / "app" / "src" / "main" / "java" / "com"
-            / "kafianet" / "efootball" / "saf" / "MainActivity.java"
+            / "kafianet" / "shizukubridge" / "EFootballActivity.java"
         ).read_text(encoding="utf-8")
         self.assertIn('"/exists"', engine_source)
         self.assertIn('"syncEnabled": bool(sync_enabled)', engine_source)
         self.assertIn('if ("POST".equals(method) && "/exists".equals(path))', helper_source)
         self.assertIn("existingModified >= sourceModifiedMs", helper_source)
 
-    def test_efootball_saf_helper_build_targets_supported_manifest_sdk(self):
+    def test_bundled_shizuku_bridge_build_targets_supported_manifest_sdk(self):
         build_file = (
-            ROOT / "efootball-saf-helper" / "app" / "build.gradle"
+            ROOT / "android-helper" / "app" / "build.gradle"
         ).read_text(encoding="utf-8")
         self.assertIn("compileSdk 35", build_file)
         self.assertIn("targetSdk 29", build_file)
         self.assertIn("sourceCompatibility JavaVersion.VERSION_11", build_file)
+        self.assertIn("applicationId 'com.kafianet.shizukubridge'", build_file)
 
     def test_private_receiver_exposes_size_and_modification_time_for_sync(self):
         receiver_source = (
