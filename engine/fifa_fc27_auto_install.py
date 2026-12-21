@@ -1,4 +1,4 @@
-"""Safe CN PlayHub installer for FIFA 16 MOD FC 27 V2.2.
+"""Safe CN PlayHub installer for FIFA (FC Mobile).
 
 The original storage layout remains untouched: Fastman92 and EAIO keep their
 built-in shared-storage paths, and game files are staged with ADB then promoted
@@ -1545,7 +1545,7 @@ def run_fifa_fc27_private_install(
         engine.progressChanged.emit(100, "--", "0s")
         success = True
         message = (
-            "اكتمل تجهيز FIFA 16 MOD FC 27 V2.2. تم تحديث APK بتجاوز فحص .nomedia فقط، "
+            "اكتمل تجهيز FIFA (FC Mobile). تم تحديث APK بتجاوز فحص .nomedia فقط، "
             "وأُعيدت DATA 1 وDATA 2 وOBB إلى المسار الأصلي "
             + FIFA_FC27_FINAL_ROOT
             + ". لم نعدّل مسارات اللعبة إلى filesDir ولم نضف مستقبل نقل خاص."
