@@ -528,8 +528,8 @@ def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
 
 def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
     settings_loader = _find_fifa_smali_file(decoded_dir, "SettingsLoader.smali")
-    _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=True)
     _verify_fifa_fc27_original_roots(decoded_dir)
+    _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=True)
     if not _fifa_fc27_smali_is_patched(decoded_dir):
         raise ValueError(
             "FIFA .nomedia guard verification failed or an original shared-storage path changed."
@@ -1102,7 +1102,7 @@ def _read_fifa_device_profile(
 
     # DATA/OBB are restored to the game's original shared-storage root.
     storage_df = _shell_text(adb, "df", "-k", "/storage/emulated/0")
-    free_bytes = parse_df_available_bytes(storage_df, "/storage/emulated/0")
+    free_bytes = parse_df_available_bytes(storage_df, "/storage/emulated")
     required_bytes = sources.total_bytes + int(apk_path.stat().st_size) + FIFA_FC27_REQUIRED_FREE_MARGIN
     return classify_fifa_fc27_device(
         serial=adb.device,
@@ -1258,36 +1258,136 @@ def _tree_summary_matches(
     return file_count >= local_stats.file_count and total_bytes >= local_stats.total_bytes
 
 
-def _private_tree_matches(
-    transfer: PrivateGameTransferSession,
-    relative_directory: str,
+def _remote_tree_summary(adb: _SafeGtaIvAdb, remote_path: str) -> tuple[int, int] | None:
+    exists = adb.run(["shell", "test", "-d", remote_path], timeout=15)
+    if exists.returncode != 0:
+        return None
+    count_text = _shell_text(
+        adb, "sh", "-c", f"find {remote_path} -type f | wc -l", timeout=180
+    )
+    count_match = re.search(r"(\d+)", count_text)
+    if not count_match:
+        raise RuntimeError("تعذر قراءة عدد الملفات على الهاتف داخل " + remote_path)
+    size_text = _shell_text(adb, "du", "-sk", remote_path, timeout=120)
+    size_match = _DU_SIZE_RE.search(size_text)
+    if not size_match:
+        raise RuntimeError("تعذر قراءة الحجم المنقول على الهاتف داخل " + remote_path)
+    return int(count_match.group(1)), int(size_match.group(1)) * 1024
+
+
+def _remote_tree_matches(
+    adb: _SafeGtaIvAdb,
+    remote_path: str,
     local_stats: FifaFc27TreeStats,
 ) -> bool:
-    try:
-        file_count, total_bytes = transfer.tree_summary(relative_directory)
-    except PrivateGameTransferError:
-        return False
-    # Preserve unrelated pre-existing files; require at least every source file
-    # and byte to be present in the target app's protected directory.
-    return (
-        file_count >= local_stats.file_count
-        and total_bytes >= local_stats.total_bytes
-    )
+    return _tree_summary_matches(_remote_tree_summary(adb, remote_path), local_stats)
 
 
-def _emit_private_game_progress(
+def _verify_remote_obb(adb: _SafeGtaIvAdb, remote_obb: str) -> None:
+    names = _shell_text(adb, "ls", "-1", remote_obb, timeout=30).splitlines()
+    lowered = {Path(name.strip()).name.casefold() for name in names if name.strip()}
+    if not any(name.startswith("main.") and name.endswith(".obb") for name in lowered):
+        raise RuntimeError("ملف main.obb غير موجود داخل OBB المستلم على الهاتف.")
+    if not any(name.startswith("patch.") and name.endswith(".obb") for name in lowered):
+        raise RuntimeError("ملف patch.obb غير موجود داخل OBB المستلم على الهاتف.")
+
+
+def _push_tree(
+    adb: _SafeGtaIvAdb,
     engine: Any,
-    completed_bytes: int,
-    total_bytes: int,
-    file_index: int,
-    file_count: int,
-    file_name: str,
+    local_path: str,
+    remote_parent: str,
+    label: str,
+    percent_start: int,
+    percent_end: int,
 ) -> None:
-    total = max(1, int(total_bytes))
-    percent = 5 + int(92 * max(0, min(total, int(completed_bytes))) / total)
-    engine.progressChanged.emit(min(97, max(5, percent)), "--", "--")
-    engine.statusChanged.emit(
-        f"استقبال مباشر داخل FIFA: {file_name} ({file_index}/{file_count})"
+    last_percent = percent_start
+
+    def on_progress(local_percent: int) -> None:
+        nonlocal last_percent
+        mapped = percent_start + int(
+            (percent_end - percent_start) * max(0, min(100, local_percent)) / 100
+        )
+        mapped = max(percent_start, min(percent_end, mapped))
+        if mapped > last_percent:
+            last_percent = mapped
+            engine.progressChanged.emit(mapped, "--", "--")
+            engine.statusChanged.emit(f"إرسال {label}: {local_percent}%")
+
+    engine.statusChanged.emit("جاري إرسال " + label + " إلى مجلد FIFA المؤقت...")
+    engine.progressChanged.emit(percent_start, "--", "--")
+    result = adb.run_push_with_progress(
+        ["push", local_path, remote_parent],
+        timeout=4 * 60 * 60,
+        progress_callback=on_progress,
+    )
+    output = _result_text(result)
+    if result.returncode != 0:
+        raise RuntimeError("فشل إرسال " + label + " إلى الهاتف: " + (output or "ADB push failed"))
+    engine.progressChanged.emit(percent_end, "--", "--")
+
+
+def _remote_directory_kind(adb: _SafeGtaIvAdb, remote_path: str) -> str:
+    result = adb.run(["shell", "ls", "-ld", remote_path], timeout=20)
+    if result.returncode != 0:
+        output = _result_text(result).casefold()
+        if "no such file" in output or "not found" in output:
+            return "missing"
+        raise RuntimeError("تعذر فحص مجلد FIFA على الهاتف: " + _result_text(result))
+    first_line = next(
+        (line.strip() for line in str(result.stdout or "").splitlines() if line.strip()),
+        "",
+    )
+    if first_line.startswith("l"):
+        return "symlink"
+    if first_line.startswith("d"):
+        return "directory"
+    return "other"
+
+
+def _promote_staged_fifa_root(adb: _SafeGtaIvAdb, stage_root: str) -> str:
+    final_kind = _remote_directory_kind(adb, FIFA_FC27_FINAL_ROOT)
+    if final_kind in {"symlink", "other"}:
+        raise RuntimeError(
+            "مسار AndUnpr النهائي ليس مجلدًا عاديًا؛ أوقفنا الاستبدال لحماية الملفات."
+        )
+    backup_path = ""
+    if final_kind == "directory":
+        backup_path = FIFA_FC27_FINAL_ROOT + ".CNPlayHub-Backup-" + secrets.token_hex(6)
+        _require_ok(
+            adb.run(["shell", "mv", FIFA_FC27_FINAL_ROOT, backup_path], timeout=90),
+            "تعذر حفظ مجلد AndUnpr السابق كنسخة احتياطية",
+        )
+    move = adb.run(["shell", "mv", stage_root, FIFA_FC27_FINAL_ROOT], timeout=180)
+    if move.returncode != 0:
+        if backup_path:
+            restore = adb.run(["shell", "mv", backup_path, FIFA_FC27_FINAL_ROOT], timeout=90)
+            if restore.returncode != 0:
+                raise RuntimeError(
+                    "فشل نقل AndUnpr وتعذرت استعادة النسخة السابقة: " + _result_text(restore)
+                )
+        raise RuntimeError("تعذر نقل مجلد FIFA المؤقت إلى AndUnpr: " + _result_text(move))
+    return backup_path
+
+
+def _rollback_failed_fifa_promotion(adb: _SafeGtaIvAdb, backup_path: str) -> str:
+    incomplete_path = FIFA_FC27_FINAL_ROOT + ".CNPlayHub-Incomplete-" + secrets.token_hex(6)
+    if _remote_directory_kind(adb, FIFA_FC27_FINAL_ROOT) == "directory":
+        move = adb.run(["shell", "mv", FIFA_FC27_FINAL_ROOT, incomplete_path], timeout=90)
+        if move.returncode != 0:
+            raise RuntimeError("تعذر حفظ الجذر غير المكتمل: " + _result_text(move))
+    if backup_path:
+        restore = adb.run(["shell", "mv", backup_path, FIFA_FC27_FINAL_ROOT], timeout=90)
+        if restore.returncode != 0:
+            raise RuntimeError("تعذرت استعادة النسخة السابقة: " + _result_text(restore))
+    return incomplete_path
+
+
+def _verify_fifa_final_tree(adb: _SafeGtaIvAdb, sources: FifaFc27Sources) -> bool:
+    return (
+        _remote_tree_matches(adb, FIFA_FC27_FINAL_DATA1, sources.data1)
+        and _remote_tree_matches(adb, FIFA_FC27_FINAL_DATA2, sources.data2)
+        and _remote_tree_matches(adb, FIFA_FC27_FINAL_OBB, sources.obb)
     )
 
 
@@ -1297,16 +1397,17 @@ def run_fifa_fc27_private_install(
     device: str,
     sources: FifaFc27Sources,
 ) -> None:
-    """Install FIFA and stream all game files directly into its protected filesDir."""
+    """Install FIFA and restore DATA/OBB into its original shared AndUnpr root."""
     adb = _SafeGtaIvAdb(engine, str(device))
     success = False
     message = ""
-    transfer: PrivateGameTransferSession | None = None
+    backup_path = ""
+    stage_parent = FIFA_FC27_STAGE_PARENT + "-" + secrets.token_hex(6)
+    stage_root = stage_parent + "/AndUnpr"
     try:
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت FIFA قبل البدء.")
 
-        # Re-resolve the source on the worker thread; source files remain read-only.
         current_sources = resolve_fifa_fc27_sources(sources.source_root)
         if (
             current_sources.total_files != sources.total_files
@@ -1319,7 +1420,7 @@ def run_fifa_fc27_private_install(
         sources = current_sources
 
         engine.statusChanged.emit(
-            "جاري تجهيز APK FIFA بمستقبل مدمج يكتب داخل التخزين المحمي للتطبيق..."
+            "جاري تجهيز APK FIFA مع الإبقاء على مسار AndUnpr الأصلي وتعديل .nomedia فقط..."
         )
         tools = _find_android_sdk_tools()
         patched_apk = patch_fifa_fc27_apk(sources.apk_path, tools=tools)
@@ -1330,106 +1431,104 @@ def run_fifa_fc27_private_install(
             + profile.model
             + f" / Android API {profile.android_api}"
             + " / armeabi-v7a"
-            + f" / المساحة الحرة في /data {profile.free_bytes / (1024**3):.1f} GiB."
+            + f" / المساحة الحرة في التخزين المشترك {profile.free_bytes / (1024**3):.1f} GiB."
         )
 
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت FIFA قبل تحديث APK.")
 
-        # Same pinned signer permits a safe in-place package update and preserves
-        # the app's private data. A signer mismatch is rejected by Package Manager;
-        # CN PlayHub never uninstalls FIFA or clears its data.
         _ensure_fifa_apk_installed(adb, engine, patched_apk, tools)
         _require_ok(
             adb.run(["shell", "am", "force-stop", FIFA_FC27_PACKAGE], timeout=30),
-            "تعذر إيقاف FIFA قبل بدء الاستقبال داخل filesDir",
+            "تعذر إيقاف FIFA قبل استعادة ملفات DATA وOBB",
         )
         if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء FIFA بعد تحديث APK وقبل بدء استقبال الملفات.")
+            raise RuntimeError("تم إلغاء FIFA بعد تحديث APK وقبل نقل الملفات.")
 
-        transfer = PrivateGameTransferSession(
-            engine=engine,
-            adb=adb,
-            device=str(device),
-            package_id=FIFA_FC27_PACKAGE,
-            private_root="AndUnpr",
-        )
-        health = transfer.start()
-        actual_root = str(health.get("root") or "").replace("\\", "/")
-        expected_roots = {
-            "/data/user/0/" + FIFA_FC27_PACKAGE + "/files/AndUnpr",
-            "/data/data/" + FIFA_FC27_PACKAGE + "/files/AndUnpr",
-        }
-        if actual_root not in expected_roots:
-            raise RuntimeError(
-                "مستقبل FIFA أكد جذرًا داخليًا غير متوقع؛ لم نرسل أي ملف: "
-                + actual_root
-            )
-        expected_root = actual_root
-        engine.statusChanged.emit(
-            "مستقبل FIFA جاهز داخل التخزين المحمي. يبدأ الآن استقبال الملفات في وجهاتها النهائية دون مجلد وسيط."
+        _require_ok(
+            adb.run(["shell", "mkdir", "-p", stage_root + "/data", stage_root + "/obb"], timeout=45),
+            "تعذر إنشاء مجلد FIFA المؤقت في التخزين المشترك",
         )
 
-        def progress(done: int, total: int, index: int, count: int, name: str) -> None:
-            _emit_private_game_progress(engine, done, total, index, count, name)
-
-        transfer_id = "fc27-" + secrets.token_hex(12)
-        total_bytes = sources.total_bytes
-        total_files = sources.total_files
         engine.progressChanged.emit(5, "--", "--")
-        uploaded_files, planned_files = transfer.upload_trees(
-            [
-                (sources.data1.path, "data/" + FIFA_FC27_DATA1_NAME),
-                (sources.data2.path, "data/" + FIFA_FC27_DATA2_NAME),
-                (sources.obb.path, "obb/" + FIFA_FC27_OBB_NAME),
-            ],
-            progress_callback=progress,
-            transfer_id=transfer_id,
-            completed_before=0,
-            total_bytes=total_bytes,
-            file_index_before=0,
-            total_file_count=total_files,
+        _push_tree(
+            adb, engine, sources.data1.path, stage_root + "/data",
+            "DATA 1 - com.ea.gp.fifaworld1", 5, 29,
         )
-        if uploaded_files != total_files or planned_files != total_files:
-            raise RuntimeError(
-                f"دفعة FIFA لم تتضمن جميع الملفات المطلوبة: {uploaded_files}/{total_files}."
-            )
         if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء استقبال دفعة FIFA؛ الملفات المكتملة تبقى داخل وجهاتها النهائية.")
+            raise RuntimeError(
+                "تم إلغاء نقل DATA 1؛ بقي مجلد الاستقبال المؤقت دون لمس AndUnpr الحالي."
+            )
 
-        # Verify the three destination trees in-place through the receiver that
-        # owns the protected directory. No ADB shell reads or promotion copy.
-        checks = (
-            ("data/" + FIFA_FC27_DATA1_NAME, sources.data1, "DATA 1"),
-            ("data/" + FIFA_FC27_DATA2_NAME, sources.data2, "DATA 2"),
-            ("obb/" + FIFA_FC27_OBB_NAME, sources.obb, "OBB"),
+        _push_tree(
+            adb, engine, sources.data2.path, stage_root + "/data",
+            "DATA 2 - com.ea.gp.fifaworld", 29, 88,
         )
-        for relative, local_stats, label in checks:
-            if not _private_tree_matches(transfer, relative, local_stats):
-                raise RuntimeError(
-                    "استقبل FIFA الملفات داخل التخزين المحمي، لكن تحقق "
-                    + label + " من عدد الملفات والحجم لم يكتمل. لم ننقلها إلى مجلد آخر ولم نحذف المصدر."
-                )
+        if engine._cancel_event.is_set():
+            raise RuntimeError(
+                "تم إلغاء نقل DATA 2؛ بقي مجلد الاستقبال المؤقت دون لمس AndUnpr الحالي."
+            )
 
+        _push_tree(
+            adb, engine, sources.obb.path, stage_root + "/obb",
+            "OBB - com.ea.gp.fifaworld", 88, 96,
+        )
+        if engine._cancel_event.is_set():
+            raise RuntimeError(
+                "تم إلغاء نقل OBB؛ بقي مجلد الاستقبال المؤقت دون لمس AndUnpr الحالي."
+            )
+
+        staged_data1 = _remote_tree_matches(
+            adb, stage_root + "/data/" + FIFA_FC27_DATA1_NAME, sources.data1
+        )
+        staged_data2 = _remote_tree_matches(
+            adb, stage_root + "/data/" + FIFA_FC27_DATA2_NAME, sources.data2
+        )
+        staged_obb = _remote_tree_matches(
+            adb, stage_root + "/obb/" + FIFA_FC27_OBB_NAME, sources.obb
+        )
+        if not (staged_data1 and staged_data2 and staged_obb):
+            raise RuntimeError(
+                "فشل التحقق من ملفات FIFA المؤقتة؛ لم ننقلها إلى AndUnpr النهائي ولم نحذف المصدر."
+            )
+        _verify_remote_obb(adb, stage_root + "/obb/" + FIFA_FC27_OBB_NAME)
+
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء FIFA قبل نقل الملفات إلى AndUnpr.")
+
+        engine.statusChanged.emit(
+            "اكتمل الاستقبال المؤقت؛ جاري نقل AndUnpr إلى الجذر الأصلي /storage/emulated/0/AndUnpr."
+        )
+        engine.progressChanged.emit(97, "--", "--")
+        backup_path = _promote_staged_fifa_root(adb, stage_root)
+
+        if not _verify_fifa_final_tree(adb, sources):
+            incomplete_path = _rollback_failed_fifa_promotion(adb, backup_path)
+            backup_path = ""
+            raise RuntimeError(
+                "فشل التحقق بعد نقل FIFA إلى الجذر؛ أُعيدت النسخة السابقة إن وجدت، "
+                "وحُفظت الملفات غير المكتملة في " + incomplete_path
+            )
+
+        cleanup = adb.run(["shell", "rm", "-rf", stage_parent], timeout=90)
+        if cleanup.returncode != 0:
+            engine.statusChanged.emit(
+                "تم التحقق من FIFA في الجذر، لكن بقي مجلد الاستقبال المؤقت: "
+                + _result_text(cleanup)
+            )
         engine.progressChanged.emit(100, "--", "0s")
         success = True
         message = (
-            "اكتمل تجهيز FIFA 16 MOD FC 27 V2.2. استقبل تطبيق FIFA نفسه "
-            "DATA 1 وDATA 2 وOBB مباشرة داخل "
-            + expected_root
-            + "، وتم التحقق من عدد الملفات وإجمالي أحجامها في وجهاتها النهائية. "
-            "لم يُستخدم Android/data أو مجلد استقبال وسيط أو تطبيق مساعد، "
-            "ولم تُحذف ملفات المصدر من الكمبيوتر."
+            "اكتمل تجهيز FIFA 16 MOD FC 27 V2.2. تم تحديث APK بتجاوز فحص .nomedia فقط، "
+            "وأُعيدت DATA 1 وDATA 2 وOBB إلى المسار الأصلي "
+            + FIFA_FC27_FINAL_ROOT
+            + ". لم نعدّل مسارات اللعبة إلى filesDir ولم نضف مستقبل نقل خاص."
         )
+        if backup_path:
+            message += " احتفظنا بالمجلد السابق في " + backup_path + "."
         engine.statusChanged.emit(message)
-    except PrivateGameInsufficientStorageError as exc:
-        message = str(exc)
-        engine.statusChanged.emit("توقف استقبال FIFA بسبب المساحة: " + message)
     except Exception as exc:
         message = str(exc)
         engine.statusChanged.emit("توقف تجهيز FIFA: " + message)
     finally:
-        if transfer is not None:
-            transfer.close()
         engine.finished.emit(success, message)
-
