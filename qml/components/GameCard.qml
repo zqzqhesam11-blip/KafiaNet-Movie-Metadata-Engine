@@ -32,10 +32,6 @@ Item {
         if (!appController || !root.sourcePath.length)
             return
         root.childGameItems = appController.getDashboardGameChildren(root.sourcePath) || []
-        if (root.childGameItems.length === 0 && root.hasVersions) {
-            root.showVersionPicker()
-            return
-        }
         childGameGallery.open()
     }
 
