@@ -378,6 +378,7 @@ def run_red_dead_shizuku_install(
     install_id: str,
     port: int,
     token: str,
+    sync_enabled: bool = False,
 ) -> None:
     """Install Red Dead through the existing helper's Shizuku package-manager RPC."""
     adb = _RedDeadAdbFacade(engine)
@@ -553,8 +554,13 @@ def run_red_dead_shizuku_install(
                 if engine._cancel_event.is_set():
                     raise RuntimeError("تم إلغاء نسخ ملفات OBB الخاصة بـ Red Dead.")
                 remote_obb = f"{obb_root}/{original_name}"
+                obb_push = (
+                    ["-s", str(device), "push", "--sync", str(local), remote_obb]
+                    if sync_enabled
+                    else ["-s", str(device), "push", str(local), remote_obb]
+                )
                 pushed = adb._run_install_command(
-                    ["-s", str(device), "push", str(local), remote_obb],
+                    obb_push,
                     timeout=3600,
                 )
                 if pushed.returncode != 0:
