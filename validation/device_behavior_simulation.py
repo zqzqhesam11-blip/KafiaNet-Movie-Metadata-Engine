@@ -220,7 +220,7 @@ with TemporaryDirectory(prefix="cnph-child-game-gallery-") as tmp:
     harness.source_root = source_root
     children = harness.getDashboardGameChildren(str(parent))
     assert [item["name"] for item in children] == ["GTA 1", "GTA 5"], children
-    assert all(Path(item["sourcePath"]).parent == parent for item in children)
+    assert all(Path(item["sourcePath"]).parent.resolve() == parent.resolve() for item in children)
     assert Path(children[0]["imageSource"].removeprefix("file://")).name == "folder.jpg"
     assert harness.getDashboardGameChildren(str(Path(tmp) / "outside")) == []
 
