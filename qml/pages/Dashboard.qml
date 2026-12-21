@@ -51,16 +51,28 @@ Item {
         return result
     }
 
+    function pauseAutoScrollForManualInput() {
+        root.autoScrollArmed = false
+        autoScrollAnimation.stop()
+
+        if (root.autoScrollEnabled && !root.cardHovered
+                && root.searchText.trim().length === 0) {
+            autoScrollResumeTimer.restart()
+        } else {
+            autoScrollResumeTimer.stop()
+        }
+    }
+
     function setCardHovered(hovered) {
         if (hovered) {
             root.cardHovered = true
             root.autoScrollArmed = false
             autoScrollResumeTimer.stop()
             autoScrollAnimation.stop()
-            scrollToTopAnimation.restart()
         } else {
             root.cardHovered = false
-            autoScrollResumeTimer.restart()
+            if (root.autoScrollEnabled && root.searchText.trim().length === 0)
+                autoScrollResumeTimer.restart()
         }
     }
 
@@ -83,6 +95,26 @@ Item {
         contentHeight: contentColumn.height + 30
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+
+        // Mouse-wheel and touchpad scrolling must always win over auto-scroll.
+        // blocking:false lets Flickable keep its normal native scroll behavior.
+        WheelHandler {
+            target: null
+            blocking: false
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: function(event) {
+                if (event.angleDelta.y !== 0 || event.pixelDelta.y !== 0)
+                    root.pauseAutoScrollForManualInput()
+            }
+        }
+
+        onMovementStarted: root.pauseAutoScrollForManualInput()
+        onMovementEnded: {
+            if (root.autoScrollEnabled && !root.cardHovered
+                    && root.searchText.trim().length === 0) {
+                autoScrollResumeTimer.restart()
+            }
+        }
 
         ScrollBar.vertical: ScrollBar {
             policy: ScrollBar.AsNeeded
@@ -164,7 +196,7 @@ Item {
             id: autoScrollAnimation
             target: dashboardFlickable
             property: "contentY"
-            from: 0
+            // Resume from the position chosen by the user, not from the top.
             to: Math.max(0, dashboardFlickable.contentHeight - dashboardFlickable.height)
             duration: Math.max(
                 12000,
@@ -197,6 +229,7 @@ Item {
             repeat: false
             onTriggered: {
                 if (root.autoScrollEnabled && !root.cardHovered
+                        && !dashboardFlickable.moving
                         && root.searchText.trim().length === 0) {
                     root.autoScrollArmed = true
                 }
