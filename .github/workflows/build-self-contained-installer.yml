@@ -401,7 +401,7 @@ jobs:
           }
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\aapt.exe'
           $badging = (& $aapt dump badging $receiverApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='7' versionName='0.7.0'") {
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='8' versionName='0.7.1'") {
             throw "Standalone WiFi Receiver package/version validation failed: $badging"
           }
           $permissions = (& $aapt dump permissions $receiverApk | Out-String)
@@ -679,7 +679,7 @@ jobs:
             throw 'Android SDK aapt.exe is missing during bundled receiver verification.'
           }
           $bundledReceiverBadging = (& $aapt dump badging (Join-Path $androidSupport 'CNPlayHubWiFiReceiver.apk') | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $bundledReceiverBadging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='7' versionName='0.7.0'") {
+          if ($LASTEXITCODE -ne 0 -or $bundledReceiverBadging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='8' versionName='0.7.1'") {
             throw "Bundled CN PlayHub Wi-Fi Receiver identity/version mismatch: $bundledReceiverBadging"
           }
           $gtaApk = Join-Path $androidSupport 'KafiaNetGTAIV.apk'
