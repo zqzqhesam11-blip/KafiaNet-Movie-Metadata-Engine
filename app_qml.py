@@ -4215,7 +4215,7 @@ class AppController(QObject):
     def _start_operation(self, operation):
         serial = operation["serial"]
         is_usb_target = operation.get("target_type") == "usb_storage"
-        if operation.get("kind") == "copy" and not is_usb_target:
+        if operation.get("kind") in {"copy", "install"} and not is_usb_target:
             operation.setdefault("sync_enabled", serial in self._sync_devices)
             operation.setdefault(
                 "protected_path_requested",
@@ -4262,6 +4262,20 @@ class AppController(QObject):
             lambda success, message, s=serial:
             self._engine_finished_for_device(s, success, message)
         )
+
+        if (
+            operation.get("protected_path_requested")
+            and not self._is_gta_iv_install(operation)
+            and not self._is_fifa_fc27_install(operation)
+        ):
+            operation["phase"] = "final"
+            self._finished_for_device(
+                serial,
+                False,
+                "خيار تعديل التطبيق للمسار المحمي مفعّل، لكن لا يوجد محرك تعديل معتمد "
+                "للعبة المحددة بعد. أوقفنا العملية دون نسخ إلى مسار عادي أو تعديل APK."
+            )
+            return
 
         is_install = operation.get("kind") == "install"
         is_batch_install = is_install and operation.get("install_type") == "batch"
