@@ -21,6 +21,7 @@ on:
       - feature/kafianet-gta-iv-desktop-auto-install-20261216
       - feature/kafianet-fc27-private-storage-20261219
       - feature/kafianet-fc27-private-storage-20261220
+      - feature/ui-requested-updates-20261221
       - feature/unified-android-game-storage-20261220
       - feature/game-private-direct-ingest-20261220
       - fix/private-game-batch-stream-20261220
