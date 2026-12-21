@@ -449,8 +449,9 @@ class _SafeGtaIvAdb:
                 chunk = stream.read1(64 * 1024)
                 if not chunk:
                     break
-                if len(captured) < max_output_bytes:
-                    captured.extend(chunk[:max_output_bytes - len(captured)])
+                captured.extend(chunk)
+                if len(captured) > max_output_bytes:
+                    del captured[:len(captured) - max_output_bytes]
                 decoded = chunk.decode("utf-8", errors="replace")
                 recent = (recent + decoded)[-256:]
                 if progress_callback is not None:
