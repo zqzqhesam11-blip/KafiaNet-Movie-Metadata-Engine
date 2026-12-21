@@ -134,7 +134,7 @@ jobs:
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\BridgeKeepAliveService.java',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\EFootballActivity.java',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\PubgOfflineFinalizeService.java',
-            'android-helper\app\src\main\java\com\kafianet\shizukubridge\TransferUserService.java',
+            'android-helper\app\src\main\java\com\kafianet\shizukubridge\TransferUserService.java'
           )
           foreach ($file in $required) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
