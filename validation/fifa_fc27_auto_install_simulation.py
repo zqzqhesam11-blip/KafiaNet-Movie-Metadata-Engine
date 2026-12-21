@@ -16,9 +16,12 @@ from engine.fifa_fc27_auto_install import (
     FIFA_FC27_DATA2_NAME,
     FIFA_FC27_FINAL_ROOT,
     FIFA_FC27_OBB_NAME,
+    FIFA_FC27_GAME_NAME,
     FifaFc27TreeStats,
     _fifa_fc27_smali_is_patched,
     _patch_fifa_fc27_smali,
+    _promote_staged_fifa_root,
+    _push_tree,
     _tree_summary_matches,
     classify_fifa_fc27_device,
     resolve_fifa_fc27_sources,
@@ -174,6 +177,48 @@ def _make_fc27_source(root: Path) -> Path:
     return apk
 
 
+class _FakeSignal:
+    def emit(self, *args, **kwargs):
+        pass
+
+
+class _FakeProgressEngine:
+    progressChanged = _FakeSignal()
+    statusChanged = _FakeSignal()
+
+
+class _FakePromotionAdb:
+    def __init__(self):
+        self.calls = []
+
+    def run(self, arguments, timeout=30):
+        self.calls.append(list(arguments))
+        if arguments[:3] == ["shell", "ls", "-ld"]:
+            return type("Result", (), {
+                "returncode": 0,
+                "stdout": "drwxrwx--- root everybody 4096 /storage/emulated/0/AndUnpr",
+                "stderr": "",
+            })()
+        return type("Result", (), {
+            "returncode": 0,
+            "stdout": "ok",
+            "stderr": "",
+        })()
+
+
+class _FakePushAdb:
+    def __init__(self):
+        self.push_args = []
+
+    def run_push_with_progress(self, arguments, timeout, progress_callback=None):
+        self.push_args.append(list(arguments))
+        return type("Result", (), {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+        })()
+
+
 class FifaFc27AutoInstallSimulation(unittest.TestCase):
     def test_fifa_smali_patch_only_skips_nomedia_and_preserves_all_original_roots(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -299,8 +344,47 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
 
     def test_fifa_final_layout_is_the_original_shared_andunpr_root(self):
         self.assertEqual(FIFA_FC27_FINAL_ROOT, "/storage/emulated/0/AndUnpr")
+        self.assertEqual(FIFA_FC27_GAME_NAME, "FIFA (FC Mobile)")
         self.assertNotIn("/data/user/0/", FIFA_FC27_FINAL_ROOT)
         self.assertNotIn("/Android/data/", FIFA_FC27_FINAL_ROOT)
+
+    def test_fifa_fast_replace_deletes_old_root_without_backup(self):
+        adb = _FakePromotionAdb()
+        _promote_staged_fifa_root(adb, "/storage/emulated/0/.CNPlayHubInstall/FIFA27/AndUnpr")
+        self.assertEqual(adb.calls[1], ["shell", "rm", "-rf", FIFA_FC27_FINAL_ROOT])
+        self.assertEqual(
+            adb.calls[2],
+            ["shell", "mv", "/storage/emulated/0/.CNPlayHubInstall/FIFA27/AndUnpr", FIFA_FC27_FINAL_ROOT],
+        )
+        self.assertFalse(any("Backup" in str(call) for call in adb.calls))
+
+    def test_fifa_engine_has_no_classes3_rejection_or_backup_promotion(self):
+        engine_source = (
+            ROOT / "engine" / "fifa_fc27_auto_install.py"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("classes3.dex", engine_source)
+        self.assertNotIn("CNPlayHub-Backup", engine_source)
+        self.assertNotIn("_rollback_failed_fifa_promotion", engine_source)
+
+    def test_fifa_push_uses_fast_overwrite_by_default_and_sync_only_when_selected(self):
+        adb = _FakePushAdb()
+        engine = _FakeProgressEngine()
+        _push_tree(
+            adb, engine, "D:/source/data", "/storage/emulated/0/AndUnpr/data",
+            "DATA", 5, 95,
+        )
+        _push_tree(
+            adb, engine, "D:/source/data", "/storage/emulated/0/AndUnpr/data",
+            "DATA", 5, 95, sync_enabled=True,
+        )
+        self.assertEqual(
+            adb.push_args[0],
+            ["push", "D:/source/data", "/storage/emulated/0/AndUnpr/data"],
+        )
+        self.assertEqual(
+            adb.push_args[1],
+            ["push", "--sync", "D:/source/data", "/storage/emulated/0/AndUnpr/data"],
+        )
 
 
     def test_source_discovery_matches_data1_data2_and_obb_layout(self):
