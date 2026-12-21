@@ -10,6 +10,11 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = (ROOT / "app_qml.py").read_text(encoding="utf-8")
 ADB = (ROOT / "engine" / "adb_engine.py").read_text(encoding="utf-8")
 MAIN = (ROOT / "qml" / "main.qml").read_text(encoding="utf-8")
+DASHBOARD = (ROOT / "qml" / "pages" / "Dashboard.qml").read_text(encoding="utf-8")
+GAME_CARD = (ROOT / "qml" / "components" / "GameCard.qml").read_text(encoding="utf-8")
+SETTINGS_QML = (ROOT / "qml" / "pages" / "AppSettings.qml").read_text(encoding="utf-8")
+RECEIVER = (ROOT / "wifi-receiver-android" / "app" / "src" / "main" / "java" / "com" / "kafianet" / "wifireceiver" / "ReceiverService.java").read_text(encoding="utf-8")
+RECEIVER_GRADLE = (ROOT / "wifi-receiver-android" / "app" / "build.gradle").read_text(encoding="utf-8")
 GAME = (ROOT / "engine" / "game_config.py").read_text(encoding="utf-8")
 AIDL = (ROOT / "android-helper/app/src/main/aidl/com/kafianet/shizukubridge/ITransferUserService.aidl").read_text(encoding="utf-8")
 SERVICE = (ROOT / "android-helper/app/src/main/java/com/kafianet/shizukubridge/TransferUserService.java").read_text(encoding="utf-8")
@@ -121,4 +126,48 @@ assert '"/destination/clear-small-saved"' in ADB
 assert "versionCode 23" in GRADLE and "versionName '1.8.1'" in GRADLE
 assert "versionCode='23' versionName='1.8.1'" in WORKFLOW
 assert "if installed_code >= 22:" in ADB
+
+# Game library search, direct-child artwork gallery, and delayed slow scrolling.
+assert 'placeholderText: "ابحث عن لعبة..."' in DASHBOARD
+assert "model: root.filteredGames()" in DASHBOARD
+assert "autoScrollArmed" in DASHBOARD and "interval: 3000" in DASHBOARD
+assert "onHoverChanged: root.setCardHovered(hovered)" in DASHBOARD
+assert "getDashboardGameChildren(root.sourcePath)" in GAME_CARD
+assert 'objectName: "dashboardChildGameGalleryDialog"' in GAME_CARD
+assert "def getDashboardGameChildren(self, source_path)" in APP
+child_gallery_source = APP.split("    def getDashboardGameChildren(self, source_path):", 1)[1].split("\n    @Slot", 1)[0]
+assert "for child in children" in child_gallery_source
+assert "child.iterdir()" in child_gallery_source
+assert "rglob(" not in child_gallery_source
+assert "image_extensions" in child_gallery_source
+assert 'objectName: "dashboardAutoScrollSwitch"' in SETTINGS_QML
+assert "dashboard_auto_scroll_enabled" in APP
+
+# Device/history backup uses an action-only password check and does not encrypt
+# the normal settings/history files or include login secrets in the backup.
+assert "exportDeviceHistoryBackup" in APP and "importDeviceHistoryBackup" in APP
+assert "_data_backup_password_valid" in APP
+assert "cn-playhub-device-history" in APP
+assert '"window_password_hash": self._window_password_hash' in APP
+assert '"window_password_hash"' not in APP.split("def exportDeviceHistoryBackup", 1)[1].split("def importDeviceHistoryBackup", 1)[0]
+assert 'objectName: "exportDeviceHistoryBackupButton"' in SETTINGS_QML
+assert 'objectName: "importDeviceHistoryBackupButton"' in SETTINGS_QML
+
+# APKS installation is generic and must never claim that every APKS bundle is
+# Free Fire. The actual install-multiple operation remains unchanged.
+apks_method = ADB.split("    def install_apks(", 1)[1].split("\n    def ", 1)[0]
+assert "جاري تثبيت حزمة APKS..." in apks_method
+assert "جاري تثبيت حزمة Free Fire..." not in apks_method
+assert '"install-multiple"' in apks_method
+
+# The phone-side Wi-Fi receiver asks Android to index a completed video only
+# after the temporary upload has been renamed to its final destination.
+assert "MediaScannerConnection.scanFile(" in RECEIVER
+assert "scanReceivedVideo(destination);" in RECEIVER
+upload_source = RECEIVER.split('if ("POST".equals(method) && "/upload".equals(path))', 1)[1].split('writeJson(output, 404', 1)[0]
+assert upload_source.index("renameTo(destination)") < upload_source.index("scanReceivedVideo(destination);")
+assert "versionCode 8" in RECEIVER_GRADLE
+assert "versionName '0.7.1'" in RECEIVER_GRADLE
+assert "versionCode='8' versionName='0.7.1'" in WORKFLOW
+
 print("DEVICE_UI_AND_SAVED_CLEANUP_SIMULATION: PASS")
