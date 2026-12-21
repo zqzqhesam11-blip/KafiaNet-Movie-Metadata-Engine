@@ -915,6 +915,9 @@ class AppController(QObject):
         # Per-phone opt-in for the next successful game-data copy to appear in the
         # unique continuation register. This is independent of phone selection.
         self._continue_devices = set()
+        # Independent opt-ins per physical handset.
+        self._sync_devices = set()
+        self._protected_path_devices = set()
         self._device_aliases = {}
         self._busy_deselected_device_keys = set()
         self._active_operations = {}
@@ -3882,6 +3885,8 @@ class AppController(QObject):
                 "physicalId": str(item.get("physical_id") or ""),
                 "selected": serial in self.selected_devices,
                 "continueEnabled": serial in self._continue_devices,
+                "syncEnabled": serial in self._sync_devices,
+                "protectedPathEnabled": serial in self._protected_path_devices,
                 "model": str(item.get("display_name") or item.get("name") or item.get("model") or serial),
                 "name": str(item.get("display_name") or item.get("name") or item.get("model") or serial),
                 "type": item.get("type", "android"),
@@ -3983,7 +3988,7 @@ class AppController(QObject):
     def _is_fifa_fc27_install(operation):
         name = str((operation or {}).get("game") or "").strip().casefold()
         compact = re.sub(r"[\W_]+", "", name)
-        return compact == "fifa16modfc27v22"
+        return compact in {"fifa16modfc27v22", "fifafcmobile"}
 
     def _install_fifa_fc27_from_pc_source(self, game_name, target_devices):
         """Queue one source-validated private-storage FIFA install per selected phone."""
@@ -4018,6 +4023,8 @@ class AppController(QObject):
                 "kind": "install",
                 "install_type": "fifa_fc27_private",
                 "fifa_fc27_sources": sources,
+                "sync_enabled": serial in self._sync_devices,
+                "protected_path_requested": serial in self._protected_path_devices,
                 "status": "جاري فحص مصدر FIFA قبل إرسال الملفات",
                 "percent": 0,
                 "operation": "تحديث APK ثم نقل DATA 1 وDATA 2 وOBB إلى مساحة التطبيق",
@@ -4108,6 +4115,16 @@ class AppController(QObject):
             )
             return
 
+        if operation.get("protected_path_requested"):
+            operation["phase"] = "final"
+            self._finished_for_device(
+                serial,
+                False,
+                "خيار المسار المحمي مفعّل، لكن تعديل FIFA للمسار المحمي غير متاح حاليًا "
+                "لأن النسخة التجريبية السابقة عطّلت أزرار اللعبة. لم نثبّت APK أو نغيّر ملفاتها."
+            )
+            return
+
         operation.update({
             "phase": "fifa_fc27_private_install",
             "fifa_fc27_source_root": sources.source_root,
@@ -4128,6 +4145,7 @@ class AppController(QObject):
                     "engine": engine,
                     "device": serial,
                     "sources": sources,
+                    "sync_enabled": bool(operation.get("sync_enabled", False)),
                 },
                 name="CNPlayHub-FIFA27-PrivateInstall-" + str(serial),
                 daemon=True,
@@ -4196,6 +4214,12 @@ class AppController(QObject):
     def _start_operation(self, operation):
         serial = operation["serial"]
         is_usb_target = operation.get("target_type") == "usb_storage"
+        if operation.get("kind") == "copy" and not is_usb_target:
+            operation.setdefault("sync_enabled", serial in self._sync_devices)
+            operation.setdefault(
+                "protected_path_requested",
+                serial in self._protected_path_devices,
+            )
         is_efootball_saf = operation.get("transfer_backend") == "efootball_saf"
         engine = (
             TransferEngine()
@@ -4314,7 +4338,12 @@ class AppController(QObject):
                 operation.get("comparison_destination", ""),
             )
         else:
-            engine.push(serial, operation["source"], operation["destination"])
+            engine.push(
+                serial,
+                operation["source"],
+                operation["destination"],
+                bool(operation.get("sync_enabled", False)),
+            )
 
     @staticmethod
     def _weighted_copy_progress_percent(part_sizes, part_index, part_percent):
@@ -4407,7 +4436,12 @@ class AppController(QObject):
         if is_usb_target:
             engine.start(operation["source"], operation["destination"])
         else:
-            engine.push(serial, operation["source"], operation["destination"])
+            engine.push(
+                serial,
+                operation["source"],
+                operation["destination"],
+                bool(operation.get("sync_enabled", False)),
+            )
         return True
 
     @staticmethod
@@ -5973,6 +6007,29 @@ class AppController(QObject):
             remapped_continue_devices.add(replacement or old_serial)
         self._continue_devices = remapped_continue_devices
 
+        def remap_phone_option(option_serials):
+            remapped = set()
+            for old_serial in option_serials:
+                if old_serial in incoming_serials:
+                    remapped.add(old_serial)
+                    continue
+                old_item = previous_info.get(old_serial, {})
+                physical_id = str(old_item.get("physical_id") or "").strip().casefold()
+                candidates = incoming_by_physical_id.get(physical_id, []) if physical_id else []
+                forced_replacement = pending_serial_remap.get(old_serial, "")
+                replacement = (
+                    forced_replacement
+                    if forced_replacement in incoming_serials
+                    else next((candidate for candidate in candidates if candidate), "")
+                )
+                remapped.add(replacement or old_serial)
+            return remapped
+
+        self._sync_devices = remap_phone_option(self._sync_devices)
+        self._protected_path_devices = remap_phone_option(
+            self._protected_path_devices
+        )
+
         preferred_serials = set(self.selected_devices)
         if self.selected_device:
             preferred_serials.add(self.selected_device)
@@ -6065,6 +6122,8 @@ class AppController(QObject):
                 "physicalId": str(item.get("physical_id") or ""),
                 "selected": serial in self.selected_devices,
                 "continueEnabled": serial in self._continue_devices,
+                "syncEnabled": serial in self._sync_devices,
+                "protectedPathEnabled": serial in self._protected_path_devices,
                 "model": item.get("display_name", serial),
                 "name": item.get("display_name", serial),
                 "originalName": item.get("original_name", item.get("display_name", serial)),
@@ -6218,6 +6277,46 @@ class AppController(QObject):
         else:
             self._continue_devices.discard(serial)
 
+        self._emit_device_busy_state()
+        return True
+
+    @Slot(str, bool, result=bool)
+    def setDeviceSyncEnabled(self, serial, enabled):
+        """Set the optional ADB/SAF sync mode for one physical phone."""
+        serial = str(serial or "").strip()
+        info = self._device_info.get(serial, {})
+        if not serial or not info or info.get("type") == "usb_storage":
+            return False
+        operation = self._active_operations.get(serial)
+        if operation and not operation.get("completed", False):
+            self.messageChanged.emit(
+                "لا يمكن تغيير خيار Sync أثناء وجود عملية على هذا الهاتف."
+            )
+            return False
+        if bool(enabled):
+            self._sync_devices.add(serial)
+        else:
+            self._sync_devices.discard(serial)
+        self._emit_device_busy_state()
+        return True
+
+    @Slot(str, bool, result=bool)
+    def setDeviceProtectedPathEnabled(self, serial, enabled):
+        """Set the per-phone protected-path request; dispatch validates game support."""
+        serial = str(serial or "").strip()
+        info = self._device_info.get(serial, {})
+        if not serial or not info or info.get("type") == "usb_storage":
+            return False
+        operation = self._active_operations.get(serial)
+        if operation and not operation.get("completed", False):
+            self.messageChanged.emit(
+                "لا يمكن تغيير خيار المسار المحمي أثناء وجود عملية على هذا الهاتف."
+            )
+            return False
+        if bool(enabled):
+            self._protected_path_devices.add(serial)
+        else:
+            self._protected_path_devices.discard(serial)
         self._emit_device_busy_state()
         return True
 
