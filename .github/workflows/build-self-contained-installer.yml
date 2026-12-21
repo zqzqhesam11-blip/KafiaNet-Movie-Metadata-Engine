@@ -81,6 +81,178 @@ jobs:
           python -m pip check
           if ($LASTEXITCODE -ne 0) { throw 'Build environment has broken dependencies.' }
 
+      - name: Pre-build source, PowerShell and app-import validation
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $required = @(
+            'app_qml.py',
+            'build_full.spec',
+            'games.json',
+            'qml\main.qml',
+            'qml\pages\BreakWindow.qml',
+            'engine\adb_engine.py',
+            'engine\red_dead_turnip_profile.py',
+            'engine\red_dead_pc_workspace.py',
+            'engine\red_dead_turnip_patcher.py',
+            'engine\red_dead_shizuku_install.py',
+            'engine\gta_iv_auto_install.py',
+            'validation\gta_iv_auto_install_simulation.py',
+            'scripts\build_kafianet_gta_iv_android.ps1',
+            'scripts\create_cn_playhub_update.ps1',
+            'scripts\apply_cn_playhub_update.ps1',
+            'android\kafianet-gta-iv\patches\kafianet-private-storage.patch',
+            'android\kafianet-gta-iv\README.md',
+            'android-helper\reddead-bootstrap\build.gradle',
+            'android-helper\reddead-bootstrap\src\main\AndroidManifest.xml',
+            'android-helper\reddead-bootstrap\src\main\java\com\kafianet\reddead\bootstrap\RedDeadTurnipAppComponentFactory.java',
+            'android-helper\reddead-bootstrap\src\main\cpp\red_dead_bridge.cpp',
+            'engine\transfer_engine.py',
+            'engine\path_manager.py',
+            'engine\game_config.py',
+            'engine\wireless_pairing.py',
+            'engine\iphone_transfer.py',
+            'engine\wifi_receiver_discovery.py',
+            'engine\wifi_receiver_transfer.py',
+            'wifi-receiver-android\settings.gradle',
+            'wifi-receiver-android\build.gradle',
+            'wifi-receiver-android\gradle.properties',
+            'wifi-receiver-android\app\src\main\AndroidManifest.xml',
+            'wifi-receiver-android\app\src\main\java\com\kafianet\wifireceiver\MainActivity.java',
+            'wifi-receiver-android\app\src\main\java\com\kafianet\wifireceiver\ReceiverService.java',
+            'engine\windows_elevated_drop.py',
+            'validation\iphone_transfer_simulation.py',
+            'validation\elevated_drop_simulation.py',
+            'android-helper\app\src\main\AndroidManifest.xml',
+            'android-helper\app\build.gradle',
+            'android-helper\app\src\main\java\com\kafianet\shizukubridge\MainActivity.java',
+            'android-helper\app\src\main\java\com\kafianet\shizukubridge\HomeActivity.java',
+            'android-helper\app\src\main\java\com\kafianet\shizukubridge\BridgeKeepAliveService.java',
+            'android-helper\app\src\main\java\com\kafianet\shizukubridge\EFootballActivity.java',
+            'android-helper\app\src\main\java\com\kafianet\shizukubridge\PubgOfflineFinalizeService.java',
+            'android-helper\app\src\main\java\com\kafianet\shizukubridge\TransferUserService.java',
+          )
+          foreach ($file in $required) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Required app file missing: $file"
+            }
+          }
+          foreach ($scriptPath in @('scripts\create_cn_playhub_update.ps1', 'scripts\apply_cn_playhub_update.ps1')) {
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $scriptPath), [ref]$null, [ref]$parseErrors)
+            if ($parseErrors.Count -gt 0) {
+              throw "PowerShell syntax validation failed for $scriptPath :: $($parseErrors[0].Message)"
+            }
+          }
+          Write-Host 'DIFFERENTIAL UPDATE POWERSHELL SYNTAX: PASS' -ForegroundColor Green
+
+          @'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd()))
+          import PySide6, psutil, qrcode
+          from engine.adb_engine import ADBEngine
+          from engine.red_dead_turnip_patcher import prepare_red_dead_turnip_install_set
+          from engine.gta_iv_auto_install import resolve_gta_iv_sources, run_gta_iv_private_install
+          from engine.red_dead_pc_workspace import pull_installed_red_dead_apks
+          from engine.wireless_pairing import build_adb_pairing_qr_payload, parse_adb_mdns_services
+          from engine.iphone_transfer import IPhoneTransferService
+          from engine.wifi_receiver_discovery import WifiReceiverDiscovery
+          from engine.wifi_receiver_transfer import upload_receiver_file
+          from engine.windows_elevated_drop import WindowsElevatedDropFilter, is_process_elevated
+          from engine.transfer_engine import TransferEngine
+          from engine.path_manager import PathManager
+          from engine.game_config import get_game, find_game_folder
+          print("Python:", sys.version)
+          print("PySide6:", PySide6.__version__)
+          print("psutil:", psutil.__version__)
+          print("qrcode:", getattr(qrcode, "__version__", "installed"))
+          print("zeroconf:", "installed")
+          print("Application module imports: OK")
+          '@ | Set-Content -LiteralPath "$env:RUNNER_TEMP\validate_app.py" -Encoding utf8
+
+          python "$env:RUNNER_TEMP\validate_app.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Application source import validation failed.' }
+
+      - name: Pre-build branch regression simulation
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m compileall -q app_qml.py engine validation
+          if ($LASTEXITCODE -ne 0) { throw 'Python source syntax validation failed.' }
+          python validation\fullscreen_protection_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows fullscreen protection simulation failed.' }
+          python validation\elevated_drop_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Elevated Explorer drag-and-drop simulation failed.' }
+          $env:QT_QPA_PLATFORM = 'windows'
+          python validation\windows_drop_hwnd_smoke.py
+          $nativeDropExitCode = $LASTEXITCODE
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          if ($nativeDropExitCode -ne 0) { throw 'Native Windows HWND/drop registration smoke test failed.' }
+          python validation\adb_pty_progress_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows console / ConPTY ADB progress simulation failed.' }
+          python validation\adb_stdin_isolation_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'ADB discovery invalid-parent-stdin isolation simulation failed.' }
+          python validation\multi_device_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Branch regression simulation failed.' }
+          python validation\transfer_history_scope_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Transfer history scope / UI simulation failed.' }
+          python validation\authentication_persistence_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Remembered login / password settings simulation failed.' }
+          python validation\transfer_modes_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Transfer mode / USB no-overwrite simulation failed.' }
+          python validation\transfer_sync_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Per-phone ADB/SAF Sync mode simulation failed.' }
+          python validation\pull_path_mapping_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Phone-to-PC path mapping simulation failed.' }
+          python validation\pull_transfer_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Phone-to-PC skip-existing / live progress simulation failed.' }
+          python validation\shizuku_transfer_policy_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Shizuku transfer policy simulation failed.' }
+          python validation\shizuku_install_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead-only Shizuku install simulation failed.' }
+          python validation\red_dead_turnip_profile_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead Turnip profile / archive validation simulation failed.' }
+          python validation\red_dead_install_policy_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead unsupported-device rejection / no-fallback simulation failed.' }
+          python validation\red_dead_pc_workspace_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC workspace acquisition simulation failed.' }
+          python validation\red_dead_turnip_patcher_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC Turnip APK patcher simulation failed.' }
+          python validation\gta_iv_auto_install_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'KafiaNet GTA IV source/device/private-install simulation failed.' }
+          python validation\android_game_storage_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Official/private Android game storage layout simulation failed.' }
+          python validation\fifa_fc27_auto_install_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'FIFA FC 27 V2.2 source, APK patch, ABI, and private-storage simulation failed.' }
+          python validation\private_game_transfer_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'In-app private game transfer path/auth/protocol simulation failed.' }
+          python validation\dashboard_artwork_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
+          python validation\device_behavior_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Phone UI / PUBG Saved cleanup simulation failed.' }
+          python validation\transfer_summary_today_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "Today successful-copy summary simulation failed." }
+          python validation\break_window_copy_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "Break Window media-copy simulation failed." }
+          python validation\wifi_receiver_transfer_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "WiFi receiver stream / folder-reuse / no-overwrite simulation failed." }
+          python validation\wifi_receiver_apk_server_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "WiFi receiver APK download server lifecycle simulation failed." }
+          python validation\wireless_pairing_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "Wireless QR pairing protocol and device de-duplication simulation failed." }
+          python validation\iphone_transfer_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "iPhone VLC multipart / nPlayer WebDAV transport simulation failed." }
+          python validation\android_transfer_background_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw "Android transfer background lifecycle simulation failed." }
+
       - name: Set up JDK 17 for Android bridge
         uses: actions/setup-java@v5
         with:
@@ -316,182 +488,6 @@ jobs:
           Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $platformTools 'AdbWinApi.dll') | Format-List
           Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $platformTools 'AdbWinUsbApi.dll') | Format-List
           Write-Host 'OFFICIAL GOOGLE PLATFORM-TOOLS 37.0.3 READY' -ForegroundColor Green
-
-      - name: Run branch regression simulation
-        shell: pwsh
-        env:
-          QT_QPA_PLATFORM: offscreen
-          PYTHONUTF8: '1'
-        run: |
-          $ErrorActionPreference = 'Stop'
-          python -m compileall -q app_qml.py engine validation
-          if ($LASTEXITCODE -ne 0) { throw 'Python source syntax validation failed.' }
-          python validation\fullscreen_protection_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Windows fullscreen protection simulation failed.' }
-          python validation\elevated_drop_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Elevated Explorer drag-and-drop simulation failed.' }
-          $env:QT_QPA_PLATFORM = 'windows'
-          python validation\windows_drop_hwnd_smoke.py
-          $nativeDropExitCode = $LASTEXITCODE
-          $env:QT_QPA_PLATFORM = 'offscreen'
-          if ($nativeDropExitCode -ne 0) { throw 'Native Windows HWND/drop registration smoke test failed.' }
-          python validation\adb_pty_progress_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Native Windows console / ConPTY ADB progress simulation failed.' }
-          python validation\adb_stdin_isolation_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'ADB discovery invalid-parent-stdin isolation simulation failed.' }
-          python validation\multi_device_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Branch regression simulation failed.' }
-          python validation\transfer_history_scope_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Transfer history scope / UI simulation failed.' }
-          python validation\authentication_persistence_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Remembered login / password settings simulation failed.' }
-          python validation\transfer_modes_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Transfer mode / USB no-overwrite simulation failed.' }
-          python validation\transfer_sync_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Per-phone ADB/SAF Sync mode simulation failed.' }
-          python validation\pull_path_mapping_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Phone-to-PC path mapping simulation failed.' }
-          python validation\pull_transfer_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Phone-to-PC skip-existing / live progress simulation failed.' }
-          python validation\shizuku_transfer_policy_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Shizuku transfer policy simulation failed.' }
-          python validation\shizuku_install_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Red Dead-only Shizuku install simulation failed.' }
-          python validation\red_dead_turnip_profile_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Red Dead Turnip profile / archive validation simulation failed.' }
-          python validation\red_dead_install_policy_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Red Dead unsupported-device rejection / no-fallback simulation failed.' }
-          python validation\red_dead_pc_workspace_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC workspace acquisition simulation failed.' }
-          python validation\red_dead_turnip_patcher_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Red Dead PC Turnip APK patcher simulation failed.' }
-          python validation\gta_iv_auto_install_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'KafiaNet GTA IV source/device/private-install simulation failed.' }
-          python validation\android_game_storage_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Official/private Android game storage layout simulation failed.' }
-          python validation\fifa_fc27_auto_install_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'FIFA FC 27 V2.2 source, APK patch, ABI, and private-storage simulation failed.' }
-          python validation\private_game_transfer_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'In-app private game transfer path/auth/protocol simulation failed.' }
-          python validation\dashboard_artwork_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
-          python validation\device_behavior_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'Phone UI / PUBG Saved cleanup simulation failed.' }
-          python validation\transfer_summary_today_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw "Today successful-copy summary simulation failed." }
-          python validation\break_window_copy_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw "Break Window media-copy simulation failed." }
-          python validation\wifi_receiver_transfer_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw "WiFi receiver stream / folder-reuse / no-overwrite simulation failed." }
-          python validation\wifi_receiver_apk_server_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw "WiFi receiver APK download server lifecycle simulation failed." }
-          python validation\wireless_pairing_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw "Wireless QR pairing protocol and device de-duplication simulation failed." }
-          python validation\iphone_transfer_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw "iPhone VLC multipart / nPlayer WebDAV transport simulation failed." }
-          python validation\android_transfer_background_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw "Android transfer background lifecycle simulation failed." }
-
-      - name: Validate app source imports
-        shell: pwsh
-        env:
-          QT_QPA_PLATFORM: offscreen
-          PYTHONUTF8: '1'
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          $required = @(
-            'app_qml.py',
-            'build_full.spec',
-            'games.json',
-            'qml\main.qml',
-            'qml\pages\BreakWindow.qml',
-            'engine\adb_engine.py',
-            'engine\red_dead_turnip_profile.py',
-            'engine\red_dead_pc_workspace.py',
-            'engine\red_dead_turnip_patcher.py',
-            'engine\red_dead_shizuku_install.py',
-            'engine\gta_iv_auto_install.py',
-            'validation\gta_iv_auto_install_simulation.py',
-            'scripts\build_kafianet_gta_iv_android.ps1',
-            'scripts\create_cn_playhub_update.ps1',
-            'scripts\apply_cn_playhub_update.ps1',
-            'android\kafianet-gta-iv\patches\kafianet-private-storage.patch',
-            'android\kafianet-gta-iv\README.md',
-            'android-helper\reddead-bootstrap\build.gradle',
-            'android-helper\reddead-bootstrap\src\main\AndroidManifest.xml',
-            'android-helper\reddead-bootstrap\src\main\java\com\kafianet\reddead\bootstrap\RedDeadTurnipAppComponentFactory.java',
-            'android-helper\reddead-bootstrap\src\main\cpp\red_dead_bridge.cpp',
-            'engine\transfer_engine.py',
-            'engine\path_manager.py',
-            'engine\game_config.py',
-            'engine\wireless_pairing.py',
-            'engine\iphone_transfer.py',
-            'engine\wifi_receiver_discovery.py',
-            'engine\wifi_receiver_transfer.py',
-            'wifi-receiver-android\settings.gradle',
-            'wifi-receiver-android\build.gradle',
-            'wifi-receiver-android\gradle.properties',
-            'wifi-receiver-android\app\src\main\AndroidManifest.xml',
-            'wifi-receiver-android\app\src\main\java\com\kafianet\wifireceiver\MainActivity.java',
-            'wifi-receiver-android\app\src\main\java\com\kafianet\wifireceiver\ReceiverService.java',
-            'engine\windows_elevated_drop.py',
-            'validation\iphone_transfer_simulation.py',
-            'validation\elevated_drop_simulation.py',
-            'android-helper\app\src\main\AndroidManifest.xml',
-            'android-helper\app\build.gradle',
-            'android-helper\app\src\main\java\com\kafianet\shizukubridge\MainActivity.java',
-            'android-helper\app\src\main\java\com\kafianet\shizukubridge\HomeActivity.java',
-            'android-helper\app\src\main\java\com\kafianet\shizukubridge\BridgeKeepAliveService.java',
-            'android-helper\app\src\main\java\com\kafianet\shizukubridge\EFootballActivity.java',
-            'android-helper\app\src\main\java\com\kafianet\shizukubridge\PubgOfflineFinalizeService.java',
-            'android-helper\app\src\main\java\com\kafianet\shizukubridge\TransferUserService.java',
-            'platform-tools\adb.exe',
-            'platform-tools\AdbWinApi.dll',
-            'platform-tools\AdbWinUsbApi.dll',
-            'platform-tools\fastboot.exe'
-          )
-          foreach ($file in $required) {
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-              throw "Required app file missing: $file"
-            }
-          }
-          foreach ($scriptPath in @('scripts\create_cn_playhub_update.ps1', 'scripts\apply_cn_playhub_update.ps1')) {
-            $parseErrors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $scriptPath), [ref]$null, [ref]$parseErrors)
-            if ($parseErrors.Count -gt 0) {
-              throw "PowerShell syntax validation failed for $scriptPath :: $($parseErrors[0].Message)"
-            }
-          }
-          Write-Host 'DIFFERENTIAL UPDATE POWERSHELL SYNTAX: PASS' -ForegroundColor Green
-
-          @'
-          import os, sys
-          from pathlib import Path
-          sys.path.insert(0, str(Path.cwd()))
-          import PySide6, psutil, qrcode
-          from engine.adb_engine import ADBEngine
-          from engine.red_dead_turnip_patcher import prepare_red_dead_turnip_install_set
-          from engine.gta_iv_auto_install import resolve_gta_iv_sources, run_gta_iv_private_install
-          from engine.red_dead_pc_workspace import pull_installed_red_dead_apks
-          from engine.wireless_pairing import build_adb_pairing_qr_payload, parse_adb_mdns_services
-          from engine.iphone_transfer import IPhoneTransferService
-          from engine.wifi_receiver_discovery import WifiReceiverDiscovery
-          from engine.wifi_receiver_transfer import upload_receiver_file
-          from engine.windows_elevated_drop import WindowsElevatedDropFilter, is_process_elevated
-          from engine.transfer_engine import TransferEngine
-          from engine.path_manager import PathManager
-          from engine.game_config import get_game, find_game_folder
-          print("Python:", sys.version)
-          print("PySide6:", PySide6.__version__)
-          print("psutil:", psutil.__version__)
-          print("qrcode:", getattr(qrcode, "__version__", "installed"))
-          print("zeroconf:", "installed")
-          print("Application module imports: OK")
-          '@ | Set-Content -LiteralPath "$env:RUNNER_TEMP\validate_app.py" -Encoding utf8
-
-          python "$env:RUNNER_TEMP\validate_app.py"
-          if ($LASTEXITCODE -ne 0) { throw 'Application source import validation failed.' }
 
       - name: Download official PUBG MOBILE FLASH icon
         shell: pwsh
