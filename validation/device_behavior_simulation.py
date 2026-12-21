@@ -118,7 +118,7 @@ assert "measureSavedContents(root, thresholdBytes, entries)" in SERVICE
 assert "Os.lstat(" in SERVICE and "S_ISLNK" in SERVICE
 assert '"/destination/clear-small-saved"' in ACTIVITY
 assert '"/destination/clear-small-saved"' in ADB
-assert "versionCode 22" in GRADLE and "versionName '1.8.0'" in GRADLE
-assert "versionCode='22' versionName='1.8.0'" in WORKFLOW
+assert "versionCode 23" in GRADLE and "versionName '1.8.1'" in GRADLE
+assert "versionCode='23' versionName='1.8.1'" in WORKFLOW
 assert "if installed_code >= 22:" in ADB
 print("DEVICE_UI_AND_SAVED_CLEANUP_SIMULATION: PASS")
