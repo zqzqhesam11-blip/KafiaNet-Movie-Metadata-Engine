@@ -1723,6 +1723,7 @@ class AppController(QObject):
             self._device_first_seen = imported_seen
             self._device_aliases = imported_aliases
             self._transfer_history = list(history_source)
+            self._migrate_transfer_history()
 
             settings_saved = self._save_settings()
             history_saved = self._save_transfer_history()
@@ -1733,11 +1734,6 @@ class AppController(QObject):
                 self._save_settings()
                 self._save_transfer_history()
                 raise OSError("تعذر حفظ كل البيانات المستوردة؛ تمت استعادة البيانات السابقة.")
-
-            self._migrate_transfer_history()
-            if not self._save_transfer_history():
-                self.messageChanged.emit("تم استيراد البيانات في الذاكرة لكن تعذر حفظ السجل المُحدّث.")
-                return False
             self.transferHistoryChanged.emit(list(reversed(self._transfer_history)))
             self.refreshADBDevices()
             self.messageChanged.emit(
