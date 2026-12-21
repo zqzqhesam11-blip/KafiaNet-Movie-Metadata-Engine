@@ -9,6 +9,11 @@ Item {
 
     property var games: []
     property string gameSignature: ""
+    property string searchText: ""
+    property bool cardHovered: false
+    property bool autoScrollEnabled: appController
+                                      ? appController.getDashboardAutoScrollEnabled()
+                                      : true
 
     function refreshGames() {
         if (!appController || !appController.getDashboardGames)
@@ -32,22 +37,83 @@ Item {
         }
     }
 
+    function filteredGames() {
+        var query = root.searchText.trim().toLocaleLowerCase()
+        if (!query)
+            return root.games
+        var result = []
+        for (var i = 0; i < root.games.length; ++i) {
+            var item = root.games[i]
+            if (String(item.name || "").toLocaleLowerCase().indexOf(query) !== -1)
+                result.push(item)
+        }
+        return result
+    }
+
+    function setCardHovered(hovered) {
+        if (hovered) {
+            root.cardHovered = true
+            autoScrollResumeTimer.stop()
+            autoScrollAnimation.stop()
+            scrollToTopAnimation.restart()
+        } else {
+            root.cardHovered = false
+            autoScrollResumeTimer.restart()
+        }
+    }
+
+    function syncAutoScrollSetting() {
+        if (!appController || !appController.getDashboardAutoScrollEnabled)
+            return
+        root.autoScrollEnabled = Boolean(appController.getDashboardAutoScrollEnabled())
+    }
+
     Rectangle {
         anchors.fill: parent
         color: "#070910"
     }
 
     Flickable {
+        id: dashboardFlickable
         anchors.fill: parent
         anchors.margins: 30
         contentWidth: width
         contentHeight: contentColumn.height + 30
         clip: true
+        boundsBehavior: Flickable.StopAtBounds
+
+        ScrollBar.vertical: ScrollBar {
+            policy: ScrollBar.AsNeeded
+        }
 
         Column {
             id: contentColumn
             width: parent.width
-            spacing: 22
+            spacing: 18
+
+            TextField {
+                id: gameSearchField
+                width: parent.width
+                height: 46
+                text: root.searchText
+                placeholderText: "ابحث عن لعبة..."
+                selectByMouse: true
+                color: "#F0F5FC"
+                placeholderTextColor: "#7F91A8"
+                leftPadding: 16
+                rightPadding: 16
+                font.pixelSize: 14
+                background: Rectangle {
+                    radius: 12
+                    color: "#101927"
+                    border.width: 1
+                    border.color: gameSearchField.activeFocus ? "#00D9FF" : "#29384B"
+                }
+                onTextChanged: {
+                    if (root.searchText !== text)
+                        root.searchText = text
+                }
+            }
 
             Grid {
                 id: grid
@@ -66,7 +132,7 @@ Item {
                 )
 
                 Repeater {
-                    model: root.games
+                    model: root.filteredGames()
                     delegate: GameCard {
                         width: grid.cardWidth
                         height: width * 310 / 245
@@ -75,7 +141,61 @@ Item {
                         gameColor: String(modelData.color || "#00D9FF")
                         sourcePath: String(modelData.sourcePath || "")
                         isCustom: Boolean(modelData.isCustom)
+                        onHoverChanged: root.setCardHovered(hovered)
                     }
+                }
+            }
+
+            Text {
+                width: parent.width
+                visible: root.filteredGames().length === 0
+                text: root.searchText.trim().length
+                      ? "لا توجد لعبة تطابق عبارة البحث."
+                      : "لا توجد ألعاب لعرضها في مصدر الألعاب الحالي."
+                color: "#8B9DB2"
+                font.pixelSize: 13
+                horizontalAlignment: Text.AlignHCenter
+            }
+        }
+
+        NumberAnimation {
+            id: autoScrollAnimation
+            target: dashboardFlickable
+            property: "contentY"
+            from: 0
+            to: Math.max(0, dashboardFlickable.contentHeight - dashboardFlickable.height)
+            duration: Math.max(
+                12000,
+                Math.round(
+                    Math.max(0, dashboardFlickable.contentHeight - dashboardFlickable.height)
+                    * 1000 / 22
+                )
+            )
+            loops: Animation.Infinite
+            easing.type: Easing.Linear
+            running: root.autoScrollEnabled
+                     && !root.cardHovered
+                     && root.searchText.trim().length === 0
+                     && dashboardFlickable.contentHeight > dashboardFlickable.height + 8
+        }
+
+        NumberAnimation {
+            id: scrollToTopAnimation
+            target: dashboardFlickable
+            property: "contentY"
+            to: 0
+            duration: 480
+            easing.type: Easing.OutCubic
+        }
+
+        Timer {
+            id: autoScrollResumeTimer
+            interval: 3000
+            repeat: false
+            onTriggered: {
+                if (root.autoScrollEnabled && !root.cardHovered
+                        && root.searchText.trim().length === 0) {
+                    autoScrollAnimation.restart()
                 }
             }
         }
@@ -88,5 +208,39 @@ Item {
         onTriggered: root.refreshGames()
     }
 
-    Component.onCompleted: root.refreshGames()
+    Connections {
+        target: appController
+        ignoreUnknownSignals: true
+        function onDashboardAutoScrollEnabledChanged(enabled) {
+            root.autoScrollEnabled = Boolean(enabled)
+            if (enabled && !root.cardHovered)
+                autoScrollResumeTimer.restart()
+            else
+                autoScrollAnimation.stop()
+        }
+    }
+
+    onAutoScrollEnabledChanged: {
+        if (!autoScrollEnabled)
+            autoScrollAnimation.stop()
+        else if (!cardHovered && searchText.trim().length === 0)
+            autoScrollResumeTimer.restart()
+    }
+
+    onSearchTextChanged: {
+        if (searchText.trim().length > 0) {
+            autoScrollResumeTimer.stop()
+            autoScrollAnimation.stop()
+            scrollToTopAnimation.restart()
+        } else if (autoScrollEnabled && !cardHovered) {
+            autoScrollResumeTimer.restart()
+        }
+    }
+
+    Component.onCompleted: {
+        root.syncAutoScrollSetting()
+        root.refreshGames()
+        if (root.autoScrollEnabled)
+            autoScrollResumeTimer.restart()
+    }
 }
