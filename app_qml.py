@@ -691,6 +691,7 @@ class AppController(QObject):
     _WINDOW_PASSWORD_DEFAULT_SALT_HEX = "5c1698fab0d3d99a4fd63f40427556c5"
     _WINDOW_PASSWORD_DEFAULT_HASH = "4604842565cfb13a9e2a70a7c2c6c053af2d08fb1c6d1d23f231c5b8544a28d5"
     _WINDOW_PASSWORD_ITERATIONS = 300000
+    _DATA_BACKUP_PASSWORD_SHA256 = "0153f8d2eea90d2e3f154782996f6367d08cc0d41e9f339e98f4fff50d922c1d"
 
     messageChanged = Signal(str)
     transferPercentChanged = Signal(int)
@@ -719,6 +720,7 @@ class AppController(QObject):
     transferSummaryChanged = Signal(dict)
     pubgSourceSizeChanged = Signal(str)
     selectedGameVersionChanged = Signal(str, str)
+    dashboardAutoScrollEnabledChanged = Signal(bool)
     breakMediaDropReceived = Signal(list)
     elevatedDropAvailableChanged = Signal(bool)
 
@@ -970,6 +972,7 @@ class AppController(QObject):
         self._pubg_source_size = "Saved"
         self._selected_game_versions = {}
         self._oem_compatibility_checks_enabled = False
+        self._dashboard_auto_scroll_enabled = True
         self._window_password_salt = bytes.fromhex(self._WINDOW_PASSWORD_DEFAULT_SALT_HEX)
         self._window_password_hash = self._WINDOW_PASSWORD_DEFAULT_HASH
         self._app_data_dir = (
@@ -1019,6 +1022,9 @@ class AppController(QObject):
                     }
                 self._oem_compatibility_checks_enabled = bool(
                     settings.get("oem_compatibility_checks_enabled", False)
+                )
+                self._dashboard_auto_scroll_enabled = bool(
+                    settings.get("dashboard_auto_scroll_enabled", True)
                 )
                 saved_password_salt = str(settings.get("window_password_salt") or "")
                 saved_password_hash = str(settings.get("window_password_hash") or "")
@@ -1145,6 +1151,7 @@ class AppController(QObject):
                 "pubg_source_size": self._pubg_source_size,
                 "selected_game_versions": self._selected_game_versions,
                 "oem_compatibility_checks_enabled": self._oem_compatibility_checks_enabled,
+                "dashboard_auto_scroll_enabled": self._dashboard_auto_scroll_enabled,
                 "window_password_salt": self._window_password_salt.hex(),
                 "window_password_hash": self._window_password_hash,
                 "device_first_seen": self._device_first_seen,
@@ -1170,9 +1177,11 @@ class AppController(QObject):
                 encoding="utf-8"
             )
             temporary.replace(self._history_file)
-        except OSError as exc:
+            return True
+        except (OSError, TypeError, ValueError) as exc:
             print("TRANSFER HISTORY SAVE WARNING:", exc)
             self.messageChanged.emit("تعذر حفظ سجل النقل على هذا الكمبيوتر.")
+            return False
 
     @Slot(result=str)
     def getPubgSourceSize(self):
@@ -1569,6 +1578,171 @@ class AppController(QObject):
             )
         return True
 
+    @Slot(result=bool)
+    def getDashboardAutoScrollEnabled(self):
+        return bool(self._dashboard_auto_scroll_enabled)
+
+    @Slot(bool, result=bool)
+    def setDashboardAutoScrollEnabled(self, enabled):
+        selected = bool(enabled)
+        if selected != self._dashboard_auto_scroll_enabled:
+            self._dashboard_auto_scroll_enabled = selected
+            if not self._save_settings():
+                return False
+            self.dashboardAutoScrollEnabledChanged.emit(selected)
+            self.messageChanged.emit(
+                "تم تفعيل التمرير التلقائي في مكتبة الألعاب."
+                if selected else "تم إيقاف التمرير التلقائي في مكتبة الألعاب."
+            )
+        return True
+
+    @staticmethod
+    def _data_backup_password_valid(password):
+        candidate = hashlib.sha256(
+            str(password or "").encode("utf-8")
+        ).hexdigest()
+        return hmac.compare_digest(
+            candidate, AppController._DATA_BACKUP_PASSWORD_SHA256
+        )
+
+    @Slot(str, result=bool)
+    def exportDeviceHistoryBackup(self, password):
+        if not self._data_backup_password_valid(password):
+            self.messageChanged.emit("كلمة مرور تصدير البيانات غير صحيحة.")
+            return False
+
+        try:
+            selected = QFileDialog.getSaveFileName(
+                None,
+                "تصدير قاعدة الأجهزة وسجل النقل",
+                str(Path.home() / "CNPlayHub_Device_History_Backup.json"),
+                "JSON Files (*.json)"
+            )
+            target = selected[0] if isinstance(selected, (tuple, list)) else selected
+            target = str(target or "").strip()
+            if not target:
+                return False
+
+            # The export is intentionally plain JSON. The password protects
+            # the import/export actions only; saved data is not encrypted.
+            payload = {
+                "format": "cn-playhub-device-history",
+                "schema_version": 1,
+                "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "devices": {
+                    "first_seen": self._device_first_seen,
+                    "aliases": self._device_aliases,
+                },
+                "transfer_history": self._transfer_history,
+            }
+            destination = Path(target).expanduser()
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            temporary = destination.with_name(destination.name + ".tmp")
+            temporary.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8"
+            )
+            temporary.replace(destination)
+            self.messageChanged.emit("تم تصدير قاعدة الأجهزة وسجل النقل بنجاح.")
+            return True
+        except (OSError, TypeError, ValueError) as exc:
+            print("DEVICE/HISTORY BACKUP EXPORT FAILED:", repr(exc))
+            self.messageChanged.emit("تعذر تصدير قاعدة الأجهزة والسجل: " + str(exc))
+            return False
+
+    @Slot(str, result=bool)
+    def importDeviceHistoryBackup(self, password):
+        if not self._data_backup_password_valid(password):
+            self.messageChanged.emit("كلمة مرور استيراد البيانات غير صحيحة.")
+            return False
+
+        try:
+            selected = QFileDialog.getOpenFileName(
+                None,
+                "استيراد قاعدة الأجهزة وسجل النقل",
+                str(Path.home()),
+                "JSON Files (*.json)"
+            )
+            source = selected[0] if isinstance(selected, (tuple, list)) else selected
+            source = str(source or "").strip()
+            if not source:
+                return False
+
+            source_path = Path(source).expanduser()
+            if not source_path.is_file() or source_path.stat().st_size > 64 * 1024 * 1024:
+                raise ValueError("ملف النسخة الاحتياطية غير موجود أو حجمه يتجاوز 64 MB.")
+
+            payload = json.loads(source_path.read_text(encoding="utf-8"))
+            if (
+                not isinstance(payload, dict)
+                or payload.get("format") != "cn-playhub-device-history"
+                or payload.get("schema_version") != 1
+            ):
+                raise ValueError("صيغة ملف النسخة الاحتياطية أو إصداره غير مدعوم.")
+
+            devices = payload.get("devices")
+            if not isinstance(devices, dict):
+                raise ValueError("قسم قاعدة الأجهزة غير صالح.")
+            first_seen_source = devices.get("first_seen") or {}
+            aliases_source = devices.get("aliases") or {}
+            history_source = payload.get("transfer_history")
+
+            if not isinstance(first_seen_source, dict) or len(first_seen_source) > 10000:
+                raise ValueError("بيانات تواريخ الأجهزة غير صالحة.")
+            if not isinstance(aliases_source, dict) or len(aliases_source) > 10000:
+                raise ValueError("أسماء الأجهزة المحفوظة غير صالحة.")
+            if not isinstance(history_source, list) or len(history_source) > 100000:
+                raise ValueError("سجل النقل غير صالح أو كبير جداً.")
+            if not all(isinstance(item, dict) for item in history_source):
+                raise ValueError("يحتوي سجل النقل على صفوف غير صالحة.")
+
+            imported_seen = {}
+            for serial, timestamp in first_seen_source.items():
+                key = str(serial).strip()
+                if (
+                    not key or len(key) > 256
+                    or isinstance(timestamp, bool)
+                    or not isinstance(timestamp, (int, float))
+                    or not 0 < float(timestamp) < 1000000000000
+                ):
+                    continue
+                imported_seen[key] = float(timestamp)
+
+            imported_aliases = {}
+            for identity, alias in aliases_source.items():
+                key = str(identity).strip()
+                value = str(alias).strip()
+                if key and len(key) <= 512 and value and len(value) <= 32:
+                    imported_aliases[key] = value
+
+            previous_seen = self._device_first_seen
+            previous_aliases = self._device_aliases
+            previous_history = self._transfer_history
+            self._device_first_seen = imported_seen
+            self._device_aliases = imported_aliases
+            self._transfer_history = list(history_source)
+
+            settings_saved = self._save_settings()
+            history_saved = self._save_transfer_history()
+            if not settings_saved or not history_saved:
+                self._device_first_seen = previous_seen
+                self._device_aliases = previous_aliases
+                self._transfer_history = previous_history
+                self._save_settings()
+                self._save_transfer_history()
+                raise OSError("تعذر حفظ كل البيانات المستوردة؛ تمت استعادة البيانات السابقة.")
+
+            self.transferHistoryChanged.emit(list(reversed(self._transfer_history)))
+            self.messageChanged.emit(
+                "تم استيراد قاعدة الأجهزة وسجل النقل بنجاح. "
+                "لم تتغير إعدادات الدخول أو بقية إعدادات التطبيق."
+            )
+            return True
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            print("DEVICE/HISTORY BACKUP IMPORT FAILED:", repr(exc))
+            self.messageChanged.emit("تعذر استيراد قاعدة الأجهزة والسجل: " + str(exc))
+            return False
+
     @Slot(str, result="QVariantMap")
     def inspectDeviceCompatibility(self, serial):
         if not self._oem_compatibility_checks_enabled:
@@ -1633,6 +1807,76 @@ class AppController(QObject):
             self.source_root,
             flash_source_root=build_usb_source_root(),
         )
+
+    @Slot(str, result=list)
+    def getDashboardGameChildren(self, source_path):
+        """List only immediate game subfolders that have an image beside them."""
+        try:
+            supplied = Path(str(source_path or "")).expanduser()
+            if supplied.is_symlink():
+                return []
+            root = Path(self.source_root).resolve(strict=True)
+            parent = supplied.resolve(strict=True)
+            parent.relative_to(root)
+            if parent == root or not parent.is_dir():
+                return []
+        except (OSError, RuntimeError, ValueError, TypeError):
+            return []
+
+        image_extensions = {".jpg", ".jpeg", ".png", ".webp"}
+        preferred_names = {
+            "folder.jpg": 0, "folder.jpeg": 1, "folder.png": 2,
+            "folder.webp": 3, "cover.jpg": 4, "cover.png": 5,
+            "poster.jpg": 6, "poster.png": 7,
+        }
+        palette = (
+            "#00D9FF", "#8A5CFF", "#00B894", "#FF9F1C",
+            "#F5C542", "#28A8F4", "#FF4D4D", "#9B59B6",
+        )
+        cards = []
+        try:
+            children = sorted(parent.iterdir(), key=lambda item: item.name.casefold())
+        except OSError:
+            return []
+
+        for child in children:
+            try:
+                if child.is_symlink() or not child.is_dir():
+                    continue
+                resolved_child = child.resolve(strict=True)
+                resolved_child.relative_to(parent)
+                image_files = [
+                    item for item in child.iterdir()
+                    if (
+                        not item.is_symlink()
+                        and item.is_file()
+                        and item.suffix.casefold() in image_extensions
+                    )
+                ]
+            except (OSError, RuntimeError, ValueError):
+                continue
+
+            if not image_files:
+                continue
+            image_files.sort(
+                key=lambda item: (
+                    preferred_names.get(item.name.casefold(), 100),
+                    item.name.casefold()
+                )
+            )
+            digest = hashlib.sha1(
+                child.name.encode("utf-8", errors="replace")
+            ).digest()
+            color_index = int.from_bytes(digest[:4], "big") % len(palette)
+            cards.append({
+                "name": child.name,
+                "sourcePath": str(resolved_child),
+                "imageSource": QUrl.fromLocalFile(str(image_files[0])).toString(),
+                "color": palette[color_index],
+                "isCustom": True,
+                "sourceExists": True,
+            })
+        return cards
 
     @Slot(str, result=bool)
     def openDashboardFolder(self, source_path):
