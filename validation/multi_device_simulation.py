@@ -3731,10 +3731,11 @@ def test_paths_and_ui():
     assert "Source file was truncated during transfer" in adb_source
     assert "KafiaNetTransfer" not in adb_source
     helper_gradle = Path("android-helper/app/build.gradle").read_text(encoding="utf-8")
+    efootball_engine_source = Path("engine/efootball_saf_engine.py").read_text(encoding="utf-8")
     assert "versionCode 23" in helper_gradle
     assert "versionName '1.8.1'" in helper_gradle
-    assert "install_helper_if_outdated()" in engine_source
-    assert "installed_code >= 23" in engine_source
+    assert "def install_helper_if_outdated(" in efootball_engine_source
+    assert "if installed_code >= 23:" in efootball_engine_source
     assert ".version(14)" in helper_activity_java
     assert "Shizuku.addBinderDeadListener(binderDead);" in helper_activity_java
     assert "private volatile boolean bindingService" in helper_activity_java
