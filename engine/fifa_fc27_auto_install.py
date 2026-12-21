@@ -17,13 +17,13 @@ import re
 import secrets
 import shutil
 import subprocess
-import tarfile
 import sys
 import tempfile
 import threading
 import time
 import urllib.request
 import zipfile
+import xml.etree.ElementTree as ET
 from typing import Any
 
 from engine.gta_iv_auto_install import (
@@ -31,6 +31,11 @@ from engine.gta_iv_auto_install import (
     _require_ok,
     _result_text,
     parse_df_available_bytes,
+)
+from engine.private_game_transfer import (
+    PrivateGameInsufficientStorageError,
+    PrivateGameTransferError,
+    PrivateGameTransferSession,
 )
 
 
@@ -61,6 +66,7 @@ FIFA_FC27_TEST_CERT_URL = (
 FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"
 FIFA_FC27_FINAL_DATA = FIFA_FC27_FINAL_ROOT + "/data"
 FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb"
+FIFA_FC27_RECEIVER_ROOT = "shared:AndUnpr"
 
 _APK_PACKAGE_RE = re.compile(
     r"package:\s+name='([^']+)'\s+versionCode='(\d+)'(?:\s+versionName='([^']*)')?",
@@ -568,6 +574,156 @@ def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
         )
 
 
+def _patch_fifa_fc27_receiver_manifest(decoded_dir: Path) -> None:
+    manifest_path = Path(decoded_dir) / "AndroidManifest.xml"
+    if not manifest_path.is_file():
+        raise FileNotFoundError("FIFA AndroidManifest.xml is missing after Apktool decode.")
+
+    android_ns = "http://schemas.android.com/apk/res/android"
+    ET.register_namespace("android", android_ns)
+    tree = ET.parse(manifest_path)
+    manifest = tree.getroot()
+    application = manifest.find("application")
+    if application is None:
+        raise ValueError("FIFA manifest has no application element.")
+
+    android_name = "{" + android_ns + "}name"
+    android_value = "{" + android_ns + "}value"
+    required_permissions = (
+        "android.permission.INTERNET",
+        "android.permission.WAKE_LOCK",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+    )
+    present_permissions = {
+        node.get(android_name, "") for node in manifest.findall("uses-permission")
+    }
+    for permission in required_permissions:
+        if permission not in present_permissions:
+            node = ET.Element("uses-permission")
+            node.set(android_name, permission)
+            manifest.insert(0, node)
+
+    application.set("{" + android_ns + "}requestLegacyExternalStorage", "true")
+    receiver_meta = next(
+        (
+            node for node in application.findall("meta-data")
+            if node.get(android_name) == "com.kafianet.privategame.ROOT"
+        ),
+        None,
+    )
+    if receiver_meta is None:
+        receiver_meta = ET.SubElement(application, "meta-data")
+        receiver_meta.set(android_name, "com.kafianet.privategame.ROOT")
+    receiver_meta.set(android_value, FIFA_FC27_RECEIVER_ROOT)
+
+    activity_name = "com.kafianet.privategame.PrivateGameControlActivity"
+    activity = next(
+        (node for node in application.findall("activity") if node.get(android_name) == activity_name),
+        None,
+    )
+    if activity is None:
+        activity = ET.SubElement(application, "activity")
+        activity.set(android_name, activity_name)
+    activity.set("{" + android_ns + "}exported", "true")
+    activity.set("{" + android_ns + "}permission", "android.permission.DUMP")
+    activity.set("{" + android_ns + "}excludeFromRecents", "true")
+    activity.set("{" + android_ns + "}noHistory", "true")
+    activity.set("{" + android_ns + "}theme", "@android:style/Theme.Translucent.NoTitleBar")
+
+    service_name = "com.kafianet.privategame.PrivateGameReceiverService"
+    service = next(
+        (node for node in application.findall("service") if node.get(android_name) == service_name),
+        None,
+    )
+    if service is None:
+        service = ET.SubElement(application, "service")
+        service.set(android_name, service_name)
+    service.set("{" + android_ns + "}exported", "false")
+    service.set("{" + android_ns + "}stopWithTask", "false")
+    service.set("{" + android_ns + "}foregroundServiceType", "dataSync")
+    tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+
+
+def _fifa_fc27_receiver_manifest_is_patched(decoded_dir: Path) -> bool:
+    try:
+        manifest_path = Path(decoded_dir) / "AndroidManifest.xml"
+        root = ET.parse(manifest_path).getroot()
+        app = root.find("application")
+        if app is None:
+            return False
+        android_ns = "{" + "http://schemas.android.com/apk/res/android" + "}"
+        meta = next(
+            (
+                node for node in app.findall("meta-data")
+                if node.get(android_ns + "name") == "com.kafianet.privategame.ROOT"
+            ),
+            None,
+        )
+        if meta is None or meta.get(android_ns + "value") != FIFA_FC27_RECEIVER_ROOT:
+            return False
+        activities = {
+            node.get(android_ns + "name", "") for node in app.findall("activity")
+        }
+        services = {
+            node.get(android_ns + "name", "") for node in app.findall("service")
+        }
+        permissions = {
+            node.get(android_ns + "name", "") for node in root.findall("uses-permission")
+        }
+        return (
+            "com.kafianet.privategame.PrivateGameControlActivity" in activities
+            and "com.kafianet.privategame.PrivateGameReceiverService" in services
+            and "android.permission.WRITE_EXTERNAL_STORAGE" in permissions
+        )
+    except (OSError, ET.ParseError, ValueError):
+        return False
+
+
+def _find_fifa_fc27_receiver_dex() -> tuple[Path, bytes]:
+    module_root = Path(__file__).resolve().parent.parent
+    executable_dir = Path(sys.executable).resolve().parent
+    candidates = (
+        module_root / "android_support" / "private_game_receiver" / "classes.dex",
+        module_root / "build" / "android_support" / "private_game_receiver" / "classes.dex",
+        executable_dir / "_internal" / "android_support" / "private_game_receiver" / "classes.dex",
+        executable_dir / "android_support" / "private_game_receiver" / "classes.dex",
+    )
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        payload = candidate.read_bytes()
+        if (
+            len(payload) >= 4096
+            and payload.startswith(b"dex\\n")
+            and b"PrivateGameReceiverService" in payload
+            and b"PrivateGameControlActivity" in payload
+        ):
+            return candidate, payload
+        raise ValueError("ملف مستقبل نقل FIFA المدمج غير صالح: " + str(candidate))
+    raise FileNotFoundError("ملف مستقبل النقل classes.dex غير موجود داخل حزمة CN PlayHub.")
+
+
+def _next_fifa_receiver_dex_name(existing_names: set[str]) -> str:
+    for index in range(3, 100):
+        candidate = "classes" + str(index) + ".dex"
+        if candidate not in existing_names:
+            return candidate
+    raise ValueError("لا توجد خانة DEX متاحة لإضافة مستقبل نقل FIFA.")
+
+
+def _apk_has_fifa_receiver_dex(archive: zipfile.ZipFile) -> bool:
+    for name in archive.namelist():
+        if not re.fullmatch(r"classes[3-9][0-9]*\\.dex", name):
+            continue
+        payload = archive.read(name)
+        if b"PrivateGameReceiverService" in payload and b"PrivateGameControlActivity" in payload:
+            return True
+    return False
+
+
 def _is_dex_root_patched(
     apk_path: Path,
     tools: FifaFc27SdkTools,
@@ -577,6 +733,8 @@ def _is_dex_root_patched(
         with zipfile.ZipFile(apk_path, "r") as archive:
             names = set(archive.namelist())
             if "classes.dex" not in names or "classes2.dex" not in names:
+                return False
+            if not _apk_has_fifa_receiver_dex(archive):
                 return False
         with tempfile.TemporaryDirectory(
             prefix="cnplayhub_fc27_verify_"
@@ -597,7 +755,10 @@ def _is_dex_root_patched(
                 ],
                 timeout=600,
             )
-            return _fifa_fc27_smali_is_patched(decoded_dir)
+            return (
+                _fifa_fc27_smali_is_patched(decoded_dir)
+                and _fifa_fc27_receiver_manifest_is_patched(decoded_dir)
+            )
     except Exception:
         return False
 
@@ -909,7 +1070,7 @@ def patch_fifa_fc27_apk(
     *,
     tools: FifaFc27SdkTools | None = None,
 ) -> Path:
-    """Build a signed FIFA APK with only the AndUnpr .nomedia guard patched."""
+    """Build a signed FIFA APK with the AndUnpr batch receiver embedded."""
     source = Path(source_apk).expanduser().resolve(strict=True)
     if not source.is_file():
         raise FileNotFoundError("ملف APK FIFA الأصلي غير موجود: " + str(source))
@@ -920,7 +1081,7 @@ def patch_fifa_fc27_apk(
     )
     output_dir = local_app_data / "CNPlayHub" / "FC27"
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_apk = output_dir / ("FC_27_MOBILE_NOMEDIA_ONLY_" + source_digest[:12] + ".apk")
+    output_apk = output_dir / ("FC_27_MOBILE_ANDUNPR_BATCH_" + source_digest[:12] + ".apk")
 
     # If the selected source is already the exact AndUnpr/.nomedia-patched
     # build, return it unchanged instead of decoding and patching it again.
@@ -941,6 +1102,7 @@ def patch_fifa_fc27_apk(
         except Exception:
             pass
 
+    receiver_dex_path, receiver_dex_bytes = _find_fifa_fc27_receiver_dex()
     private_key, certificate = _ensure_aosp_test_key(tools)
     environment = _tool_environment(tools)
     java = Path(tools.java_home) / "bin" / "java.exe"
@@ -966,6 +1128,7 @@ def patch_fifa_fc27_apk(
             timeout=600,
         )
         _patch_fifa_fc27_smali(decoded_dir)
+        _patch_fifa_fc27_receiver_manifest(decoded_dir)
 
         _run_checked_tool(
             tools, str(java),
@@ -982,6 +1145,7 @@ def patch_fifa_fc27_apk(
                     raise ValueError("APK FIFA أعاد أسماء ZIP مكررة بعد فك وإعادة البناء.")
                 if "classes.dex" not in names or "classes2.dex" not in names:
                     raise ValueError("APK FIFA المعاد بناؤه فقد أحد ملفات DEX الأصلية.")
+                receiver_dex_name = _next_fifa_receiver_dex_name(set(names))
                 with zipfile.ZipFile(unsigned_apk, "w") as rebuilt:
                     rebuilt.comment = archive.comment
                     for info in archive.infolist():
@@ -995,6 +1159,7 @@ def patch_fifa_fc27_apk(
                         ):
                             continue
                         rebuilt.writestr(info, archive.read(info.filename))
+                    rebuilt.writestr(receiver_dex_name, receiver_dex_bytes)
         except zipfile.BadZipFile as exc:
             raise ValueError("APK FIFA المعاد بناؤه ليس أرشيف ZIP صالحًا.") from exc
 
@@ -1290,380 +1455,82 @@ def _ensure_fifa_apk_installed(
 
 
 
-@dataclass(frozen=True)
-class FifaFc27TransferEntry:
-    source: Path
-    archive_path: str
-    size: int
-    mode: int
-    mtime: int
-    is_directory: bool = False
-
-
-def _build_fifa_fc27_transfer_manifest(
-    sources: FifaFc27Sources,
-) -> tuple[list[FifaFc27TransferEntry], int, int]:
-    """Read names and stat metadata only; never open file contents."""
-    source_root = Path(sources.source_root).resolve(strict=True)
-    roots = (
-        (Path(sources.data1.path), "data/" + FIFA_FC27_DATA1_NAME),
-        (Path(sources.data2.path), "data/" + FIFA_FC27_DATA2_NAME),
-        (Path(sources.obb.path), "obb/" + FIFA_FC27_OBB_NAME),
-    )
-    entries: list[FifaFc27TransferEntry] = []
-    total_files = 0
-    total_bytes = 0
-
-    def raise_walk_error(error: OSError) -> None:
-        raise error
-
-    for raw_root, archive_root in roots:
-        if raw_root.is_symlink():
-            raise ValueError("مصدر FIFA لا يقبل رابطًا رمزيًا: " + str(raw_root))
-        root = raw_root.resolve(strict=True)
-        try:
-            root.relative_to(source_root)
-        except ValueError as exc:
-            raise ValueError("مجلد FIFA خرج من جذر المصدر المسموح.") from exc
-        if not root.is_dir() or root.is_symlink():
-            raise ValueError("مصدر FIFA ليس مجلدًا عاديًا: " + str(root))
-
-        root_stat = root.stat()
-        entries.append(FifaFc27TransferEntry(
-            source=root, archive_path=archive_root, size=0,
-            mode=int(root_stat.st_mode) & 0o777,
-            mtime=int(root_stat.st_mtime), is_directory=True,
-        ))
-
-        for current, directory_names, file_names in os.walk(
-            root, topdown=True, followlinks=False, onerror=raise_walk_error
-        ):
-            current_path = Path(current)
-            directory_names.sort(key=str.casefold)
-            file_names.sort(key=str.casefold)
-
-            for name in directory_names:
-                directory = current_path / name
-                item_stat = directory.lstat()
-                if directory.is_symlink() or not stat.S_ISDIR(item_stat.st_mode):
-                    raise ValueError("مصدر FIFA يحتوي رابطًا أو مجلدًا غير عادي: " + str(directory))
-                relative = directory.relative_to(root).as_posix()
-                entries.append(FifaFc27TransferEntry(
-                    source=directory, archive_path=archive_root + "/" + relative,
-                    size=0, mode=int(item_stat.st_mode) & 0o777,
-                    mtime=int(item_stat.st_mtime), is_directory=True,
-                ))
-
-            for name in file_names:
-                item = current_path / name
-                item_stat = item.lstat()
-                if item.is_symlink() or not stat.S_ISREG(item_stat.st_mode):
-                    raise ValueError("مصدر FIFA يحتوي رابطًا أو ملفًا غير عادي: " + str(item))
-                relative = item.relative_to(root).as_posix()
-                size = int(item_stat.st_size)
-                entries.append(FifaFc27TransferEntry(
-                    source=item, archive_path=archive_root + "/" + relative,
-                    size=size, mode=int(item_stat.st_mode) & 0o777,
-                    mtime=int(item_stat.st_mtime), is_directory=False,
-                ))
-                total_files += 1
-                total_bytes += size
-
-    entries.sort(key=lambda entry: entry.archive_path.casefold())
-    if total_files <= 0 or total_bytes <= 0:
-        raise ValueError("مجلدات FIFA لا تحتوي بيانات قابلة للإرسال.")
-    return entries, total_files, total_bytes
-
-
-class _FifaFc27CountingReader:
-    def __init__(self, source, on_read, cancel_check):
-        self.source = source
-        self.on_read = on_read
-        self.cancel_check = cancel_check
-        self.bytes_read = 0
-
-    def read(self, size: int = -1) -> bytes:
-        if self.cancel_check():
-            raise RuntimeError("تم إلغاء إرسال FIFA.")
-        block = self.source.read(size)
-        if block:
-            self.bytes_read += len(block)
-            self.on_read(len(block))
-        return block
-
-
-def _write_fifa_fc27_tar_stream(
-    output_stream,
-    entries: list[FifaFc27TransferEntry],
-    *,
-    total_bytes: int,
-    total_files: int,
-    progress_callback=None,
-    cancel_check=None,
-) -> int:
-    """Write file contents only during the live TAR stream."""
-    should_cancel = cancel_check or (lambda: False)
-    sent_bytes = 0
-    file_index = 0
-    last_file_name = ""
-
-    archive = tarfile.open(
-        fileobj=output_stream, mode="w|", format=tarfile.PAX_FORMAT,
-        bufsize=4 * 1024 * 1024,
-    )
-    archive.copybufsize = 4 * 1024 * 1024
-
-    def set_metadata(info: tarfile.TarInfo, entry: FifaFc27TransferEntry) -> None:
-        info.mode = (entry.mode & 0o777) or (0o755 if entry.is_directory else 0o644)
-        info.mtime = max(0, int(entry.mtime))
-        info.uid = 0
-        info.gid = 0
-        info.uname = ""
-        info.gname = ""
-
-    try:
-        for entry in entries:
-            if should_cancel():
-                raise RuntimeError("تم إلغاء إرسال FIFA.")
-            info = tarfile.TarInfo(entry.archive_path)
-            set_metadata(info, entry)
-            if entry.is_directory:
-                info.name = entry.archive_path.rstrip("/") + "/"
-                info.type = tarfile.DIRTYPE
-                info.size = 0
-                archive.addfile(info)
-                continue
-
-            file_index += 1
-            last_file_name = entry.archive_path
-
-            def count_bytes(amount: int) -> None:
-                nonlocal sent_bytes
-                sent_bytes += int(amount)
-                if progress_callback is not None:
-                    progress_callback(
-                        sent_bytes, int(total_bytes), file_index,
-                        int(total_files), entry.archive_path,
-                    )
-
-            info.type = tarfile.REGTYPE
-            info.size = int(entry.size)
-            with entry.source.open("rb", buffering=4 * 1024 * 1024) as source_file:
-                reader = _FifaFc27CountingReader(source_file, count_bytes, should_cancel)
-                archive.addfile(info, reader)
-            if reader.bytes_read != entry.size:
-                raise RuntimeError("تغير حجم ملف FIFA أثناء الإرسال: " + entry.archive_path)
-    finally:
-        archive.close()
-
-    if sent_bytes != int(total_bytes) or file_index != int(total_files):
-        raise RuntimeError(
-            "حجم أو عدد ملفات FIFA لا يطابق الفهرس: {0}/{1} بايت، {2}/{3} ملف.".format(
-                sent_bytes, int(total_bytes), file_index, int(total_files)
-            )
-        )
-    if progress_callback is not None:
-        progress_callback(sent_bytes, int(total_bytes), file_index, int(total_files), last_file_name, True)
-    return sent_bytes
-
-
 def _stream_fifa_fc27_to_andunpr(
     adb: _SafeGtaIvAdb,
     engine: Any,
     sources: FifaFc27Sources,
 ) -> None:
-    """Stream DATA 1, DATA 2 and OBB to AndUnpr with metadata-only progress indexing."""
     engine.progressChanged.emit(3, "--", "--")
-    engine.statusChanged.emit(
-        "قراءة أسماء الملفات وأحجامها فقط لعرض تقدم الملفات؛ لا يُفتح محتوى الملفات قبل الإرسال."
+    engine.statusChanged.emit("FIFA إلى AndUnpr")
+    transfer = PrivateGameTransferSession(
+        engine=engine,
+        adb=adb,
+        device=str(adb.device),
+        package_id=FIFA_FC27_PACKAGE,
+        private_root="AndUnpr",
+        shared_root=FIFA_FC27_FINAL_ROOT,
     )
-    entries, total_files, total_bytes = _build_fifa_fc27_transfer_manifest(sources)
-    last_progress_at = 0.0
-    last_percent = 3
-
-    def report_progress(done_bytes, expected_bytes, file_index, file_count, name, force=False):
-        nonlocal last_progress_at, last_percent
-        now = time.monotonic()
-        if not force and now - last_progress_at < 0.2:
-            return
-        ratio = 0.0 if expected_bytes <= 0 else min(1.0, max(0.0, done_bytes / expected_bytes))
-        percent = min(99, max(last_percent, 3 + int(ratio * 96)))
-        last_percent = percent
-        engine.progressChanged.emit(percent, "--", "--")
-        engine.statusChanged.emit(
-            "FIFA إلى AndUnpr: ملف {0}/{1} | {2}".format(file_index, file_count, name)
-        )
-        last_progress_at = now
-
-    command = adb._command([
-        "shell", "-T", "toybox", "tar", "-xof", "-", "-C", FIFA_FC27_FINAL_ROOT
-    ])
-
-    process = None
-    reader = None
-    monitor = None
-    monitor_stop = threading.Event()
-    monitor_state = {"cancelled": False, "timed_out": False}
-    captured = bytearray()
-    max_output_bytes = 256 * 1024
-    process_lock = getattr(engine, "_process_lock", None)
-    started_at = time.monotonic()
-
-    def collect_output() -> None:
-        stream = process.stdout if process is not None else None
-        if stream is None:
-            return
-        while True:
-            chunk = stream.read1(64 * 1024)
-            if not chunk:
-                break
-            captured.extend(chunk)
-            if len(captured) > max_output_bytes:
-                del captured[:len(captured) - max_output_bytes]
-
-    def watch_process() -> None:
-        deadline = started_at + 4 * 60 * 60
-        while not monitor_stop.wait(0.2):
-            if process is None or process.poll() is not None:
-                return
-            if engine._cancel_event.is_set():
-                monitor_state["cancelled"] = True
-                try:
-                    process.terminate()
-                except OSError:
-                    pass
-                return
-            if time.monotonic() >= deadline:
-                monitor_state["timed_out"] = True
-                try:
-                    process.kill()
-                except OSError:
-                    pass
-                return
-
     try:
-        process = subprocess.Popen(
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            bufsize=4 * 1024 * 1024,
-            creationflags=adb._creation_flags(),
-            close_fds=True,
-            shell=False,
-        )
-        if process_lock is not None:
-            with process_lock:
-                engine._current_process = process
-        reader = threading.Thread(
-            target=collect_output,
-            name="KafiaNetFifaTarAdbOutput",
-            daemon=True,
-        )
-        reader.start()
-        monitor = threading.Thread(
-            target=watch_process,
-            name="KafiaNetFifaTarAdbMonitor",
-            daemon=True,
-        )
-        monitor.start()
-
-        if process.stdin is None:
-            raise RuntimeError("تعذر فتح قناة ADB لإرسال تدفق FIFA.")
-        _write_fifa_fc27_tar_stream(
-            process.stdin,
-            entries,
-            total_bytes=total_bytes,
-            total_files=total_files,
-            progress_callback=report_progress,
-            cancel_check=lambda: bool(engine._cancel_event.is_set()),
-        )
-        process.stdin.flush()
-        process.stdin.close()
-
-        try:
-            return_code = process.wait(timeout=4 * 60 * 60)
-        except subprocess.TimeoutExpired as exc:
-            process.kill()
-            process.wait(timeout=30)
-            raise RuntimeError("انتهت مهلة إنهاء استقبال تدفق FIFA على الهاتف.") from exc
-        finally:
-            monitor_stop.set()
-            if monitor is not None:
-                monitor.join(timeout=2)
-
-        if monitor_state["timed_out"]:
-            raise RuntimeError("انتهت مهلة إرسال تدفق FIFA إلى الهاتف.")
-        if monitor_state["cancelled"] or engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء إرسال FIFA.")
-
-        if reader is not None:
-            reader.join(timeout=15)
-        if reader is not None and reader.is_alive() and process.stdout is not None:
-            process.stdout.close()
-            reader.join(timeout=2)
-
-        output = captured.decode("utf-8", errors="replace").strip()
-        if return_code != 0:
-            lowered = output.casefold()
-            if "no space left on device" in lowered or "enospc" in lowered:
-                raise RuntimeError("لا توجد مساحة كافية في AndUnpr لاستقبال ملفات FIFA.")
-            raise RuntimeError(
-                "فشل استخراج تدفق FIFA مباشرة داخل AndUnpr: "
-                + (output or "ADB TAR exit code {0}".format(return_code))
+        health = transfer.start()
+        actual_root = str(health.get("root") or "").replace("\\", "/")
+        if actual_root != FIFA_FC27_FINAL_ROOT:
+            raise PrivateGameTransferError(
+                "مستقبل FIFA أكد وجهة غير صحيحة: " + actual_root
             )
 
-        engine.progressChanged.emit(100, "--", "--")
-        engine.statusChanged.emit(
-            "اكتمل إرسال FIFA مباشرة إلى " + FIFA_FC27_FINAL_ROOT
-            + " دون قراءة مسبقة لمحتوى الملفات أو استخدام ملفات وسيطة."
+        last_progress_at = 0.0
+        last_percent = 3
+
+        def report_progress(done_bytes, total_bytes, file_index, file_count, file_name):
+            nonlocal last_progress_at, last_percent
+            now = time.monotonic()
+            if now - last_progress_at < 0.15 and file_index < file_count:
+                return
+            ratio = 0.0 if total_bytes <= 0 else min(1.0, max(0.0, done_bytes / total_bytes))
+            percent = min(99, max(last_percent, 3 + int(ratio * 96)))
+            last_percent = percent
+            engine.progressChanged.emit(percent, "--", "--")
+            engine.statusChanged.emit(
+                "FIFA: {0}/{1} | {2}".format(file_index, file_count, file_name)
+            )
+            last_progress_at = now
+
+        transfer.upload_trees(
+            [
+                (sources.data1.path, "data/" + FIFA_FC27_DATA1_NAME),
+                (sources.data2.path, "data/" + FIFA_FC27_DATA2_NAME),
+                (sources.obb.path, "obb/" + FIFA_FC27_OBB_NAME),
+            ],
+            progress_callback=report_progress,
+            transfer_id="fifa-" + secrets.token_hex(12),
         )
-    except Exception as exc:
-        monitor_stop.set()
-        if monitor is not None:
-            monitor.join(timeout=2)
-        if process is not None and process.poll() is None:
-            try:
-                process.terminate()
-                process.wait(timeout=5)
-            except Exception:
-                try:
-                    process.kill()
-                    process.wait(timeout=10)
-                except Exception:
-                    pass
-        if reader is not None:
-            reader.join(timeout=15)
-        output = captured.decode("utf-8", errors="replace").strip()
-        lowered = output.casefold()
-        if monitor_state["timed_out"]:
-            raise RuntimeError("انتهت مهلة إرسال تدفق FIFA إلى الهاتف.") from exc
-        if engine._cancel_event.is_set() or monitor_state["cancelled"]:
-            raise RuntimeError("تم إلغاء إرسال FIFA.") from exc
-        if "no space left on device" in lowered or "enospc" in lowered:
-            raise RuntimeError("لا توجد مساحة كافية في AndUnpr لاستقبال ملفات FIFA.") from exc
-        if output:
-            raise RuntimeError("فشل استخراج تدفق FIFA مباشرة داخل AndUnpr: " + output) from exc
-        raise
+        engine.progressChanged.emit(100, "--", "--")
+        engine.statusChanged.emit("اكتمل نقل FIFA إلى " + FIFA_FC27_FINAL_ROOT)
+    except PrivateGameInsufficientStorageError as exc:
+        raise RuntimeError("مساحة AndUnpr غير كافية لاستقبال ملفات FIFA: " + str(exc)) from exc
     finally:
-        monitor_stop.set()
-        if monitor is not None:
-            monitor.join(timeout=2)
-        if process is not None:
-            if process.stdin is not None and not process.stdin.closed:
-                try:
-                    process.stdin.close()
-                except OSError:
-                    pass
-            if process.stdout is not None and not process.stdout.closed:
-                try:
-                    process.stdout.close()
-                except OSError:
-                    pass
-            if process_lock is not None:
-                with process_lock:
-                    if getattr(engine, "_current_process", None) is process:
-                        engine._current_process = None
+        transfer.close()
+
+
+def _grant_fifa_andunpr_permissions(adb: _SafeGtaIvAdb) -> None:
+    permissions = (
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+    )
+    for permission in permissions:
+        result = adb.run(
+            ["shell", "pm", "grant", FIFA_FC27_PACKAGE, permission],
+            timeout=30,
+        )
+        _require_ok(result, "تعذر منح صلاحية الوصول إلى AndUnpr: " + permission)
+
+    status = adb.run(["shell", "dumpsys", "package", FIFA_FC27_PACKAGE], timeout=30)
+    output = _result_text(status)
+    if status.returncode != 0:
+        raise RuntimeError("تعذر التحقق من صلاحيات تخزين FIFA.")
+    for permission in permissions:
+        if not re.search(re.escape(permission) + r":\\s*granted=true", output, re.IGNORECASE):
+            raise RuntimeError("صلاحية FIFA غير مفعّلة للوصول إلى AndUnpr: " + permission)
 
 
 def run_fifa_fc27_private_install(
@@ -1695,24 +1562,21 @@ def run_fifa_fc27_private_install(
         ):
             raise RuntimeError("تغيرت مسارات مصدر FIFA بعد اختيارها؛ أوقفنا النقل.")
 
-        engine.statusChanged.emit(
-            "جاري تجهيز APK FIFA؛ ستُنقل DATA 1 وDATA 2 وOBB معًا في تدفق واحد إلى AndUnpr."
-        )
+        engine.statusChanged.emit("جاري تجهيز FIFA")
         tools = _find_android_sdk_tools()
         patched_apk = patch_fifa_fc27_apk(sources.apk_path, tools=tools)
 
         profile = _read_fifa_device_profile(adb, current_sources, patched_apk)
         engine.statusChanged.emit(
             "توافق FIFA: " + profile.model
-            + f" / Android API {profile.android_api} / armeabi-v7a. "
-            "سيبدأ تدفق واحد دون Sync أو فحص محتوى أو فحص مساحة مسبق؛ "
-            "سيُجهز مرسل الملفات قائمة المسارات والأحجام لحساب التقدم."
+            + f" / Android API {profile.android_api} / armeabi-v7a."
         )
 
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت FIFA قبل تحديث APK.")
 
         _ensure_fifa_apk_installed(adb, engine, patched_apk, tools)
+        _grant_fifa_andunpr_permissions(adb)
         _require_ok(
             adb.run(["shell", "am", "force-stop", FIFA_FC27_PACKAGE], timeout=30),
             "تعذر إيقاف FIFA قبل استعادة ملفات DATA وOBB",
@@ -1720,8 +1584,6 @@ def run_fifa_fc27_private_install(
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء FIFA بعد تحديث APK وقبل نقل الملفات.")
 
-        # Create the final folders in place. No .CNPlayHubInstall staging
-        # directory, no promotion, and no --sync pass.
         _require_ok(
             adb.run(
                 ["shell", "mkdir", "-p", FIFA_FC27_FINAL_DATA, FIFA_FC27_FINAL_OBB],
@@ -1734,11 +1596,9 @@ def run_fifa_fc27_private_install(
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تدفق FIFA إلى AndUnpr.")
 
-        # A successful TAR process exit is the completion signal. Do not run find/du,
-        # remote tree summaries, file checksums, or a second promotion pass.
         success = True
         message = (
-            "اكتمل إرسال FIFA في تدفق TAR واحد مباشرة إلى "
+            "اكتمل إرسال FIFA عبر دفعة واحدة مباشرة إلى "
             + FIFA_FC27_FINAL_ROOT
             + "؛ دون مجلد استقبال مؤقت أو Sync أو نقل منفصل لكل ملف."
         )
