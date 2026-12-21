@@ -53,6 +53,13 @@ class TransferSyncSimulation(unittest.TestCase):
         )
         self.assertEqual(command[3:5], ["push", "--sync"])
 
+    def test_adb_reconnect_retry_preserves_the_selected_sync_mode(self):
+        worker_source = inspect.getsource(ADBEngine._push_thread)
+        self.assertIn(
+            "                    True,\n                    sync_enabled,\n",
+            worker_source,
+        )
+
     def test_efootball_saf_implements_sync_preflight(self):
         engine_source = (
             ROOT / "engine" / "efootball_saf_engine.py"
