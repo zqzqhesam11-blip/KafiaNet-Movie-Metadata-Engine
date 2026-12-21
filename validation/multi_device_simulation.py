@@ -3446,8 +3446,10 @@ def test_paths_and_ui():
     push_start = adb_source.index("def _push_thread(")
     push_end = adb_source.index("def push(", push_start)
     push_source = adb_source[push_start:push_end]
-    # Bulk copies use --sync; only a detected incomplete file is forced through a normal push.
-    assert "self._synced_push_command(" in push_source
+    # The common selector uses fast overwrite by default and --sync only per phone opt-in.
+    assert "command = self._push_command(" in push_source
+    assert "sync_enabled=sync_enabled" in push_source
+    assert "def _push_command(adb, device, sources, destination, *, sync_enabled=False):" in adb_source
     assert '"push", "--sync"' in adb_source
     assert "ADB RESUMING INTERRUPTED FILE:" in adb_source
     assert "ADB RESUME CHECKPOINT:" in adb_source
