@@ -11,6 +11,7 @@ Item {
     property string gameSignature: ""
     property string searchText: ""
     property bool cardHovered: false
+    property bool autoScrollArmed: false
     property bool autoScrollEnabled: appController
                                       ? appController.getDashboardAutoScrollEnabled()
                                       : true
@@ -53,6 +54,7 @@ Item {
     function setCardHovered(hovered) {
         if (hovered) {
             root.cardHovered = true
+            root.autoScrollArmed = false
             autoScrollResumeTimer.stop()
             autoScrollAnimation.stop()
             scrollToTopAnimation.restart()
@@ -174,6 +176,7 @@ Item {
             loops: Animation.Infinite
             easing.type: Easing.Linear
             running: root.autoScrollEnabled
+                     && root.autoScrollArmed
                      && !root.cardHovered
                      && root.searchText.trim().length === 0
                      && dashboardFlickable.contentHeight > dashboardFlickable.height + 8
@@ -195,7 +198,7 @@ Item {
             onTriggered: {
                 if (root.autoScrollEnabled && !root.cardHovered
                         && root.searchText.trim().length === 0) {
-                    autoScrollAnimation.restart()
+                    root.autoScrollArmed = true
                 }
             }
         }
@@ -213,22 +216,23 @@ Item {
         ignoreUnknownSignals: true
         function onDashboardAutoScrollEnabledChanged(enabled) {
             root.autoScrollEnabled = Boolean(enabled)
+            root.autoScrollArmed = false
+            autoScrollAnimation.stop()
             if (enabled && !root.cardHovered)
                 autoScrollResumeTimer.restart()
-            else
-                autoScrollAnimation.stop()
         }
     }
 
     onAutoScrollEnabledChanged: {
-        if (!autoScrollEnabled)
-            autoScrollAnimation.stop()
-        else if (!cardHovered && searchText.trim().length === 0)
+        autoScrollArmed = false
+        autoScrollAnimation.stop()
+        if (autoScrollEnabled && !cardHovered && searchText.trim().length === 0)
             autoScrollResumeTimer.restart()
     }
 
     onSearchTextChanged: {
         if (searchText.trim().length > 0) {
+            autoScrollArmed = false
             autoScrollResumeTimer.stop()
             autoScrollAnimation.stop()
             scrollToTopAnimation.restart()
