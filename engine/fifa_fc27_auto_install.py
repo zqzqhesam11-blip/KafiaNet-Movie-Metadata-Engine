@@ -58,11 +58,8 @@ FIFA_FC27_TEST_CERT_URL = (
 )
 
 FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"
-FIFA_FC27_STAGE_PARENT = "/storage/emulated/0/.CNPlayHubInstall/FIFA27"
-FIFA_FC27_STAGE_ROOT = FIFA_FC27_STAGE_PARENT + "/AndUnpr"
-FIFA_FC27_FINAL_DATA1 = FIFA_FC27_FINAL_ROOT + "/data/" + FIFA_FC27_DATA1_NAME
-FIFA_FC27_FINAL_DATA2 = FIFA_FC27_FINAL_ROOT + "/data/" + FIFA_FC27_DATA2_NAME
-FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb/" + FIFA_FC27_OBB_NAME
+FIFA_FC27_FINAL_DATA = FIFA_FC27_FINAL_ROOT + "/data"
+FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb"
 
 _APK_PACKAGE_RE = re.compile(
     r"package:\s+name='([^']+)'\s+versionCode='(\d+)'(?:\s+versionName='([^']*)')?",
@@ -92,6 +89,7 @@ class FifaFc27Sources:
     data1: FifaFc27TreeStats
     data2: FifaFc27TreeStats
     obb: FifaFc27TreeStats
+    fast_transfer: bool = False
 
     @property
     def total_files(self) -> int:
@@ -164,7 +162,24 @@ def _safe_tree_stats(path: Path, source_root: Path) -> FifaFc27TreeStats:
     return FifaFc27TreeStats(str(resolved), file_count, total_bytes)
 
 
-def resolve_fifa_fc27_sources(source_root: str | Path) -> FifaFc27Sources:
+def _fast_tree_stats(path: Path, source_root: Path) -> FifaFc27TreeStats:
+    """Validate the selected directory itself without walking its file tree."""
+    raw_path = Path(path)
+    if raw_path.is_symlink():
+        raise ValueError("مصدر FIFA لا يقبل أن يكون رابطًا رمزيًا: " + str(raw_path))
+    resolved = raw_path.resolve(strict=True)
+    try:
+        resolved.relative_to(source_root)
+    except ValueError as exc:
+        raise ValueError("مجلد FIFA المحدد خرج من جذر المصدر المسموح.") from exc
+    if not resolved.is_dir() or resolved.is_symlink():
+        raise ValueError("مصدر FIFA ليس مجلدًا عاديًا: " + str(resolved))
+    return FifaFc27TreeStats(str(resolved), 0, 0)
+
+
+def resolve_fifa_fc27_sources(
+    source_root: str | Path, *, fast_transfer: bool = False
+) -> FifaFc27Sources:
     """Validate the exact DATA 1, DATA 2, OBB and APK layout for FC 27 V2.2."""
     root = Path(source_root).expanduser().resolve(strict=True)
     if not root.is_dir():
@@ -217,12 +232,14 @@ def resolve_fifa_fc27_sources(source_root: str | Path) -> FifaFc27Sources:
     except zipfile.BadZipFile as exc:
         raise ValueError("ملف FC_27_MOBILE.apk ليس أرشيف APK صالحًا.") from exc
 
+    stats = _fast_tree_stats if fast_transfer else _safe_tree_stats
     return FifaFc27Sources(
         source_root=str(root),
         apk_path=str(apk.resolve()),
-        data1=_safe_tree_stats(data1, root),
-        data2=_safe_tree_stats(data2, root),
-        obb=_safe_tree_stats(obb, root),
+        data1=stats(data1, root),
+        data2=stats(data2, root),
+        obb=stats(obb, root),
+        fast_transfer=bool(fast_transfer),
     )
 
 
@@ -1117,10 +1134,16 @@ def _read_fifa_device_profile(
             ) if value
         )
 
-    # DATA/OBB are restored to the game's original shared-storage root.
-    storage_df = _shell_text(adb, "df", "-k", "/storage/emulated/0")
-    free_bytes = parse_df_available_bytes(storage_df, "/storage/emulated")
-    required_bytes = sources.total_bytes + int(apk_path.stat().st_size) + FIFA_FC27_REQUIRED_FREE_MARGIN
+    # Fast-transfer mode deliberately avoids a recursive source-size scan and
+    # a pre-transfer capacity inventory. Android reports ENOSPC directly if the
+    # target storage cannot accept the incoming files.
+    if sources.fast_transfer:
+        free_bytes = 0
+        required_bytes = 0
+    else:
+        storage_df = _shell_text(adb, "df", "-k", "/storage/emulated/0")
+        free_bytes = parse_df_available_bytes(storage_df, "/storage/emulated")
+        required_bytes = sources.total_bytes + int(apk_path.stat().st_size) + FIFA_FC27_REQUIRED_FREE_MARGIN
     return classify_fifa_fc27_device(
         serial=adb.device,
         model=model,
@@ -1265,60 +1288,24 @@ def _ensure_fifa_apk_installed(
     engine.statusChanged.emit("تم تأكيد APK FIFA المعدّل وتوقيعه ومسار الحزمة.")
 
 
-def _tree_summary_matches(
-    summary: tuple[int, int] | None,
-    local_stats: FifaFc27TreeStats,
-) -> bool:
-    if summary is None:
-        return False
-    file_count, total_bytes = summary
-    return file_count >= local_stats.file_count and total_bytes >= local_stats.total_bytes
-
-
-def _remote_tree_summary(adb: _SafeGtaIvAdb, remote_path: str) -> tuple[int, int] | None:
-    exists = adb.run(["shell", "test", "-d", remote_path], timeout=15)
-    if exists.returncode != 0:
-        return None
-    count_text = _shell_text(
-        adb, "sh", "-c", f"find {remote_path} -type f | wc -l", timeout=180
-    )
-    count_match = re.search(r"(\d+)", count_text)
-    if not count_match:
-        raise RuntimeError("تعذر قراءة عدد الملفات على الهاتف داخل " + remote_path)
-    size_text = _shell_text(adb, "du", "-sk", remote_path, timeout=120)
-    size_match = _DU_SIZE_RE.search(size_text)
-    if not size_match:
-        raise RuntimeError("تعذر قراءة الحجم المنقول على الهاتف داخل " + remote_path)
-    return int(count_match.group(1)), int(size_match.group(1)) * 1024
-
-
-def _remote_tree_matches(
-    adb: _SafeGtaIvAdb,
-    remote_path: str,
-    local_stats: FifaFc27TreeStats,
-) -> bool:
-    return _tree_summary_matches(_remote_tree_summary(adb, remote_path), local_stats)
-
-
-def _verify_remote_obb(adb: _SafeGtaIvAdb, remote_obb: str) -> None:
-    names = _shell_text(adb, "ls", "-1", remote_obb, timeout=30).splitlines()
-    lowered = {Path(name.strip()).name.casefold() for name in names if name.strip()}
-    if not any(name.startswith("main.") and name.endswith(".obb") for name in lowered):
-        raise RuntimeError("ملف main.obb غير موجود داخل OBB المستلم على الهاتف.")
-    if not any(name.startswith("patch.") and name.endswith(".obb") for name in lowered):
-        raise RuntimeError("ملف patch.obb غير موجود داخل OBB المستلم على الهاتف.")
-
-
 def _push_tree(
     adb: _SafeGtaIvAdb,
     engine: Any,
-    local_path: str,
+    local_paths: str | list[str],
     remote_parent: str,
     label: str,
     percent_start: int,
     percent_end: int,
-    sync_enabled: bool = False,
 ) -> None:
+    """Send one or more complete source directories in one native adb push."""
+    selected_paths = (
+        [str(local_paths)]
+        if isinstance(local_paths, (str, Path))
+        else [str(value) for value in local_paths]
+    )
+    if not selected_paths:
+        raise ValueError("لا توجد مجلدات لإرسالها إلى FIFA.")
+
     last_percent = percent_start
 
     def on_progress(local_percent: int) -> None:
@@ -1332,72 +1319,21 @@ def _push_tree(
             engine.progressChanged.emit(mapped, "--", "--")
             engine.statusChanged.emit(f"إرسال {label}: {local_percent}%")
 
-    engine.statusChanged.emit("جاري إرسال " + label + " إلى مجلد FIFA المؤقت...")
+    engine.statusChanged.emit("إرسال " + label + " مباشرة إلى " + remote_parent)
     engine.progressChanged.emit(percent_start, "--", "--")
-    push_args = (
-        ["push", "--sync", local_path, remote_parent]
-        if sync_enabled
-        else ["push", local_path, remote_parent]
-    )
+    # Deliberately no --sync: this is the normal fast adb push path.
     result = adb.run_push_with_progress(
-        push_args,
+        ["push", *selected_paths, remote_parent],
         timeout=4 * 60 * 60,
         progress_callback=on_progress,
     )
     output = _result_text(result)
     if result.returncode != 0:
-        raise RuntimeError("فشل إرسال " + label + " إلى الهاتف: " + (output or "ADB push failed"))
+        raise RuntimeError(
+            "فشل إرسال " + label + " مباشرة إلى AndUnpr: "
+            + (output or "ADB push failed")
+        )
     engine.progressChanged.emit(percent_end, "--", "--")
-
-
-def _remote_directory_kind(adb: _SafeGtaIvAdb, remote_path: str) -> str:
-    result = adb.run(["shell", "ls", "-ld", remote_path], timeout=20)
-    if result.returncode != 0:
-        output = _result_text(result).casefold()
-        if "no such file" in output or "not found" in output:
-            return "missing"
-        raise RuntimeError("تعذر فحص مجلد FIFA على الهاتف: " + _result_text(result))
-    first_line = next(
-        (line.strip() for line in str(result.stdout or "").splitlines() if line.strip()),
-        "",
-    )
-    if first_line.startswith("l"):
-        return "symlink"
-    if first_line.startswith("d"):
-        return "directory"
-    return "other"
-
-
-def _promote_staged_fifa_root(adb: _SafeGtaIvAdb, stage_root: str) -> None:
-    """Replace the old shared root directly; never create a backup copy."""
-    final_kind = _remote_directory_kind(adb, FIFA_FC27_FINAL_ROOT)
-    if final_kind in {"symlink", "other"}:
-        raise RuntimeError(
-            "مسار AndUnpr النهائي ليس مجلدًا عاديًا؛ أوقفنا الاستبدال لحماية المسار."
-        )
-    if final_kind == "directory":
-        remove = adb.run(
-            ["shell", "rm", "-rf", FIFA_FC27_FINAL_ROOT],
-            timeout=180,
-        )
-        if remove.returncode != 0:
-            raise RuntimeError(
-                "تعذر حذف مجلد AndUnpr القديم قبل الاستبدال: " + _result_text(remove)
-            )
-    move = adb.run(["shell", "mv", stage_root, FIFA_FC27_FINAL_ROOT], timeout=180)
-    if move.returncode != 0:
-        raise RuntimeError(
-            "تعذر نقل مجلد FIFA الجديد إلى AndUnpr بعد إزالة القديم: "
-            + _result_text(move)
-        )
-
-
-def _verify_fifa_final_tree(adb: _SafeGtaIvAdb, sources: FifaFc27Sources) -> bool:
-    return (
-        _remote_tree_matches(adb, FIFA_FC27_FINAL_DATA1, sources.data1)
-        and _remote_tree_matches(adb, FIFA_FC27_FINAL_DATA2, sources.data2)
-        and _remote_tree_matches(adb, FIFA_FC27_FINAL_OBB, sources.obb)
-    )
 
 
 def run_fifa_fc27_private_install(
@@ -1407,41 +1343,39 @@ def run_fifa_fc27_private_install(
     sources: FifaFc27Sources,
     sync_enabled: bool = False,
 ) -> None:
-    """Install FIFA and restore DATA/OBB into its original shared AndUnpr root."""
+    """Install FIFA and push DATA 1, DATA 2 and OBB directly into AndUnpr."""
     adb = _SafeGtaIvAdb(engine, str(device))
     success = False
     message = ""
-    sync_enabled = bool(sync_enabled)
-    stage_parent = FIFA_FC27_STAGE_PARENT
-    stage_root = stage_parent + "/AndUnpr"
+    # FIFA file transfer is intentionally always direct overwrite. The
+    # device-wide Sync preference is not used for this dedicated installer.
+    del sync_enabled
     try:
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت FIFA قبل البدء.")
 
-        current_sources = resolve_fifa_fc27_sources(sources.source_root)
+        current_sources = resolve_fifa_fc27_sources(
+            sources.source_root, fast_transfer=True
+        )
         if (
-            current_sources.total_files != sources.total_files
-            or current_sources.total_bytes != sources.total_bytes
-            or current_sources.apk_path != sources.apk_path
+            current_sources.apk_path != sources.apk_path
+            or current_sources.data1.path != sources.data1.path
+            or current_sources.data2.path != sources.data2.path
+            or current_sources.obb.path != sources.obb.path
         ):
-            raise RuntimeError(
-                "تغيرت ملفات مصدر FIFA بعد الفحص الأولي؛ أوقفنا العملية وأعد الفحص."
-            )
-        sources = current_sources
+            raise RuntimeError("تغيرت مسارات مصدر FIFA بعد اختيارها؛ أوقفنا النقل.")
 
         engine.statusChanged.emit(
-            "جاري تجهيز APK FIFA مع الإبقاء على مسار AndUnpr الأصلي وتعديل .nomedia فقط..."
+            "جاري تجهيز APK FIFA؛ نقل ملفات اللعبة سيكون مباشرًا إلى AndUnpr دون فحص شجرة الملفات."
         )
         tools = _find_android_sdk_tools()
         patched_apk = patch_fifa_fc27_apk(sources.apk_path, tools=tools)
 
-        profile = _read_fifa_device_profile(adb, sources, patched_apk)
+        profile = _read_fifa_device_profile(adb, current_sources, patched_apk)
         engine.statusChanged.emit(
-            "فحص التوافق ناجح: "
-            + profile.model
-            + f" / Android API {profile.android_api}"
-            + " / armeabi-v7a"
-            + f" / المساحة الحرة في التخزين المشترك {profile.free_bytes / (1024**3):.1f} GiB."
+            "توافق FIFA: " + profile.model
+            + f" / Android API {profile.android_api} / armeabi-v7a. "
+            "سيبدأ الإرسال المباشر دون Sync أو فحص مساحة/قائمة الملفات."
         )
 
         if engine._cancel_event.is_set():
@@ -1455,118 +1389,54 @@ def run_fifa_fc27_private_install(
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء FIFA بعد تحديث APK وقبل نقل الملفات.")
 
-        transfer_root = FIFA_FC27_FINAL_ROOT if sync_enabled else stage_root
-        if sync_enabled:
-            _require_ok(
-                adb.run(
-                    ["shell", "mkdir", "-p",
-                     transfer_root + "/data", transfer_root + "/obb"],
-                    timeout=45,
-                ),
-                "تعذر تجهيز AndUnpr للمزامنة المباشرة",
-            )
-        else:
-            clear_stage = adb.run(
-                ["shell", "rm", "-rf", stage_root],
-                timeout=120,
-            )
-            if clear_stage.returncode != 0:
-                raise RuntimeError(
-                    "تعذر تنظيف مجلد الاستقبال السابق قبل النسخ السريع: "
-                    + _result_text(clear_stage)
-                )
-            _require_ok(
-                adb.run(
-                    ["shell", "mkdir", "-p",
-                     transfer_root + "/data", transfer_root + "/obb"],
-                    timeout=45,
-                ),
-                "تعذر إنشاء مجلد FIFA المؤقت في التخزين المشترك",
-            )
+        # Create the final folders in place. No .CNPlayHubInstall staging
+        # directory, no promotion, and no --sync pass.
+        _require_ok(
+            adb.run(
+                ["shell", "mkdir", "-p", FIFA_FC27_FINAL_DATA, FIFA_FC27_FINAL_OBB],
+                timeout=30,
+            ),
+            "تعذر تجهيز مجلد AndUnpr النهائي",
+        )
 
-        engine.progressChanged.emit(5, "--", "--")
+        engine.progressChanged.emit(3, "--", "--")
         _push_tree(
-            adb, engine, sources.data1.path, transfer_root + "/data",
-            "DATA 1 - com.ea.gp.fifaworld1", 5, 29,
-            sync_enabled=sync_enabled,
+            adb,
+            engine,
+            [current_sources.data1.path, current_sources.data2.path],
+            FIFA_FC27_FINAL_DATA,
+            "DATA 1 + DATA 2",
+            3,
+            88,
         )
         if engine._cancel_event.is_set():
-            raise RuntimeError(
-                "تم إلغاء نقل DATA 1؛ لم نكمل استبدال AndUnpr."
-            )
+            raise RuntimeError("تم إلغاء إرسال DATA 1 وDATA 2 إلى AndUnpr.")
 
         _push_tree(
-            adb, engine, sources.data2.path, transfer_root + "/data",
-            "DATA 2 - com.ea.gp.fifaworld", 29, 88,
-            sync_enabled=sync_enabled,
+            adb,
+            engine,
+            current_sources.obb.path,
+            FIFA_FC27_FINAL_OBB,
+            "OBB",
+            88,
+            100,
         )
         if engine._cancel_event.is_set():
-            raise RuntimeError(
-                "تم إلغاء نقل DATA 2؛ لم نكمل استبدال AndUnpr."
-            )
+            raise RuntimeError("تم إلغاء إرسال OBB إلى AndUnpr.")
 
-        _push_tree(
-            adb, engine, sources.obb.path, transfer_root + "/obb",
-            "OBB - com.ea.gp.fifaworld", 88, 96,
-            sync_enabled=sync_enabled,
-        )
-        if engine._cancel_event.is_set():
-            raise RuntimeError(
-                "تم إلغاء نقل OBB؛ لم نكمل استبدال AndUnpr."
-            )
-
-        staged_data1 = _remote_tree_matches(
-            adb, transfer_root + "/data/" + FIFA_FC27_DATA1_NAME, sources.data1
-        )
-        staged_data2 = _remote_tree_matches(
-            adb, transfer_root + "/data/" + FIFA_FC27_DATA2_NAME, sources.data2
-        )
-        staged_obb = _remote_tree_matches(
-            adb, transfer_root + "/obb/" + FIFA_FC27_OBB_NAME, sources.obb
-        )
-        if not (staged_data1 and staged_data2 and staged_obb):
-            raise RuntimeError(
-                "فشل التحقق من ملفات FIFA؛ لم نستبدل مجلد AndUnpr ولم نحذف المصدر."
-            )
-        _verify_remote_obb(adb, transfer_root + "/obb/" + FIFA_FC27_OBB_NAME)
-
-        if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء FIFA قبل التحقق النهائي من AndUnpr.")
-
-        if sync_enabled:
-            engine.statusChanged.emit(
-                "اكتملت مزامنة الملفات مباشرة داخل /storage/emulated/0/AndUnpr؛ "
-                "لم نحذف الملفات الموجودة ولم ننشئ نسخة احتياطية."
-            )
-        else:
-            engine.statusChanged.emit(
-                "اكتمل الاستقبال المؤقت؛ جاري استبدال AndUnpr القديم دون نسخة احتياطية."
-            )
-            engine.progressChanged.emit(97, "--", "--")
-            _promote_staged_fifa_root(adb, stage_root)
-            if not _verify_fifa_final_tree(adb, sources):
-                raise RuntimeError(
-                    "فشل التحقق من ملفات FIFA بعد استبدال مجلد AndUnpr. "
-                    "لم تُنشأ نسخة احتياطية بناءً على اختيارك؛ افحص الملفات في الجذر الحالي."
-                )
-            cleanup = adb.run(["shell", "rm", "-rf", stage_parent], timeout=90)
-            if cleanup.returncode != 0:
-                engine.statusChanged.emit(
-                    "تم التحقق من FIFA في الجذر، لكن بقي مجلد الاستقبال المؤقت: "
-                    + _result_text(cleanup)
-                )
-
-        engine.progressChanged.emit(100, "--", "0s")
+        # A successful adb push is the completion signal. Do not run find/du,
+        # remote tree summaries, file checksums, or a second promotion pass.
         success = True
         message = (
-            "اكتمل تجهيز FIFA (FC Mobile). تم تحديث APK بتجاوز فحص .nomedia فقط، "
-            "وأُعيدت DATA 1 وDATA 2 وOBB إلى المسار الأصلي "
+            "اكتمل إرسال FIFA مباشرة إلى "
             + FIFA_FC27_FINAL_ROOT
-            + ". لم نعدّل مسارات اللعبة إلى filesDir ولم نضف مستقبل نقل خاص."
+            + ". أُرسلت DATA 1 وDATA 2 معًا في دفعة ADB واحدة، ثم OBB؛ "
+            "دون مجلد استقبال مؤقت أو Sync أو فحص شجرة الملفات بعد النقل."
         )
+        engine.progressChanged.emit(100, "--", "0s")
         engine.statusChanged.emit(message)
     except Exception as exc:
         message = str(exc)
-        engine.statusChanged.emit("توقف تجهيز FIFA: " + message)
+        engine.statusChanged.emit("توقف إرسال FIFA: " + message)
     finally:
         engine.finished.emit(success, message)
