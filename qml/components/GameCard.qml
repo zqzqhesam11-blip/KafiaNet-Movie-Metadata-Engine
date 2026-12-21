@@ -250,25 +250,8 @@ Item {
                     width: parent.width
                 }
 
-                Text {
-                    text: "💾 الحجم: -- GB"
-
-                    color: root.gameColor
-
-                    font.pixelSize: 13 * root.cardScale
-                    font.bold: true
-                }
-
-                Text {
-                    text: "📦 الوجهة: قابلة للتعديل"
-
-                    color: "#B8BDCA"
-
-                    font.pixelSize: 12 * root.cardScale
-                }
-
                 Rectangle {
-                    visible: root.hasVersions
+                    visible: root.hasVersions && !root.selectedChildGame
                     width: parent.width
                     height: 34 * root.cardScale
                     radius: 10 * root.cardScale
@@ -280,7 +263,7 @@ Item {
                         anchors.margins: 7 * root.cardScale
                         text: root.selectedVersion.length > 0
                               ? "الإصدار المختار: " + root.selectedVersion
-                              : "اضغط البطاقة لاختيار الإصدار"
+                              : "غير محدد"
                         color: "#E7F8FF"
                         font.pixelSize: 11 * root.cardScale
                         font.bold: true
@@ -1006,7 +989,7 @@ Item {
                     }
                     Text {
                         width: parent.width
-                        text: root.gameName + "  •  اختر النسخة التي تريد استخدامها"
+                        text: root.gameName
                         color: "#AAB8CC"
                         font.pixelSize: 12
                         horizontalAlignment: Text.AlignRight

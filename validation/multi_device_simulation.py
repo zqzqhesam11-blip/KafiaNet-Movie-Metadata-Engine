@@ -3422,6 +3422,11 @@ def test_paths_and_ui():
     assert "GridView" in game_card_qml
     assert "appController.getGameVersions(root.gameName)" in game_card_qml
     assert "appController.selectGameVersion(root.gameName, versionInfo.name)" in game_card_qml
+    assert "function activeGameName()" in game_card_qml
+    assert "function activeSourcePath()" in game_card_qml
+    assert "root.selectedChildGame = modelData" in game_card_qml
+    assert "root.copyDiscoveredFolder" not in game_card_qml
+    assert "root.activeSourcePath()" in game_card_qml
     assert "onSelectedGameVersionChanged(gameName, versionName)" in game_card_qml
     assert "z: 1" not in game_card_qml
     assert "VERSIONED_GAME_NAMES" in current
@@ -3494,6 +3499,11 @@ def test_paths_and_ui():
     dashboard_qml = Path("qml/pages/Dashboard.qml").read_text(encoding="utf-8")
     assert "getDashboardGames" in dashboard_qml
     assert "Repeater" in dashboard_qml and "model: root.filteredGames()" in dashboard_qml
+    assert "function autoScrollAtEnd()" in dashboard_qml
+    assert "loops: 1" in dashboard_qml
+    assert "autoScrollAtEnd()" in dashboard_qml
+    assert "Animation.Infinite" not in dashboard_qml
+    assert "dashboardFlickable.contentHeight - dashboardFlickable.height - dashboardFlickable.contentY" in dashboard_qml
     assert 'placeholderText: "ابحث عن لعبة..."' in dashboard_qml
     game_config_source = Path("engine/game_config.py").read_text(encoding="utf-8")
     assert "def discover_dashboard_games(source_root, flash_source_root=None)" in game_config_source
