@@ -1441,7 +1441,17 @@ def run_fifa_fc27_private_install(
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء FIFA بعد تحديث APK وقبل نقل الملفات.")
 
-        if not sync_enabled:
+        transfer_root = FIFA_FC27_FINAL_ROOT if sync_enabled else stage_root
+        if sync_enabled:
+            _require_ok(
+                adb.run(
+                    ["shell", "mkdir", "-p",
+                     transfer_root + "/data", transfer_root + "/obb"],
+                    timeout=45,
+                ),
+                "تعذر تجهيز AndUnpr للمزامنة المباشرة",
+            )
+        else:
             clear_stage = adb.run(
                 ["shell", "rm", "-rf", stage_root],
                 timeout=120,
@@ -1451,78 +1461,87 @@ def run_fifa_fc27_private_install(
                     "تعذر تنظيف مجلد الاستقبال السابق قبل النسخ السريع: "
                     + _result_text(clear_stage)
                 )
-        _require_ok(
-            adb.run(["shell", "mkdir", "-p", stage_root + "/data", stage_root + "/obb"], timeout=45),
-            "تعذر إنشاء مجلد FIFA المؤقت في التخزين المشترك",
-        )
+            _require_ok(
+                adb.run(
+                    ["shell", "mkdir", "-p",
+                     transfer_root + "/data", transfer_root + "/obb"],
+                    timeout=45,
+                ),
+                "تعذر إنشاء مجلد FIFA المؤقت في التخزين المشترك",
+            )
 
         engine.progressChanged.emit(5, "--", "--")
         _push_tree(
-            adb, engine, sources.data1.path, stage_root + "/data",
+            adb, engine, sources.data1.path, transfer_root + "/data",
             "DATA 1 - com.ea.gp.fifaworld1", 5, 29,
             sync_enabled=sync_enabled,
         )
         if engine._cancel_event.is_set():
             raise RuntimeError(
-                "تم إلغاء نقل DATA 1؛ بقي مجلد الاستقبال المؤقت دون لمس AndUnpr الحالي."
+                "تم إلغاء نقل DATA 1؛ لم نكمل استبدال AndUnpr."
             )
 
         _push_tree(
-            adb, engine, sources.data2.path, stage_root + "/data",
+            adb, engine, sources.data2.path, transfer_root + "/data",
             "DATA 2 - com.ea.gp.fifaworld", 29, 88,
             sync_enabled=sync_enabled,
         )
         if engine._cancel_event.is_set():
             raise RuntimeError(
-                "تم إلغاء نقل DATA 2؛ بقي مجلد الاستقبال المؤقت دون لمس AndUnpr الحالي."
+                "تم إلغاء نقل DATA 2؛ لم نكمل استبدال AndUnpr."
             )
 
         _push_tree(
-            adb, engine, sources.obb.path, stage_root + "/obb",
+            adb, engine, sources.obb.path, transfer_root + "/obb",
             "OBB - com.ea.gp.fifaworld", 88, 96,
             sync_enabled=sync_enabled,
         )
         if engine._cancel_event.is_set():
             raise RuntimeError(
-                "تم إلغاء نقل OBB؛ بقي مجلد الاستقبال المؤقت دون لمس AndUnpr الحالي."
+                "تم إلغاء نقل OBB؛ لم نكمل استبدال AndUnpr."
             )
 
         staged_data1 = _remote_tree_matches(
-            adb, stage_root + "/data/" + FIFA_FC27_DATA1_NAME, sources.data1
+            adb, transfer_root + "/data/" + FIFA_FC27_DATA1_NAME, sources.data1
         )
         staged_data2 = _remote_tree_matches(
-            adb, stage_root + "/data/" + FIFA_FC27_DATA2_NAME, sources.data2
+            adb, transfer_root + "/data/" + FIFA_FC27_DATA2_NAME, sources.data2
         )
         staged_obb = _remote_tree_matches(
-            adb, stage_root + "/obb/" + FIFA_FC27_OBB_NAME, sources.obb
+            adb, transfer_root + "/obb/" + FIFA_FC27_OBB_NAME, sources.obb
         )
         if not (staged_data1 and staged_data2 and staged_obb):
             raise RuntimeError(
-                "فشل التحقق من ملفات FIFA المؤقتة؛ لم ننقلها إلى AndUnpr النهائي ولم نحذف المصدر."
+                "فشل التحقق من ملفات FIFA؛ لم نستبدل مجلد AndUnpr ولم نحذف المصدر."
             )
-        _verify_remote_obb(adb, stage_root + "/obb/" + FIFA_FC27_OBB_NAME)
+        _verify_remote_obb(adb, transfer_root + "/obb/" + FIFA_FC27_OBB_NAME)
 
         if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء FIFA قبل نقل الملفات إلى AndUnpr.")
+            raise RuntimeError("تم إلغاء FIFA قبل التحقق النهائي من AndUnpr.")
 
-        engine.statusChanged.emit(
-            "اكتمل الاستقبال المؤقت؛ جاري نقل AndUnpr إلى الجذر الأصلي /storage/emulated/0/AndUnpr."
-        )
-        engine.progressChanged.emit(97, "--", "--")
-        _promote_staged_fifa_root(adb, stage_root)
-
-        if not _verify_fifa_final_tree(adb, sources):
-            raise RuntimeError(
-                "فشل التحقق من ملفات FIFA بعد استبدال مجلد AndUnpr. "
-                "لم تُنشأ نسخة احتياطية بناءً على اختيارك؛ افحص الملفات في الجذر الحالي."
-            )
-
-        cleanup = adb.run(["shell", "rm", "-rf", stage_parent], timeout=90)
-        if cleanup.returncode != 0:
+        if sync_enabled:
             engine.statusChanged.emit(
-                "تم التحقق من FIFA في الجذر، لكن بقي مجلد الاستقبال المؤقت: "
-                + _result_text(cleanup)
+                "اكتملت مزامنة الملفات مباشرة داخل /storage/emulated/0/AndUnpr؛ "
+                "لم نحذف الملفات الموجودة ولم ننشئ نسخة احتياطية."
             )
+        else:
+            engine.statusChanged.emit(
+                "اكتمل الاستقبال المؤقت؛ جاري استبدال AndUnpr القديم دون نسخة احتياطية."
+            )
+            engine.progressChanged.emit(97, "--", "--")
+            _promote_staged_fifa_root(adb, stage_root)
+            if not _verify_fifa_final_tree(adb, sources):
+                raise RuntimeError(
+                    "فشل التحقق من ملفات FIFA بعد استبدال مجلد AndUnpr. "
+                    "لم تُنشأ نسخة احتياطية بناءً على اختيارك؛ افحص الملفات في الجذر الحالي."
+                )
+            cleanup = adb.run(["shell", "rm", "-rf", stage_parent], timeout=90)
+            if cleanup.returncode != 0:
+                engine.statusChanged.emit(
+                    "تم التحقق من FIFA في الجذر، لكن بقي مجلد الاستقبال المؤقت: "
+                    + _result_text(cleanup)
+                )
+
         engine.progressChanged.emit(100, "--", "0s")
         success = True
         message = (
