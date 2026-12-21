@@ -1,10 +1,4 @@
-"""Fast CN PlayHub installer for FIFA (FC Mobile).
-
-Fastman92 and EAIO keep their original shared-storage paths. DATA 1, DATA 2 and
-OBB are streamed together through one ADB TAR pipe into /storage/emulated/0/AndUnpr.
-There is no device-side staging directory, Sync pass, or post-transfer tree scan.
-The only smali change skips the optional .nomedia check for AndUnpr.
-"""
+"""FIFA FC 27 patcher with the original shared AndUnpr destination and #578 batch transport."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -697,7 +691,7 @@ def _find_fifa_fc27_receiver_dex() -> tuple[Path, bytes]:
         payload = candidate.read_bytes()
         if (
             len(payload) >= 4096
-            and payload.startswith(b"dex\\n")
+            and payload.startswith(b"dex\n")
             and b"PrivateGameReceiverService" in payload
             and b"PrivateGameControlActivity" in payload
         ):
@@ -716,7 +710,7 @@ def _next_fifa_receiver_dex_name(existing_names: set[str]) -> str:
 
 def _apk_has_fifa_receiver_dex(archive: zipfile.ZipFile) -> bool:
     for name in archive.namelist():
-        if not re.fullmatch(r"classes[3-9][0-9]*\\.dex", name):
+        if not re.fullmatch(r"classes(?:[3-9]|[1-9][0-9]+)\.dex", name):
             continue
         payload = archive.read(name)
         if b"PrivateGameReceiverService" in payload and b"PrivateGameControlActivity" in payload:
@@ -1529,7 +1523,7 @@ def _grant_fifa_andunpr_permissions(adb: _SafeGtaIvAdb) -> None:
     if status.returncode != 0:
         raise RuntimeError("تعذر التحقق من صلاحيات تخزين FIFA.")
     for permission in permissions:
-        if not re.search(re.escape(permission) + r":\\s*granted=true", output, re.IGNORECASE):
+        if not re.search(re.escape(permission) + r":\s*granted=true", output, re.IGNORECASE):
             raise RuntimeError("صلاحية FIFA غير مفعّلة للوصول إلى AndUnpr: " + permission)
 
 

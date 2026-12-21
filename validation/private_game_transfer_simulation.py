@@ -41,13 +41,14 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("BATCH_BUFFER_BYTES = 4 * 1024 * 1024", receiver)
 
-    def make_session(self, package: str, root: str) -> PrivateGameTransferSession:
+    def make_session(self, package: str, root: str, shared_root: str = "") -> PrivateGameTransferSession:
         return PrivateGameTransferSession(
             engine=_FakeEngine(),
             adb=_FakeAdb(),
             device="test-device",
             package_id=package,
             private_root=root,
+            shared_root=shared_root,
         )
 
     def test_relative_paths_preserve_nested_game_tree(self):
@@ -94,6 +95,47 @@ class PrivateGameTransferSimulation(unittest.TestCase):
             result["root"],
             "/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr",
         )
+
+    def test_health_accepts_only_the_exact_fifa_andunpr_root(self):
+        session = self.make_session(
+            "com.ea.gp.fifaworld1",
+            "AndUnpr",
+            shared_root="/storage/emulated/0/AndUnpr",
+        )
+        session.host_port = 43862
+        session._http_json = lambda *args, **kwargs: (
+            200,
+            {
+                "ok": True,
+                "service": "CN PlayHub Private Game Receiver",
+                "protocol": 1,
+                "package": "com.ea.gp.fifaworld1",
+                "root": "/storage/emulated/0/AndUnpr",
+                "storage_ready": True,
+            },
+        )
+        self.assertEqual(session._health()["root"], "/storage/emulated/0/AndUnpr")
+
+    def test_shared_fifa_session_rejects_private_filesdir_root(self):
+        session = self.make_session(
+            "com.ea.gp.fifaworld1",
+            "AndUnpr",
+            shared_root="/storage/emulated/0/AndUnpr",
+        )
+        session.host_port = 43862
+        session._http_json = lambda *args, **kwargs: (
+            200,
+            {
+                "ok": True,
+                "service": "CN PlayHub Private Game Receiver",
+                "protocol": 1,
+                "package": "com.ea.gp.fifaworld1",
+                "root": "/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr",
+                "storage_ready": True,
+            },
+        )
+        with self.assertRaises(PrivateGameTransferError):
+            session._health()
 
     def test_health_rejects_shared_android_data_receiver_root(self):
         session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
@@ -403,13 +445,10 @@ class PrivateGameTransferSimulation(unittest.TestCase):
             self.assertEqual((root / "disc" / "game.iso").read_bytes(), b"iso")
             self.assertEqual((root / "title-update.bin").read_bytes(), b"tu8")
 
-    def test_game_transfer_does_not_use_generic_receiver_or_external_staging_constants(self):
+    def test_game_transfer_keeps_gta_private_and_fifa_shared_root_batch_modes(self):
         source = (ROOT / "engine" / "private_game_transfer.py").read_text(encoding="utf-8")
         self.assertIn("PRIVATE_GAME_RECEIVER_ACTIVITY", source)
-        self.assertIn("adb", source.casefold())
         self.assertIn('["forward", "tcp:0"', source)
-        self.assertNotIn("Android/data", source.split("def upload_file(", 1)[1].split("def upload_tree(", 1)[0])
-        self.assertNotIn("push", source.split("def upload_file(", 1)[1].split("def upload_tree(", 1)[0])
         self.assertIn('connection.putrequest("POST", "/batch")', source)
         self.assertIn('"X-CNPH-Batch-File-Count"', source)
         receiver = (
@@ -419,32 +458,23 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertIn('"/batch"', receiver)
         self.assertIn('"/batch/status"', receiver)
         self.assertIn("batchProgress.put(transferId, displayIndex)", receiver)
-        self.assertIn("replaceFile(partial, destination)", receiver)
+        self.assertIn('"shared:AndUnpr"', receiver)
+        self.assertIn('"/storage/emulated/0/AndUnpr"', receiver)
         self.assertNotIn("getFD().sync()", receiver)
         self.assertNotIn("getOrDefault(", receiver)
-        self.assertNotIn("Math::max", receiver)
-        # FIFA keeps its original Fastman92/EAIO shared AndUnpr root. All
-        # DATA 1, DATA 2 and OBB files are sent in one raw ADB TAR stream.
         fifa_source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
         self.assertIn('FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"', fifa_source)
-        self.assertIn('FIFA_FC27_FINAL_DATA = FIFA_FC27_FINAL_ROOT + "/data"', fifa_source)
-        self.assertIn('FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb"', fifa_source)
-        self.assertIn("_stream_fifa_fc27_to_andunpr(adb, engine, current_sources)", fifa_source)
-        self.assertIn('"shell", "-T", "toybox", "tar", "-xof", "-"', fifa_source)
-        self.assertIn("_build_fifa_fc27_transfer_manifest", fifa_source)
-        self.assertNotIn('["push", *selected_paths, remote_parent]', fifa_source)
-        self.assertNotIn("adb.run_push_with_progress(", fifa_source)
-        self.assertIn("fast_transfer=True", (ROOT / "app_qml.py").read_text(encoding="utf-8"))
-        self.assertNotIn("stage_root", fifa_source)
-        self.assertNotIn("_remote_tree_summary(", fifa_source)
-        self.assertNotIn("_verify_remote_obb(", fifa_source)
-        self.assertNotIn("PrivateGameTransferSession", fifa_source)
-        self.assertNotIn("transfer.upload_trees(", fifa_source)
-        self.assertNotIn("transfer.upload_tree(", fifa_source)
+        self.assertIn("PrivateGameTransferSession(", fifa_source)
+        self.assertIn("shared_root=FIFA_FC27_FINAL_ROOT", fifa_source)
+        self.assertIn("transfer.upload_trees(", fifa_source)
+        self.assertNotIn("tarfile", fifa_source)
+        self.assertNotIn("toybox", fifa_source)
+        self.assertNotIn("Android/data", source.split("def upload_file(", 1)[1].split("def upload_tree(", 1)[0])
         gta_source = (ROOT / "engine" / "gta_iv_auto_install.py").read_text(encoding="utf-8")
         self.assertIn("transfer.upload_files(", gta_source)
         self.assertNotIn("transfer.upload_file(", gta_source)
         self.assertNotIn('"/upload/check?"', gta_source)
+
 
 
 if __name__ == "__main__":

@@ -531,7 +531,7 @@ public final class PrivateGameReceiverService extends Service {
         }
 
         if (configured == null || configured.trim().isEmpty()
-                || configured.startsWith("/") || configured.contains("\\\\")
+                || configured.startsWith("/") || configured.contains("\\")
                 || configured.contains("..")) {
             throw new SecurityException("Private receiver root is not configured safely");
         }

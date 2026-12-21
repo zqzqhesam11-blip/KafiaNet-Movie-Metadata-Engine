@@ -1,14 +1,13 @@
 """Regression tests for preserving FIFA FC 27 shared storage and skipping .nomedia."""
 from __future__ import annotations
 
-import io
-import tarfile
 import tempfile
 import unittest
 import zipfile
 from unittest.mock import patch
 from pathlib import Path
 import sys
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -20,11 +19,11 @@ from engine.fifa_fc27_auto_install import (
     FIFA_FC27_FINAL_ROOT,
     FIFA_FC27_OBB_NAME,
     FIFA_FC27_GAME_NAME,
-    FifaFc27TreeStats,
+    FIFA_FC27_RECEIVER_ROOT,
     _fifa_fc27_smali_is_patched,
     _patch_fifa_fc27_smali,
-    _build_fifa_fc27_transfer_manifest,
-    _write_fifa_fc27_tar_stream,
+    _fifa_fc27_receiver_manifest_is_patched,
+    _patch_fifa_fc27_receiver_manifest,
     classify_fifa_fc27_device,
     resolve_fifa_fc27_sources,
 )
@@ -357,81 +356,62 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
         self.assertNotIn("CNPlayHub-Backup", engine_source)
         self.assertNotIn("_rollback_failed_fifa_promotion", engine_source)
 
-    def test_fifa_one_tar_stream_preserves_all_three_original_andunpr_paths(self):
+    def test_fifa_receiver_manifest_keeps_the_original_andunpr_root(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            _make_fc27_source(root)
-            sources = resolve_fifa_fc27_sources(root, fast_transfer=True)
-
-            # Metadata indexing must not open file contents. It only lists
-            # names and obtains sizes/stat data before the live stream starts.
-            with patch.object(
-                Path, "open",
-                side_effect=AssertionError("metadata indexing opened file contents"),
-            ):
-                entries, total_files, total_bytes = _build_fifa_fc27_transfer_manifest(sources)
-
-            self.assertEqual(total_files, 5)
-            self.assertEqual(total_bytes, 5 + 6 + 7 + 7 + 8)
-            archive_buffer = io.BytesIO()
-            progress = []
-            sent = _write_fifa_fc27_tar_stream(
-                archive_buffer,
-                entries,
-                total_bytes=total_bytes,
-                total_files=total_files,
-                progress_callback=lambda *values: progress.append(values),
-                cancel_check=lambda: False,
+            manifest = root / "AndroidManifest.xml"
+            manifest.write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                'package="com.ea.gp.fifaworld1"><uses-sdk android:targetSdkVersion="27"/>'
+                '<application/></manifest>',
+                encoding="utf-8",
             )
-            self.assertEqual(sent, total_bytes)
-            self.assertTrue(progress)
-            self.assertEqual(progress[-1][0], total_bytes)
-            self.assertEqual(progress[-1][2], total_files)
-            self.assertEqual(progress[-1][3], total_files)
-            self.assertTrue(progress[-1][5])
+            _patch_fifa_fc27_receiver_manifest(root)
+            self.assertTrue(_fifa_fc27_receiver_manifest_is_patched(root))
+            parsed = ET.parse(manifest).getroot()
+            android_ns = "{http://schemas.android.com/apk/res/android}"
+            app = parsed.find("application")
+            root_meta = next(
+                node for node in app.findall("meta-data")
+                if node.get(android_ns + "name") == "com.kafianet.privategame.ROOT"
+            )
+            self.assertEqual(root_meta.get(android_ns + "value"), "shared:AndUnpr")
+            self.assertTrue(app.find("activity") is not None)
+            self.assertTrue(app.find("service") is not None)
+            permissions = {
+                node.get(android_ns + "name") for node in parsed.findall("uses-permission")
+            }
+            self.assertIn("android.permission.WRITE_EXTERNAL_STORAGE", permissions)
+            self.assertIn("android.permission.READ_EXTERNAL_STORAGE", permissions)
+            self.assertEqual(parsed.find("uses-sdk").get(android_ns + "targetSdkVersion"), "27")
 
-            archive_buffer.seek(0)
-            with tarfile.open(fileobj=archive_buffer, mode="r:") as archive:
-                members = {member.name.rstrip("/"): member for member in archive.getmembers()}
-                expected = {
-                    "data/com.ea.gp.fifaworld1/data/fixture.bin": b"DATA1",
-                    "data/com.ea.gp.fifaworld1/files/fixture.bin": b"FILES1",
-                    "data/com.ea.gp.fifaworld/data/sceneassets/fixture.rx3": b"RX3DATA",
-                    "obb/com.ea.gp.fifaworld/main.13.com.ea.gp.fifaworld.obb": b"MAINOBB",
-                    "obb/com.ea.gp.fifaworld/patch.26.com.ea.gp.fifaworld.obb": b"PATCHOBB",
-                }
-                for name, expected_bytes in expected.items():
-                    member = members.get(name)
-                    self.assertIsNotNone(member, name)
-                    with archive.extractfile(member) as stream:
-                        self.assertEqual(stream.read(), expected_bytes, name)
-                self.assertIn("data/com.ea.gp.fifaworld1", members)
-                self.assertIn("data/com.ea.gp.fifaworld", members)
-                self.assertIn("obb/com.ea.gp.fifaworld", members)
-
-    def test_fifa_install_uses_one_tar_stream_without_changing_final_root(self):
+    def test_fifa_uses_the_578_batch_transport_without_changing_paths(self):
         self.assertEqual(FIFA_FC27_FINAL_ROOT, "/storage/emulated/0/AndUnpr")
+        self.assertEqual(FIFA_FC27_RECEIVER_ROOT, "shared:AndUnpr")
         source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
         direct_install = source.split("def run_fifa_fc27_private_install(", 1)[1]
-        self.assertIn("_stream_fifa_fc27_to_andunpr(adb, engine, current_sources)", direct_install)
-        self.assertNotIn("_push_tree(", direct_install)
-        self.assertIn('"shell", "-T", "toybox", "tar", "-xof", "-"', source)
-        self.assertNotIn('["push"', direct_install)
+        self.assertIn("PrivateGameTransferSession(", source)
+        self.assertIn("shared_root=FIFA_FC27_FINAL_ROOT", source)
+        self.assertIn("transfer.upload_trees(", source)
+        self.assertIn('(sources.data1.path, "data/" + FIFA_FC27_DATA1_NAME)', source)
+        self.assertIn('(sources.data2.path, "data/" + FIFA_FC27_DATA2_NAME)', source)
+        self.assertIn('(sources.obb.path, "obb/" + FIFA_FC27_OBB_NAME)', source)
+        self.assertIn("_grant_fifa_andunpr_permissions(adb)", direct_install)
+        self.assertNotIn("tarfile", source)
+        self.assertNotIn("toybox", source)
+        self.assertNotIn("_write_fifa_fc27_tar_stream", source)
+        self.assertNotIn("stage_root", direct_install)
+        self.assertNotIn("_remote_tree_summary(", direct_install)
+        self.assertNotIn("_promote_staged_fifa_root(", direct_install)
 
-    def test_fifa_tar_stream_stops_when_cancelled(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            _make_fc27_source(root)
-            sources = resolve_fifa_fc27_sources(root, fast_transfer=True)
-            entries, total_files, total_bytes = _build_fifa_fc27_transfer_manifest(sources)
-            with self.assertRaisesRegex(RuntimeError, "تم إلغاء"):
-                _write_fifa_fc27_tar_stream(
-                    io.BytesIO(),
-                    entries,
-                    total_bytes=total_bytes,
-                    total_files=total_files,
-                    cancel_check=lambda: True,
-                )
+    def test_fifa_receiver_dex_is_embedded_and_checked(self):
+        source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
+        self.assertIn("_find_fifa_fc27_receiver_dex", source)
+        self.assertIn("_next_fifa_receiver_dex_name", source)
+        self.assertIn("_apk_has_fifa_receiver_dex", source)
+        self.assertIn("rebuilt.writestr(receiver_dex_name, receiver_dex_bytes)", source)
+        self.assertNotIn("CNPlayHub-Backup", source)
+        self.assertNotIn("_rollback_failed_fifa_promotion", source)
 
     def test_fifa_fast_source_resolver_does_not_walk_file_trees(self):
         with tempfile.TemporaryDirectory() as temporary:
