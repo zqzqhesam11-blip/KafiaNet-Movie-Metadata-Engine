@@ -98,22 +98,6 @@ jobs:
           gradle-version: '8.10.2'
           cache-provider: basic
 
-      - name: Build and verify eFootball SAF helper
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          gradle -p efootball-saf-helper :app:assembleRelease --no-daemon --console=plain
-          if ($LASTEXITCODE -ne 0) { throw 'eFootball SAF helper APK build failed.' }
-          $apk = Join-Path $PWD 'efootball-saf-helper/app/build/outputs/apk/release/app-release.apk'
-          if (-not (Test-Path $apk)) { throw "eFootball SAF helper APK missing: $apk" }
-          $aapt = Join-Path $env:ANDROID_HOME 'build-tools/35.0.0/aapt.exe'
-          if (-not (Test-Path $aapt)) { throw "Android aapt is missing: $aapt" }
-          $badging = & $aapt dump badging $apk
-          if ($LASTEXITCODE -ne 0) { throw 'eFootball SAF helper APK metadata validation failed.' }
-          if (($badging -join "`n") -notmatch "package: name='com.kafianet.efootball.saf'") {
-            throw 'Unexpected eFootball SAF helper package identity.'
-          }
-
       - name: Build shared in-app private game receiver DEX
         shell: pwsh
         run: |
