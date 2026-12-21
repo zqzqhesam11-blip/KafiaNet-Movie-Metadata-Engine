@@ -611,6 +611,9 @@ def run_gta_iv_private_install(
     success = False
     message = ""
     transfer: PrivateGameTransferSession | None = None
+    # The dedicated GTA IV installer always replaces its two inputs directly;
+    # device Sync preferences are reserved for ordinary copy operations.
+    del sync_enabled
     try:
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تثبيت GTA IV قبل البدء.")
@@ -802,23 +805,6 @@ def run_gta_iv_private_install(
         skipped_bytes = 0
         for file_index, local_file, relative_path in expected_inputs:
             should_skip = False
-            if sync_enabled:
-                check_status, remote_file = transfer._http_json(
-                    "GET",
-                    "/upload/check?" + urlencode({"path": relative_path}),
-                    timeout=30,
-                )
-                if check_status != 200 or remote_file.get("ok") is not True:
-                    raise RuntimeError(
-                        "تعذر فحص ملف GTA IV قبل Sync: " + relative_path
-                    )
-                stat = local_file.stat()
-                should_skip = (
-                    remote_file.get("exists") is True
-                    and int(remote_file.get("size") or -1) == stat.st_size
-                    and int(remote_file.get("last_modified_ms") or 0)
-                    >= int(stat.st_mtime_ns // 1_000_000)
-                )
             if should_skip:
                 skipped_files += 1
                 skipped_bytes += local_file.stat().st_size
@@ -827,10 +813,7 @@ def run_gta_iv_private_install(
                 files_to_upload.append((file_index, local_file, relative_path))
 
         engine.statusChanged.emit(
-            "بدأ GTA IV مزامنة ISO وTitle Update 8 داخل files/install المحمي؛ "
-            "لا توجد وجهة Android/data."
-            if sync_enabled else
-            "بدأ GTA IV استبدال ISO وTitle Update 8 داخل files/install المحمي؛ لا توجد وجهة Android/data."
+            "بدأ إرسال ISO وTitle Update 8 كدفعة واحدة مباشرة إلى files/install المحمي؛ دون Sync."
         )
         engine.progressChanged.emit(0, "--", "--")
         if files_to_upload:
