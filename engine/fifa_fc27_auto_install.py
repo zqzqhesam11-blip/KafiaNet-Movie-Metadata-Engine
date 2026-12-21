@@ -1,10 +1,9 @@
-"""Safe CN PlayHub installer for FIFA (FC Mobile).
+"""Fast CN PlayHub installer for FIFA (FC Mobile).
 
-The original storage layout remains untouched: Fastman92 and EAIO keep their
-built-in shared-storage paths, and game files are staged with ADB then promoted
-to /storage/emulated/0/AndUnpr. The only smali change is to skip the optional
-.nomedia check for AndUnpr; no private receiver or private filesDir redirect
-is embedded in the APK.
+Fastman92 and EAIO keep their original shared-storage paths. DATA 1 and DATA 2
+are pushed together, then OBB is pushed directly into /storage/emulated/0/AndUnpr.
+There is no device-side staging directory, Sync pass, or post-transfer tree scan.
+The only smali change skips the optional .nomedia check for AndUnpr.
 """
 from __future__ import annotations
 
@@ -1375,7 +1374,7 @@ def run_fifa_fc27_private_install(
         engine.statusChanged.emit(
             "توافق FIFA: " + profile.model
             + f" / Android API {profile.android_api} / armeabi-v7a. "
-            "سيبدأ الإرسال المباشر دون Sync أو فحص مساحة/قائمة الملفات."
+            "سيبدأ الإرسال المباشر دون Sync أو جرد ملفات أو فحص مساحة."
         )
 
         if engine._cancel_event.is_set():
