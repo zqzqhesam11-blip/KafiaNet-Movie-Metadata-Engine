@@ -344,6 +344,26 @@ Item {
         anchors.centerIn: Overlay.overlay
         standardButtons: Dialog.NoButton
 
+        function submitBackup() {
+            if (!appController) {
+                backupOperationError.text = "محرك التطبيق غير متاح."
+                return
+            }
+            var password = backupOperationPassword.text
+            var ok = root.backupMode === "export"
+                     ? appController.exportDeviceHistoryBackup(password)
+                     : appController.importDeviceHistoryBackup(password)
+            if (ok) {
+                root.backupStatusText = root.backupMode === "export"
+                        ? "تم تصدير قاعدة الأجهزة وسجل النقل."
+                        : "تم استيراد قاعدة الأجهزة وسجل النقل."
+                backupOperationPassword.text = ""
+                dataBackupPasswordDialog.close()
+            } else {
+                backupOperationError.text = "لم تنجح العملية. تحقق من كلمة المرور أو اختر ملفاً صالحاً."
+            }
+        }
+
         background: Rectangle {
             radius: 16
             color: "#101722"
@@ -384,7 +404,7 @@ Item {
                 echoMode: TextInput.Password
                 placeholderText: "كلمة مرور النسخ الاحتياطي"
                 selectByMouse: true
-                onAccepted: backupOperationRunButton.clicked()
+                onAccepted: dataBackupPasswordDialog.submitBackup()
             }
 
             Text {
@@ -407,25 +427,7 @@ Item {
                     id: backupOperationRunButton
                     Layout.fillWidth: true
                     text: root.backupMode === "export" ? "تصدير" : "استيراد"
-                    onClicked: {
-                        if (!appController) {
-                            backupOperationError.text = "محرك التطبيق غير متاح."
-                            return
-                        }
-                        var password = backupOperationPassword.text
-                        var ok = root.backupMode === "export"
-                                 ? appController.exportDeviceHistoryBackup(password)
-                                 : appController.importDeviceHistoryBackup(password)
-                        if (ok) {
-                            root.backupStatusText = root.backupMode === "export"
-                                    ? "تم تصدير قاعدة الأجهزة وسجل النقل."
-                                    : "تم استيراد قاعدة الأجهزة وسجل النقل."
-                            backupOperationPassword.text = ""
-                            dataBackupPasswordDialog.close()
-                        } else {
-                            backupOperationError.text = "لم تنجح العملية. تحقق من كلمة المرور أو اختر ملفاً صالحاً."
-                        }
-                    }
+                    onClicked: dataBackupPasswordDialog.submitBackup()
                 }
             }
         }
