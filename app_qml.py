@@ -4041,7 +4041,7 @@ class AppController(QObject):
 
         if started:
             self.messageChanged.emit(
-                f"بدأ تجهيز FIFA 16 MOD FC 27 V2.2 على {started} هاتف. "
+                f"بدأ تجهيز FIFA (FC Mobile) على {started} هاتف. "
                 "سيبقى APK الأصلي ومجلدات DATA وOBB الأصلية على الكمبيوتر دون تعديل."
             )
         return started > 0
@@ -6375,6 +6375,24 @@ class AppController(QObject):
             self._install_fifa_fc27_from_pc_source(game_name, target_devices)
             return
 
+        protected_targets = [
+            serial for serial in target_devices
+            if serial in self._protected_path_devices
+        ]
+        if protected_targets:
+            self.messageChanged.emit(
+                "خيار المسار المحمي مفعّل على "
+                + str(len(protected_targets))
+                + " هاتف، لكن لا يوجد تعديل APK معتمد لهذه اللعبة حتى الآن. "
+                "لم نبدأ النسخ إلى المسار العادي على تلك الهواتف."
+            )
+            target_devices = [
+                serial for serial in target_devices
+                if serial not in self._protected_path_devices
+            ]
+            if not target_devices:
+                return
+
         # ==========================================
         # CHECK SOURCE
         # ==========================================
@@ -7654,6 +7672,24 @@ class AppController(QObject):
         if self._is_fifa_fc27_install({"game": game_name}):
             self._install_fifa_fc27_from_pc_source(game_name, target_devices)
             return
+
+        protected_targets = [
+            serial for serial in target_devices
+            if serial in self._protected_path_devices
+        ]
+        if protected_targets:
+            self.messageChanged.emit(
+                "خيار المسار المحمي مفعّل على "
+                + str(len(protected_targets))
+                + " هاتف، ولا يوجد محرك تعديل معتمد للتطبيق المحدد بعد. "
+                "أوقفنا التثبيت على تلك الهواتف دون تعديل APK."
+            )
+            target_devices = [
+                serial for serial in target_devices
+                if serial not in self._protected_path_devices
+            ]
+            if not target_devices:
+                return
 
         selected_source_root = (
             build_usb_source_root()
