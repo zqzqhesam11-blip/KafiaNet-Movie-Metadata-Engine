@@ -1,7 +1,7 @@
 """Fast CN PlayHub installer for FIFA (FC Mobile).
 
-Fastman92 and EAIO keep their original shared-storage paths. DATA 1 and DATA 2
-are pushed together, then OBB is pushed directly into /storage/emulated/0/AndUnpr.
+Fastman92 and EAIO keep their original shared-storage paths. DATA 1, DATA 2 and
+OBB are streamed together through one ADB TAR pipe into /storage/emulated/0/AndUnpr.
 There is no device-side staging directory, Sync pass, or post-transfer tree scan.
 The only smali change skips the optional .nomedia check for AndUnpr.
 """
@@ -1507,7 +1507,7 @@ def _stream_fifa_fc27_to_andunpr(
     """Send DATA 1, DATA 2 and OBB through one raw ADB shell/TAR stream."""
     engine.progressChanged.emit(3, "--", "--")
     engine.statusChanged.emit(
-        "تجهيز قائمة الملفات لتدفق FIFA الواحد؛ لا فحص محتوى أو مقارنة Sync."
+        "تجهيز قائمة أسماء وأحجام الملفات لقياس تقدم تدفق FIFA الواحد؛ دون فحص محتوى أو Sync."
     )
     entries, total_files, total_bytes = _build_fifa_fc27_transfer_manifest(sources)
     command = adb._command([
@@ -1654,15 +1654,22 @@ def _stream_fifa_fc27_to_andunpr(
         )
         process.stdin.flush()
         process.stdin.close()
-        monitor_stop.set()
-        monitor.join(timeout=2)
 
         try:
-            return_code = process.wait(timeout=30)
+            return_code = process.wait(timeout=4 * 60 * 60)
         except subprocess.TimeoutExpired as exc:
             process.kill()
             process.wait(timeout=30)
             raise RuntimeError("انتهت مهلة إنهاء استقبال تدفق FIFA على الهاتف.") from exc
+        finally:
+            monitor_stop.set()
+            if monitor is not None:
+                monitor.join(timeout=2)
+
+        if monitor_state["timed_out"]:
+            raise RuntimeError("انتهت مهلة إرسال تدفق FIFA إلى الهاتف.")
+        if monitor_state["cancelled"] or engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء إرسال FIFA.")
 
         if reader is not None:
             reader.join(timeout=15)
@@ -1772,7 +1779,8 @@ def run_fifa_fc27_private_install(
         engine.statusChanged.emit(
             "توافق FIFA: " + profile.model
             + f" / Android API {profile.android_api} / armeabi-v7a. "
-            "سيبدأ الإرسال المباشر دون Sync أو جرد ملفات أو فحص مساحة."
+            "سيبدأ تدفق واحد دون Sync أو فحص محتوى أو فحص مساحة مسبق؛ "
+            "سيُجهز مرسل الملفات قائمة المسارات والأحجام لحساب التقدم."
         )
 
         if engine._cancel_event.is_set():
@@ -1800,7 +1808,7 @@ def run_fifa_fc27_private_install(
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تدفق FIFA إلى AndUnpr.")
 
-        # A successful adb push is the completion signal. Do not run find/du,
+        # A successful TAR process exit is the completion signal. Do not run find/du,
         # remote tree summaries, file checksums, or a second promotion pass.
         success = True
         message = (
