@@ -1234,6 +1234,7 @@ class ADBEngine(QObject):
         secure_mkdir_retry_paths=None,
         retry_file=None,
         saved_cleanup_checked=False,
+        sync_enabled=False,
     ):
 
         process = None
@@ -1427,13 +1428,19 @@ class ADBEngine(QObject):
                     str(retry_file_path),
                     retry_remote_file,
                 ]
-            else:
+            elif sync_enabled:
                 command = self._synced_push_command(
                     self.adb,
                     device,
                     adb_sources,
                     adb_destination,
                 )
+            else:
+                command = [
+                    self.adb, "-s", str(device), "push",
+                    *[str(item) for item in adb_sources],
+                    str(adb_destination),
+                ]
 
             print(
                 "ADB FAST PUSH:",
@@ -1950,8 +1957,8 @@ class ADBEngine(QObject):
 
             # secure_mkdirs may create a nested directory and then fail while
             # applying its metadata. Verify the Saved root and exact partial parent
-            # read-only, then retry the incomplete file/tree. The following bulk
-            # pass uses ADB --sync to avoid retransferring completed files.
+            # read-only, then retry the incomplete file/tree using the selected
+            # transfer mode. Sync is enabled only when the phone's Sync toggle is on.
             # Never create Saved or delete/rename phone files in this recovery path.
             retry_parent = self._secure_mkdirs_retry_parent(
                 requested_destination,
@@ -2001,6 +2008,7 @@ class ADBEngine(QObject):
                             secure_mkdir_retry_paths,
                             secure_retry_file,
                             True,
+                            sync_enabled,
                         ),
                         name=f"ADB-secure-mkdir-full-retry-{device}",
                         daemon=True,
@@ -2017,8 +2025,8 @@ class ADBEngine(QObject):
                 )
 
             # A disconnected handset often makes adb push exit with a transport error.
-            # Wait for the same serial to return. Re-send only the interrupted file,
-            # then let ADB --sync skip files already completed on the device.
+            # Wait for the same serial to return and retry the incomplete data using
+            # the same selected transfer mode; never silently enable Sync for the user.
             stderr_lower = (combined_output or stderr_text or "").lower()
             disconnect_markers = (
                 "device offline",
@@ -2132,7 +2140,7 @@ class ADBEngine(QObject):
 
 
     @Slot(str, str, str)
-    def push(self, device, source, destination):
+    def push(self, device, source, destination, sync_enabled=False):
 
         if self._thread and self._thread.is_alive():
             return
@@ -2151,7 +2159,11 @@ class ADBEngine(QObject):
             args=(
                 device,
                 source,
-                destination
+                destination,
+                None,
+                None,
+                False,
+                bool(sync_enabled),
             ),
             daemon=True
         )
