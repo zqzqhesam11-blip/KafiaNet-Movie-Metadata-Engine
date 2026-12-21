@@ -1844,6 +1844,7 @@ class ADBEngine(QObject):
                     secure_mkdir_retry_paths,
                     None,
                     True,
+                    sync_enabled,
                 )
                 return
 
