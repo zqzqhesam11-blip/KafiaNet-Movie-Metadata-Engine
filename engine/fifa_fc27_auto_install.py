@@ -1699,10 +1699,18 @@ def _stream_fifa_fc27_to_andunpr(
                     process.wait(timeout=10)
                 except Exception:
                     pass
+        if reader is not None:
+            reader.join(timeout=15)
+        output = captured.decode("utf-8", errors="replace").strip()
+        lowered = output.casefold()
         if monitor_state["timed_out"]:
             raise RuntimeError("انتهت مهلة إرسال تدفق FIFA إلى الهاتف.") from exc
         if engine._cancel_event.is_set() or monitor_state["cancelled"]:
             raise RuntimeError("تم إلغاء إرسال FIFA.") from exc
+        if "no space left on device" in lowered or "enospc" in lowered:
+            raise RuntimeError("لا توجد مساحة كافية في AndUnpr لاستقبال ملفات FIFA.") from exc
+        if output:
+            raise RuntimeError("فشل استخراج تدفق FIFA مباشرة داخل AndUnpr: " + output) from exc
         raise
     finally:
         monitor_stop.set()
