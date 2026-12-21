@@ -1983,7 +1983,7 @@ ApplicationWindow {
                     Button {
                         width: transferPanel.width < 390 ? 38 : 68
                         height: 34
-                        text: window.transferPanel.width < 390
+                        text: transferPanel.width < 390
                               ? "↕"
                               : window.transferPanelCollapsed ? "تكبير" : "تصغير"
                         onClicked: window.transferPanelCollapsed = !window.transferPanelCollapsed

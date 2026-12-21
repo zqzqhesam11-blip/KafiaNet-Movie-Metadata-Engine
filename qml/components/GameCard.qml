@@ -10,7 +10,20 @@ Item {
     property string gameColor: "#00D9FF"
     property string sourcePath: ""
     property var childGameItems: []
+    property var selectedChildGame: null
     signal hoverChanged(bool hovered)
+
+    function activeGameName() {
+        return root.selectedChildGame
+                ? String(root.selectedChildGame.name || root.gameName)
+                : root.gameName
+    }
+
+    function activeSourcePath() {
+        return root.selectedChildGame
+                ? String(root.selectedChildGame.sourcePath || root.sourcePath)
+                : root.sourcePath
+    }
     property bool isCustom: false
     property bool hasVersions: !isCustom && (gameName === "eFootball" || gameName === "Grand Theft Auto")
     property string selectedVersion: ""
@@ -22,7 +35,8 @@ Item {
     property real cardScale: Math.max(0.72, Math.min(1.0, root.width / 245))
 
     function openCustomCopyDialog() {
-        var safeName = root.gameName.replace(/[\\/]/g, "_")
+        var activeName = root.activeGameName()
+        var safeName = activeName.replace(/[\\/]/g, "_")
         customDestinationField.text = "/sdcard/Download/KafiaNetControlPro/" + safeName + "/"
         customDestinationError.visible = false
         customCopyDialog.open()
@@ -32,6 +46,7 @@ Item {
         if (!appController || !root.sourcePath.length)
             return
         root.childGameItems = appController.getDashboardGameChildren(root.sourcePath) || []
+        root.selectedChildGame = null
         childGameGallery.open()
     }
 
@@ -156,7 +171,7 @@ Item {
             anchors.bottomMargin: 16 * root.cardScale
 
             objectName: "gameCardNameLabel"
-            text: root.gameName
+            text: root.activeGameName()
 
             color: "white"
 
@@ -206,7 +221,7 @@ Item {
                 spacing: 8 * root.cardScale
 
                 Text {
-                    text: root.gameName
+                    text: root.activeGameName()
                     width: parent.width
                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                     color: "white"
@@ -224,7 +239,7 @@ Item {
                 }
 
                 Text {
-                    text: "📂 المصدر: " + (root.sourcePath.length > 0 ? root.sourcePath : "العابي/" + root.gameName)
+                    text: "📂 المصدر: " + (root.activeSourcePath().length > 0 ? root.activeSourcePath() : "العابي/" + root.activeGameName())
 
                     color: "#D0D5E0"
 
@@ -283,6 +298,7 @@ Item {
                     Row {
                         width: parent.width
                         spacing: 7 * root.cardScale
+                        visible: !root.selectedChildGame
 
                         Button {
                             width: (parent.width - 7 * root.cardScale) / 2
@@ -350,12 +366,23 @@ Item {
                     Row {
                         width: parent.width
                         spacing: 7 * root.cardScale
-                        visible: !root.isPrivateInstaller
+                        visible: !root.isPrivateInstaller || Boolean(root.selectedChildGame)
 
                         Button {
-                            width: (parent.width - 7 * root.cardScale) / 2
+                            width: root.selectedChildGame
+                                   ? parent.width
+                                   : (parent.width - 7 * root.cardScale) / 2
                             height: 36 * root.cardScale
                             onClicked: {
+                                if (root.selectedChildGame) {
+                                    var selectedPath = root.activeSourcePath()
+                                    var selectedName = root.activeGameName()
+                                    if (appController.hasDiscoveredAndroidFolders(selectedPath))
+                                        appController.copyDiscoveredFolder(selectedPath, selectedName)
+                                    else
+                                        root.openCustomCopyDialog()
+                                    return
+                                }
                                 if (root.isCustom) {
                                     if (appController.hasDiscoveredAndroidFolders(root.sourcePath))
                                         appController.copyDiscoveredFolder(root.sourcePath, root.gameName)
@@ -388,6 +415,7 @@ Item {
                         }
 
                         Button {
+                            visible: !root.selectedChildGame
                             width: (parent.width - 7 * root.cardScale) / 2
                             height: 36 * root.cardScale
                             onClicked: {
@@ -417,6 +445,7 @@ Item {
                     }
 
                     Button {
+                        visible: !root.selectedChildGame
                         width: parent.width
                         height: 36 * root.cardScale
                         onClicked: {
@@ -772,8 +801,8 @@ Item {
                     text: "بدء النسخ"
                     onClicked: {
                         var ok = appController.copyDiscoveredFolder(
-                            root.sourcePath,
-                            root.gameName,
+                            root.activeSourcePath(),
+                            root.activeGameName(),
                             customDestinationField.text
                         )
                         customDestinationError.visible = !ok
@@ -824,14 +853,6 @@ Item {
                 }
             }
 
-            Text {
-                Layout.fillWidth: true
-                text: "الألعاب الموجودة مباشرة داخل هذا المجلد. تظهر العناصر التي تحتوي على صورة في المجلد نفسه فقط."
-                color: "#AAB8C8"
-                font.pixelSize: 11
-                wrapMode: Text.WordWrap
-            }
-
             GridView {
                 id: childGameGrid
                 Layout.fillWidth: true
@@ -849,8 +870,19 @@ Item {
                     height: 208
                     radius: 15
                     color: "#151F30"
-                    border.width: 1
-                    border.color: "#35465D"
+                    border.width: childGameArea.containsMouse ? 2 : 1
+                    border.color: childGameArea.containsMouse ? root.gameColor : "#35465D"
+
+                    MouseArea {
+                        id: childGameArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.selectedChildGame = modelData
+                            childGameGallery.close()
+                        }
+                    }
 
                     Column {
                         anchors.fill: parent

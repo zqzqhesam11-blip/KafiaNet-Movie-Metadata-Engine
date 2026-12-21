@@ -51,12 +51,17 @@ Item {
         return result
     }
 
+    function autoScrollAtEnd() {
+        return dashboardFlickable.contentY
+                >= Math.max(0, dashboardFlickable.contentHeight - dashboardFlickable.height) - 1
+    }
+
     function pauseAutoScrollForManualInput() {
         root.autoScrollArmed = false
         autoScrollAnimation.stop()
 
         if (root.autoScrollEnabled && !root.cardHovered
-                && root.searchText.trim().length === 0) {
+                && root.searchText.trim().length === 0 && !root.autoScrollAtEnd()) {
             autoScrollResumeTimer.restart()
         } else {
             autoScrollResumeTimer.stop()
@@ -96,8 +101,6 @@ Item {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
-        // Mouse-wheel and touchpad scrolling must always win over auto-scroll.
-        // blocking:false lets Flickable keep its normal native scroll behavior.
         WheelHandler {
             target: null
             blocking: false
@@ -111,8 +114,10 @@ Item {
         onMovementStarted: root.pauseAutoScrollForManualInput()
         onMovementEnded: {
             if (root.autoScrollEnabled && !root.cardHovered
-                    && root.searchText.trim().length === 0) {
+                    && root.searchText.trim().length === 0 && !root.autoScrollAtEnd()) {
                 autoScrollResumeTimer.restart()
+            } else {
+                autoScrollResumeTimer.stop()
             }
         }
 
@@ -196,17 +201,23 @@ Item {
             id: autoScrollAnimation
             target: dashboardFlickable
             property: "contentY"
-            // Resume from the position chosen by the user, not from the top.
             to: Math.max(0, dashboardFlickable.contentHeight - dashboardFlickable.height)
             duration: Math.max(
-                12000,
+                1,
                 Math.round(
-                    Math.max(0, dashboardFlickable.contentHeight - dashboardFlickable.height)
-                    * 1000 / 22
+                    Math.max(
+                        0,
+                        dashboardFlickable.contentHeight - dashboardFlickable.height
+                        - dashboardFlickable.contentY
+                    ) * 1000 / 22
                 )
             )
-            loops: Animation.Infinite
+            loops: 1
             easing.type: Easing.Linear
+            onFinished: {
+                root.autoScrollArmed = false
+                autoScrollResumeTimer.stop()
+            }
             running: root.autoScrollEnabled
                      && root.autoScrollArmed
                      && !root.cardHovered
@@ -230,7 +241,8 @@ Item {
             onTriggered: {
                 if (root.autoScrollEnabled && !root.cardHovered
                         && !dashboardFlickable.moving
-                        && root.searchText.trim().length === 0) {
+                        && root.searchText.trim().length === 0
+                        && !root.autoScrollAtEnd()) {
                     root.autoScrollArmed = true
                 }
             }
@@ -269,8 +281,10 @@ Item {
             autoScrollResumeTimer.stop()
             autoScrollAnimation.stop()
             scrollToTopAnimation.restart()
-        } else if (autoScrollEnabled && !cardHovered) {
+        } else if (autoScrollEnabled && !cardHovered && !autoScrollAtEnd()) {
             autoScrollResumeTimer.restart()
+        } else {
+            autoScrollResumeTimer.stop()
         }
     }
 
