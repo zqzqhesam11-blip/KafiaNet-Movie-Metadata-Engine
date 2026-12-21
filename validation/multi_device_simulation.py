@@ -3550,7 +3550,7 @@ def test_paths_and_ui():
         assert resize_handle in qml
     assert "cursorShape: Qt.SizeHorCursor" in qml
     assert "cursorShape: Qt.SizeVerCursor" in qml
-    assert 'text: window.transferPanel.width < 390 ? "↕" : window.transferPanelCollapsed ? "تكبير" : "تصغير"' in qml_compact
+    assert 'text: transferPanel.width < 390 ? "↕" : window.transferPanelCollapsed ? "تكبير" : "تصغير"' in qml_compact
     assert "transferCompletedBadge" in qml
     assert "onTransferSummaryChanged(summary)" in qml
     device_header_start = qml.index('text: window.activePage === "الاستراحة"')
