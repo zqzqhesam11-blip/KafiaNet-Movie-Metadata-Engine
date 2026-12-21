@@ -1308,8 +1308,9 @@ ApplicationWindow {
 
                         Rectangle {
 
-                            width: 190
-                            height: 58
+                            // Keep the device picker inside the red boundary marked by the user.
+                            width: 148
+                            height: 52
 
                             radius: 12
 
@@ -3056,7 +3057,7 @@ ApplicationWindow {
                         id: deviceSelectionCheckBox
                         x: 0
                         y: 0
-                        width: parent.width - (modelData.type === "usb_storage" ? 0 : 124)
+                        width: parent.width - (modelData.type === "usb_storage" ? 0 : 160)
                         height: parent.height
                         leftPadding: 38
                         rightPadding: 10
@@ -3144,8 +3145,8 @@ ApplicationWindow {
                     Button {
                         id: renameDeviceButton
                         objectName: "renameDeviceButton"
-                        anchors.right: continueDeviceButton.left
-                        anchors.rightMargin: 6
+                        anchors.right: syncDeviceButton.left
+                        anchors.rightMargin: 5
                         anchors.verticalCenter: parent.verticalCenter
                         width: 28
                         height: 28
@@ -3181,11 +3182,99 @@ ApplicationWindow {
                     }
 
                     Button {
+                        id: syncDeviceButton
+                        objectName: "syncDeviceButton"
+                        anchors.right: protectedPathDeviceButton.left
+                        anchors.rightMargin: 5
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 27
+                        height: 28
+                        visible: modelData.type !== "usb_storage"
+                        enabled: visible && !Boolean(modelData.busy)
+                        checkable: true
+                        checked: Boolean(modelData.syncEnabled)
+                        padding: 0
+                        ToolTip.visible: hovered
+                        ToolTip.text: checked
+                                      ? "Sync مفعّل: يتخطى الملفات غير الأحدث على الهاتف."
+                                      : "Sync متوقف: نسخ سريع ويستبدل الملفات الموجودة."
+                        contentItem: Text {
+                            text: "↻"
+                            color: syncDeviceButton.checked ? "#A6F4D0"
+                                  : syncDeviceButton.enabled ? "#B7D4E6" : "#788695"
+                            font.pixelSize: 18
+                            font.bold: true
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            radius: 8
+                            color: syncDeviceButton.checked ? "#174B3E"
+                                  : syncDeviceButton.enabled
+                                    ? (syncDeviceButton.hovered ? "#1B3448" : "#142536")
+                                    : "#171F2A"
+                            border.width: 1
+                            border.color: syncDeviceButton.checked ? "#42D995"
+                                          : syncDeviceButton.enabled ? "#36546D" : "#303B49"
+                        }
+                        onClicked: {
+                            if (!appController.setDeviceSyncEnabled(
+                                    modelData.serial, checked)) {
+                                checked = Boolean(modelData.syncEnabled)
+                            }
+                        }
+                    }
+
+                    Button {
+                        id: protectedPathDeviceButton
+                        objectName: "protectedPathDeviceButton"
+                        anchors.right: continueDeviceButton.left
+                        anchors.rightMargin: 5
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 27
+                        height: 28
+                        visible: modelData.type !== "usb_storage"
+                        enabled: visible && !Boolean(modelData.busy)
+                        checkable: true
+                        checked: Boolean(modelData.protectedPathEnabled)
+                        padding: 0
+                        ToolTip.visible: hovered
+                        ToolTip.text: checked
+                                      ? "طلب المسار المحمي مفعّل لهذا الهاتف. لا تعمل إلا الألعاب التي لديها محرك محمي معتمد."
+                                      : "عند تفعيله يطلب تعديل التطبيق للمسار المحمي؛ يعتمد توفره على اللعبة."
+                        contentItem: Text {
+                            text: "▣"
+                            color: protectedPathDeviceButton.checked ? "#9BD7FF"
+                                  : protectedPathDeviceButton.enabled ? "#B7D4E6" : "#788695"
+                            font.pixelSize: 15
+                            font.bold: true
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            radius: 8
+                            color: protectedPathDeviceButton.checked ? "#173E58"
+                                  : protectedPathDeviceButton.enabled
+                                    ? (protectedPathDeviceButton.hovered ? "#1B3448" : "#142536")
+                                    : "#171F2A"
+                            border.width: 1
+                            border.color: protectedPathDeviceButton.checked ? "#5BB8F4"
+                                          : protectedPathDeviceButton.enabled ? "#36546D" : "#303B49"
+                        }
+                        onClicked: {
+                            if (!appController.setDeviceProtectedPathEnabled(
+                                    modelData.serial, checked)) {
+                                checked = Boolean(modelData.protectedPathEnabled)
+                            }
+                        }
+                    }
+
+                    Button {
                         id: continueDeviceButton
                         objectName: "continueDeviceButton"
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 82
+                        width: 56
                         height: 34
                         checkable: true
                         checked: Boolean(modelData.continueEnabled)
@@ -3198,7 +3287,7 @@ ApplicationWindow {
                                       ? "سيُسجل الهاتف في تكملة عند نجاح النسخ."
                                       : "فعّل الخيار لإضافة الهاتف إلى سجل تكملة بعد اكتمال النسخ."
                         contentItem: Text {
-                            text: continueDeviceButton.checked ? "✓ تكملة" : "تكملة"
+                            text: continueDeviceButton.checked ? "✓" : "تكملة"
                             color: continueDeviceButton.checked ? "#E8FFF4"
                                   : continueDeviceButton.enabled ? "#B7D4E6" : "#788695"
                             font.pixelSize: 11
