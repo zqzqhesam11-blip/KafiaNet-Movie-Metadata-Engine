@@ -2145,7 +2145,7 @@ class ADBEngine(QObject):
             )
 
 
-    @Slot(str, str, str)
+    @Slot(str, str, str, bool)
     def push(self, device, source, destination, sync_enabled=False):
 
         if self._thread and self._thread.is_alive():
