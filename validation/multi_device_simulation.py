@@ -3734,7 +3734,7 @@ def test_paths_and_ui():
     efootball_engine_source = Path("engine/efootball_saf_engine.py").read_text(encoding="utf-8")
     assert "versionCode 23" in helper_gradle
     assert "versionName '1.8.1'" in helper_gradle
-    assert "def install_helper_if_outdated(" in efootball_engine_source
+    assert "def _ensure_helper(self, device):" in efootball_engine_source
     assert "if installed_code >= 23:" in efootball_engine_source
     assert ".version(14)" in helper_activity_java
     assert "Shizuku.addBinderDeadListener(binderDead);" in helper_activity_java
