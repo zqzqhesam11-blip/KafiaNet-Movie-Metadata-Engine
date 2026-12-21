@@ -12,6 +12,19 @@ Item {
                                               ? appController.getOemCompatibilityChecksEnabled()
                                               : false
     property string reportText: "فعّل الفحص ثم حدّد هاتفاً متصلاً واضغط «فحص الجهاز»."
+    property bool autoScrollEnabled: appController
+                                      ? appController.getDashboardAutoScrollEnabled() : true
+    property string backupStatusText: "النسخة الاحتياطية تحفظ قاعدة الأجهزة وسجل النقل بصيغة JSON غير مشفّرة."
+    property string backupMode: "export"
+
+    function openDataBackupDialog(mode) {
+        root.backupMode = mode === "import" ? "import" : "export"
+        backupOperationPassword.text = ""
+        backupOperationError.text = ""
+        dataBackupPasswordDialog.open()
+        Qt.callLater(function() { backupOperationPassword.forceActiveFocus() })
+    }
+
 
     function runDeviceCheck() {
         if (!appController || !root.compatibilityChecksEnabled || !root.selectedSerial.length)
@@ -165,6 +178,68 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
+            Layout.preferredHeight: 150
+            radius: 10
+            color: "#101722"
+            border.width: 1
+            border.color: "#2B394B"
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 5
+
+                Text {
+                    text: "مكتبة الألعاب والنسخ الاحتياطي"
+                    color: "#66E8C1"
+                    font.pixelSize: 14
+                    font.bold: true
+                }
+
+                Switch {
+                    id: autoScrollSwitch
+                    objectName: "dashboardAutoScrollSwitch"
+                    text: "التمرير التلقائي البطيء في مكتبة الألعاب"
+                    checked: root.autoScrollEnabled
+                    onToggled: {
+                        if (appController
+                                && appController.setDashboardAutoScrollEnabled(checked)) {
+                            root.autoScrollEnabled = checked
+                        } else {
+                            checked = root.autoScrollEnabled
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Button {
+                        objectName: "exportDeviceHistoryBackupButton"
+                        Layout.fillWidth: true
+                        text: "تصدير الأجهزة والسجل"
+                        onClicked: root.openDataBackupDialog("export")
+                    }
+                    Button {
+                        objectName: "importDeviceHistoryBackupButton"
+                        Layout.fillWidth: true
+                        text: "استيراد الأجهزة والسجل"
+                        onClicked: root.openDataBackupDialog("import")
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.backupStatusText
+                    color: "#94A7BC"
+                    font.pixelSize: 9
+                    wrapMode: Text.WordWrap
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
             Layout.preferredHeight: 104
             radius: 10
             color: "#101722"
@@ -253,6 +328,105 @@ Item {
             Button {
                 text: "أدوات Android الرسمية"
                 onClicked: Qt.openUrlExternally("https://developer.android.com/tools/releases/platform-tools")
+            }
+        }
+    }
+
+    Dialog {
+        id: dataBackupPasswordDialog
+        objectName: "dataBackupPasswordDialog"
+        parent: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.NoAutoClose
+        width: Math.min(430, root.width - 36)
+        height: 290
+        anchors.centerIn: Overlay.overlay
+        standardButtons: Dialog.NoButton
+
+        background: Rectangle {
+            radius: 16
+            color: "#101722"
+            border.width: 1
+            border.color: "#2C5870"
+        }
+
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 10
+
+            Text {
+                Layout.fillWidth: true
+                text: root.backupMode === "export"
+                      ? "تصدير قاعدة الأجهزة وسجل النقل"
+                      : "استيراد قاعدة الأجهزة وسجل النقل"
+                color: "#F5F8FC"
+                font.pixelSize: 16
+                font.bold: true
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: root.backupMode === "import"
+                      ? "سيستبدل الاستيراد قاعدة الأجهزة المحفوظة وسجل النقل الحاليين. لن يغيّر كلمة مرور دخول التطبيق أو بقية إعداداته."
+                      : "كلمة المرور مطلوبة لتنفيذ التصدير فقط. ملف JSON الناتج غير مشفّر."
+                color: "#AAB8C8"
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+
+            TextField {
+                id: backupOperationPassword
+                objectName: "dataBackupOperationPasswordField"
+                Layout.fillWidth: true
+                echoMode: TextInput.Password
+                placeholderText: "كلمة مرور النسخ الاحتياطي"
+                selectByMouse: true
+                onAccepted: backupOperationRunButton.clicked()
+            }
+
+            Text {
+                id: backupOperationError
+                Layout.fillWidth: true
+                visible: text.length > 0
+                color: "#FF8B8B"
+                font.pixelSize: 10
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Button {
+                    Layout.fillWidth: true
+                    text: "إلغاء"
+                    onClicked: dataBackupPasswordDialog.close()
+                }
+                Button {
+                    id: backupOperationRunButton
+                    Layout.fillWidth: true
+                    text: root.backupMode === "export" ? "تصدير" : "استيراد"
+                    onClicked: {
+                        if (!appController) {
+                            backupOperationError.text = "محرك التطبيق غير متاح."
+                            return
+                        }
+                        var password = backupOperationPassword.text
+                        var ok = root.backupMode === "export"
+                                 ? appController.exportDeviceHistoryBackup(password)
+                                 : appController.importDeviceHistoryBackup(password)
+                        if (ok) {
+                            root.backupStatusText = root.backupMode === "export"
+                                    ? "تم تصدير قاعدة الأجهزة وسجل النقل."
+                                    : "تم استيراد قاعدة الأجهزة وسجل النقل."
+                            backupOperationPassword.text = ""
+                            dataBackupPasswordDialog.close()
+                        } else {
+                            backupOperationError.text = "لم تنجح العملية. تحقق من كلمة المرور أو اختر ملفاً صالحاً."
+                        }
+                    }
+                }
             }
         }
     }
