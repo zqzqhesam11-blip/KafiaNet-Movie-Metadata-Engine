@@ -420,10 +420,8 @@ class _SafeGtaIvAdb:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
+                text=False,
+                bufsize=0,
                 creationflags=self._creation_flags(),
                 close_fds=True,
                 shell=False,
@@ -435,9 +433,10 @@ class _SafeGtaIvAdb:
 
         with self.engine._process_lock:
             self.engine._current_process = process
-        captured: list[str] = []
+        captured = bytearray()
         recent = ""
         last_percent = -1
+        max_output_bytes = 256 * 1024
 
         def read_progress() -> None:
             nonlocal recent, last_percent
@@ -445,11 +444,15 @@ class _SafeGtaIvAdb:
             if stream is None:
                 return
             while True:
-                character = stream.read(1)
-                if not character:
+                # Read buffered blocks instead of one character at a time. ADB
+                # may print a progress line for every file in a large FIFA tree.
+                chunk = stream.read1(64 * 1024)
+                if not chunk:
                     break
-                captured.append(character)
-                recent = (recent + character)[-256:]
+                if len(captured) < max_output_bytes:
+                    captured.extend(chunk[:max_output_bytes - len(captured)])
+                decoded = chunk.decode("utf-8", errors="replace")
+                recent = (recent + decoded)[-256:]
                 if progress_callback is not None:
                     matches = re.findall(r"(\d{1,3})%", recent)
                     if matches:
@@ -489,7 +492,7 @@ class _SafeGtaIvAdb:
             if reader.is_alive() and process.stdout is not None:
                 process.stdout.close()
                 reader.join(timeout=2)
-            output = "".join(captured)
+            output = captured.decode("utf-8", errors="replace")
             return subprocess.CompletedProcess(
                 command,
                 1 if timed_out else process.returncode,
