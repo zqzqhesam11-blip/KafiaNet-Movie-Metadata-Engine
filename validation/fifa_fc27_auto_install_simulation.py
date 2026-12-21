@@ -23,7 +23,6 @@ from engine.fifa_fc27_auto_install import (
     FifaFc27TreeStats,
     _fifa_fc27_smali_is_patched,
     _patch_fifa_fc27_smali,
-    _build_fifa_fc27_transfer_manifest,
     _write_fifa_fc27_tar_stream,
     classify_fifa_fc27_device,
     resolve_fifa_fc27_sources,
@@ -362,23 +361,22 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             root = Path(temporary)
             _make_fc27_source(root)
             sources = resolve_fifa_fc27_sources(root, fast_transfer=True)
-            entries, total_files, total_bytes = _build_fifa_fc27_transfer_manifest(sources)
 
-            self.assertEqual(total_files, 5)
-            self.assertEqual(total_bytes, 5 + 6 + 7 + 7 + 8)
             archive_buffer = io.BytesIO()
-            progress = []
-            sent = _write_fifa_fc27_tar_stream(
-                archive_buffer,
-                entries,
-                total_bytes=total_bytes,
-                progress_callback=lambda *values: progress.append(values),
-                cancel_check=lambda: False,
-            )
-            self.assertEqual(sent, total_bytes)
-            self.assertTrue(progress)
-            self.assertEqual(progress[-1][0], total_bytes)
-            self.assertTrue(progress[-1][4])
+            # The sender must enumerate and stream live; it must not walk the
+            # whole source first or construct a file-name/size manifest.
+            with patch(
+                "engine.fifa_fc27_auto_install.os.walk",
+                side_effect=AssertionError("a pre-transfer tree scan was attempted"),
+            ):
+                files_sent, bytes_sent = _write_fifa_fc27_tar_stream(
+                    archive_buffer,
+                    sources,
+                    cancel_check=lambda: False,
+                )
+
+            self.assertEqual(files_sent, 5)
+            self.assertEqual(bytes_sent, 5 + 6 + 7 + 7 + 8)
 
             archive_buffer.seek(0)
             with tarfile.open(fileobj=archive_buffer, mode="r:") as archive:
@@ -414,12 +412,10 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             root = Path(temporary)
             _make_fc27_source(root)
             sources = resolve_fifa_fc27_sources(root, fast_transfer=True)
-            entries, _total_files, total_bytes = _build_fifa_fc27_transfer_manifest(sources)
             with self.assertRaisesRegex(RuntimeError, "تم إلغاء"):
                 _write_fifa_fc27_tar_stream(
                     io.BytesIO(),
-                    entries,
-                    total_bytes=total_bytes,
+                    sources,
                     cancel_check=lambda: True,
                 )
 
