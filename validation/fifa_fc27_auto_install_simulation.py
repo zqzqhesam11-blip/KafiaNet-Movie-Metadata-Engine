@@ -4,6 +4,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 import sys
 
@@ -20,9 +21,7 @@ from engine.fifa_fc27_auto_install import (
     FifaFc27TreeStats,
     _fifa_fc27_smali_is_patched,
     _patch_fifa_fc27_smali,
-    _promote_staged_fifa_root,
     _push_tree,
-    _tree_summary_matches,
     classify_fifa_fc27_device,
     resolve_fifa_fc27_sources,
 )
@@ -348,15 +347,17 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
         self.assertNotIn("/data/user/0/", FIFA_FC27_FINAL_ROOT)
         self.assertNotIn("/Android/data/", FIFA_FC27_FINAL_ROOT)
 
-    def test_fifa_fast_replace_deletes_old_root_without_backup(self):
-        adb = _FakePromotionAdb()
-        _promote_staged_fifa_root(adb, "/storage/emulated/0/.CNPlayHubInstall/FIFA27/AndUnpr")
-        self.assertEqual(adb.calls[1], ["shell", "rm", "-rf", FIFA_FC27_FINAL_ROOT])
-        self.assertEqual(
-            adb.calls[2],
-            ["shell", "mv", "/storage/emulated/0/.CNPlayHubInstall/FIFA27/AndUnpr", FIFA_FC27_FINAL_ROOT],
-        )
-        self.assertFalse(any("Backup" in str(call) for call in adb.calls))
+    def test_fifa_final_layout_is_direct_and_staging_is_not_configured(self):
+        self.assertEqual(FIFA_FC27_FINAL_ROOT, "/storage/emulated/0/AndUnpr")
+        source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
+        direct_install = source.split("def run_fifa_fc27_private_install(", 1)[1]
+        self.assertIn('FIFA_FC27_FINAL_DATA = FIFA_FC27_FINAL_ROOT + "/data"', source)
+        self.assertIn('FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb"', source)
+        self.assertIn('["shell", "mkdir", "-p", FIFA_FC27_FINAL_DATA, FIFA_FC27_FINAL_OBB]', direct_install)
+        self.assertNotIn("stage_root", direct_install)
+        self.assertNotIn("_remote_tree_summary(", direct_install)
+        self.assertNotIn("_verify_remote_obb(", direct_install)
+        self.assertNotIn('_promote_staged_fifa_root(', direct_install)
 
     def test_fifa_engine_has_no_classes3_rejection_or_backup_promotion(self):
         engine_source = (
@@ -366,25 +367,46 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
         self.assertNotIn("CNPlayHub-Backup", engine_source)
         self.assertNotIn("_rollback_failed_fifa_promotion", engine_source)
 
-    def test_fifa_push_uses_fast_overwrite_by_default_and_sync_only_when_selected(self):
+    def test_fifa_push_sends_both_data_roots_in_one_non_sync_adb_batch(self):
         adb = _FakePushAdb()
         engine = _FakeProgressEngine()
         _push_tree(
-            adb, engine, "D:/source/data", "/storage/emulated/0/AndUnpr/data",
-            "DATA", 5, 95,
+            adb, engine,
+            ["D:/source/com.ea.gp.fifaworld1", "D:/source/com.ea.gp.fifaworld"],
+            "/storage/emulated/0/AndUnpr/data",
+            "DATA 1 + DATA 2", 3, 88,
         )
         _push_tree(
-            adb, engine, "D:/source/data", "/storage/emulated/0/AndUnpr/data",
-            "DATA", 5, 95, sync_enabled=True,
+            adb, engine, "D:/source/obb/com.ea.gp.fifaworld",
+            "/storage/emulated/0/AndUnpr/obb", "OBB", 88, 100,
         )
         self.assertEqual(
             adb.push_args[0],
-            ["push", "D:/source/data", "/storage/emulated/0/AndUnpr/data"],
+            ["push", "D:/source/com.ea.gp.fifaworld1",
+             "D:/source/com.ea.gp.fifaworld", "/storage/emulated/0/AndUnpr/data"],
         )
         self.assertEqual(
             adb.push_args[1],
-            ["push", "--sync", "D:/source/data", "/storage/emulated/0/AndUnpr/data"],
+            ["push", "D:/source/obb/com.ea.gp.fifaworld",
+             "/storage/emulated/0/AndUnpr/obb"],
         )
+        self.assertTrue(all("--sync" not in args for args in adb.push_args))
+
+    def test_fifa_fast_source_resolver_does_not_walk_file_trees(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _make_fc27_source(root)
+            with patch(
+                "engine.fifa_fc27_auto_install._safe_tree_stats",
+                side_effect=AssertionError("full source tree scan was called"),
+            ):
+                sources = resolve_fifa_fc27_sources(root, fast_transfer=True)
+            self.assertTrue(sources.fast_transfer)
+            self.assertEqual(sources.total_files, 0)
+            self.assertEqual(sources.total_bytes, 0)
+            self.assertEqual(Path(sources.data1.path).name, FIFA_FC27_DATA1_NAME)
+            self.assertEqual(Path(sources.data2.path).name, FIFA_FC27_DATA2_NAME)
+            self.assertEqual(Path(sources.obb.path).name, FIFA_FC27_OBB_NAME)
 
 
     def test_source_discovery_matches_data1_data2_and_obb_layout(self):
@@ -419,17 +441,6 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             (root / "obb" / FIFA_FC27_OBB_NAME / "patch.26.com.ea.gp.fifaworld.obb").unlink()
             with self.assertRaisesRegex(ValueError, "patch"):
                 resolve_fifa_fc27_sources(root)
-
-    def test_partial_remote_tree_is_never_accepted_at_ninety_percent(self):
-        expected = FifaFc27TreeStats(
-            path="source",
-            file_count=100,
-            total_bytes=10_000,
-        )
-        self.assertFalse(_tree_summary_matches((100, 9_500), expected))
-        self.assertFalse(_tree_summary_matches((99, 10_500), expected))
-        self.assertTrue(_tree_summary_matches((100, 10_000), expected))
-        self.assertTrue(_tree_summary_matches((100, 10_240), expected))
 
     def test_device_requires_armeabi_v7a_compatibility(self):
         with self.assertRaisesRegex(ValueError, "armeabi-v7a"):
