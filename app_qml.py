@@ -4247,7 +4247,7 @@ class AppController(QObject):
             source_root = Path(configured_source).expanduser()
             if not source_root.is_absolute():
                 source_root = Path(self.source_root) / source_root
-            sources = resolve_fifa_fc27_sources(source_root)
+            sources = resolve_fifa_fc27_sources(source_root, fast_transfer=True)
         except Exception as exc:
             self.messageChanged.emit("تعذر تجهيز مصادر FIFA FC 27: " + str(exc))
             return False
@@ -4270,9 +4270,9 @@ class AppController(QObject):
                 "kind": "install",
                 "install_type": "fifa_fc27_private",
                 "fifa_fc27_sources": sources,
-                "sync_enabled": serial in self._sync_devices,
+                "sync_enabled": False,
                 "protected_path_requested": serial in self._protected_path_devices,
-                "status": "جاري فحص مصدر FIFA قبل إرسال الملفات",
+                "status": "جاري تجهيز مصدر FIFA للإرسال المباشر",
                 "percent": 0,
                 "operation": "تحديث APK ثم نقل DATA 1 وDATA 2 وOBB إلى مساحة التطبيق",
                 "speed": "--",
@@ -4323,6 +4323,7 @@ class AppController(QObject):
             "gta_iv_source_iso": sources.iso_path,
             "gta_iv_source_update": sources.update_path,
             "gta_iv_bundled_apk": str(apk_path),
+            "sync_enabled": False,
         })
         self._update_operation(
             serial,
@@ -4342,7 +4343,7 @@ class AppController(QObject):
                     "source_iso": sources.iso_path,
                     "source_update": sources.update_path,
                     "bundled_apk": str(apk_path),
-                    "sync_enabled": bool(operation.get("sync_enabled", False)),
+                    "sync_enabled": False,
                 },
                 name="KafiaNet-GTAIV-PrivateInstall-" + str(serial),
                 daemon=True,
@@ -4393,7 +4394,7 @@ class AppController(QObject):
                     "engine": engine,
                     "device": serial,
                     "sources": sources,
-                    "sync_enabled": bool(operation.get("sync_enabled", False)),
+                    "sync_enabled": False,
                 },
                 name="CNPlayHub-FIFA27-PrivateInstall-" + str(serial),
                 daemon=True,
