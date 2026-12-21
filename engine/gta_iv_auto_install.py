@@ -421,7 +421,7 @@ class _SafeGtaIvAdb:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=False,
-                bufsize=0,
+                bufsize=64 * 1024,
                 creationflags=self._creation_flags(),
                 close_fds=True,
                 shell=False,
