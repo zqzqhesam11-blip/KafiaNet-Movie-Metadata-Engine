@@ -11,6 +11,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 APP = (ROOT / "app_qml.py").read_text(encoding="utf-8")
 ADB = (ROOT / "engine" / "adb_engine.py").read_text(encoding="utf-8")
+FIFA_ENGINE = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
+GTA_IV_ENGINE = (ROOT / "engine" / "gta_iv_auto_install.py").read_text(encoding="utf-8")
 MAIN = (ROOT / "qml" / "main.qml").read_text(encoding="utf-8")
 DASHBOARD = (ROOT / "qml" / "pages" / "Dashboard.qml").read_text(encoding="utf-8")
 GAME_CARD = (ROOT / "qml" / "components" / "GameCard.qml").read_text(encoding="utf-8")
@@ -128,6 +130,23 @@ assert '"/destination/clear-small-saved"' in ADB
 assert "versionCode 23" in GRADLE and "versionName '1.8.1'" in GRADLE
 assert "versionCode='23' versionName='1.8.1'" in WORKFLOW
 assert "if installed_code >= 22:" in ADB
+
+# Dedicated game installers always use the requested direct, non-Sync path.
+fifa_queue = APP.split("def _install_fifa_fc27_from_pc_source", 1)[1].split("def _is_gta_iv_install", 1)[0]
+assert "resolve_fifa_fc27_sources(source_root, fast_transfer=True)" in APP
+assert '"sync_enabled": False' in fifa_queue
+fifa_transfer = FIFA_ENGINE.split("def run_fifa_fc27_private_install(", 1)[1]
+assert "fast_transfer=True" in fifa_transfer
+assert "FIFA_FC27_FINAL_ROOT" in fifa_transfer
+assert "--sync" not in fifa_transfer
+assert "stage_root" not in fifa_transfer
+assert "_remote_tree_summary(" not in fifa_transfer
+gta_queue = APP.split("def _start_gta_iv_private_install", 1)[1].split("def _start_fifa_fc27_private_install", 1)[0]
+assert '"sync_enabled": False' in gta_queue
+gta_transfer = GTA_IV_ENGINE.split("def run_gta_iv_private_install(", 1)[1].split("def _find_named_button", 1)[0]
+assert "del sync_enabled" in gta_transfer
+assert "transfer.upload_files(" in gta_transfer
+assert '"/upload/check?"' not in gta_transfer
 
 # Game library search, direct-child artwork gallery, and delayed slow scrolling.
 assert 'placeholderText: "ابحث عن لعبة..."' in DASHBOARD
