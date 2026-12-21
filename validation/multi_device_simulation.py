@@ -1589,8 +1589,9 @@ def test_saved_copy_never_changes_permissions_or_writes_probe_files():
     adb_source = Path(ROOT / "engine/adb_engine.py").read_text(encoding="utf-8")
     app_source = Path(ROOT / "app_qml.py").read_text(encoding="utf-8")
     push_start = adb_source.index("    def _push_thread(")
-    push_end = adb_source.index("    @Slot(str, str, str)\n    def push(", push_start)
+    push_end = adb_source.index("    @Slot(str, str, str, bool)\n    def push(", push_start)
     push_source = adb_source[push_start:push_end]
+    assert "sync_enabled=False" in adb_source[push_end:push_end + 220]
 
     assert "chmod -R a+rwX" not in adb_source
     assert "_set_remote_game_permissions" not in adb_source
