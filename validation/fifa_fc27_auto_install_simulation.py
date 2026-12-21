@@ -1,6 +1,8 @@
 """Regression tests for preserving FIFA FC 27 shared storage and skipping .nomedia."""
 from __future__ import annotations
 
+import io
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -21,7 +23,8 @@ from engine.fifa_fc27_auto_install import (
     FifaFc27TreeStats,
     _fifa_fc27_smali_is_patched,
     _patch_fifa_fc27_smali,
-    _push_tree,
+    _build_fifa_fc27_transfer_manifest,
+    _write_fifa_fc27_tar_stream,
     classify_fifa_fc27_device,
     resolve_fifa_fc27_sources,
 )
@@ -205,19 +208,6 @@ class _FakePromotionAdb:
         })()
 
 
-class _FakePushAdb:
-    def __init__(self):
-        self.push_args = []
-
-    def run_push_with_progress(self, arguments, timeout, progress_callback=None):
-        self.push_args.append(list(arguments))
-        return type("Result", (), {
-            "returncode": 0,
-            "stdout": "",
-            "stderr": "",
-        })()
-
-
 class FifaFc27AutoInstallSimulation(unittest.TestCase):
     def test_fifa_smali_patch_only_skips_nomedia_and_preserves_all_original_roots(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -367,30 +357,71 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
         self.assertNotIn("CNPlayHub-Backup", engine_source)
         self.assertNotIn("_rollback_failed_fifa_promotion", engine_source)
 
-    def test_fifa_push_sends_both_data_roots_in_one_non_sync_adb_batch(self):
-        adb = _FakePushAdb()
-        engine = _FakeProgressEngine()
-        _push_tree(
-            adb, engine,
-            ["D:/source/com.ea.gp.fifaworld1", "D:/source/com.ea.gp.fifaworld"],
-            "/storage/emulated/0/AndUnpr/data",
-            "DATA 1 + DATA 2", 3, 88,
-        )
-        _push_tree(
-            adb, engine, "D:/source/obb/com.ea.gp.fifaworld",
-            "/storage/emulated/0/AndUnpr/obb", "OBB", 88, 100,
-        )
-        self.assertEqual(
-            adb.push_args[0],
-            ["push", "D:/source/com.ea.gp.fifaworld1",
-             "D:/source/com.ea.gp.fifaworld", "/storage/emulated/0/AndUnpr/data"],
-        )
-        self.assertEqual(
-            adb.push_args[1],
-            ["push", "D:/source/obb/com.ea.gp.fifaworld",
-             "/storage/emulated/0/AndUnpr/obb"],
-        )
-        self.assertTrue(all("--sync" not in args for args in adb.push_args))
+    def test_fifa_one_tar_stream_preserves_all_three_original_andunpr_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _make_fc27_source(root)
+            sources = resolve_fifa_fc27_sources(root, fast_transfer=True)
+            entries, total_files, total_bytes = _build_fifa_fc27_transfer_manifest(sources)
+
+            self.assertEqual(total_files, 5)
+            self.assertEqual(total_bytes, 5 + 6 + 7 + 7 + 8)
+            archive_buffer = io.BytesIO()
+            progress = []
+            sent = _write_fifa_fc27_tar_stream(
+                archive_buffer,
+                entries,
+                total_bytes=total_bytes,
+                progress_callback=lambda *values: progress.append(values),
+                cancel_check=lambda: False,
+            )
+            self.assertEqual(sent, total_bytes)
+            self.assertTrue(progress)
+            self.assertEqual(progress[-1][0], total_bytes)
+            self.assertTrue(progress[-1][4])
+
+            archive_buffer.seek(0)
+            with tarfile.open(fileobj=archive_buffer, mode="r:") as archive:
+                members = {member.name.rstrip("/"): member for member in archive.getmembers()}
+                expected = {
+                    "data/com.ea.gp.fifaworld1/data/fixture.bin": b"DATA1",
+                    "data/com.ea.gp.fifaworld1/files/fixture.bin": b"FILES1",
+                    "data/com.ea.gp.fifaworld/data/sceneassets/fixture.rx3": b"RX3DATA",
+                    "obb/com.ea.gp.fifaworld/main.13.com.ea.gp.fifaworld.obb": b"MAINOBB",
+                    "obb/com.ea.gp.fifaworld/patch.26.com.ea.gp.fifaworld.obb": b"PATCHOBB",
+                }
+                for name, expected_bytes in expected.items():
+                    member = members.get(name)
+                    self.assertIsNotNone(member, name)
+                    with archive.extractfile(member) as stream:
+                        self.assertEqual(stream.read(), expected_bytes, name)
+
+                self.assertIn("data/com.ea.gp.fifaworld1", members)
+                self.assertIn("data/com.ea.gp.fifaworld", members)
+                self.assertIn("obb/com.ea.gp.fifaworld", members)
+
+    def test_fifa_install_uses_one_tar_stream_without_changing_final_root(self):
+        self.assertEqual(FIFA_FC27_FINAL_ROOT, "/storage/emulated/0/AndUnpr")
+        source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
+        direct_install = source.split("def run_fifa_fc27_private_install(", 1)[1]
+        self.assertIn("_stream_fifa_fc27_to_andunpr(adb, engine, current_sources)", direct_install)
+        self.assertNotIn("_push_tree(", direct_install)
+        self.assertIn('"shell", "-T", "toybox", "tar", "-xof", "-"', source)
+        self.assertNotIn('["push"', direct_install)
+
+    def test_fifa_tar_stream_stops_when_cancelled(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _make_fc27_source(root)
+            sources = resolve_fifa_fc27_sources(root, fast_transfer=True)
+            entries, _total_files, total_bytes = _build_fifa_fc27_transfer_manifest(sources)
+            with self.assertRaisesRegex(RuntimeError, "تم إلغاء"):
+                _write_fifa_fc27_tar_stream(
+                    io.BytesIO(),
+                    entries,
+                    total_bytes=total_bytes,
+                    cancel_check=lambda: True,
+                )
 
     def test_fifa_fast_source_resolver_does_not_walk_file_trees(self):
         with tempfile.TemporaryDirectory() as temporary:
