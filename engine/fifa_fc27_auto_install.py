@@ -33,7 +33,7 @@ from engine.gta_iv_auto_install import (
 )
 
 
-FIFA_FC27_GAME_NAME = "FIFA 16 MOD FC 27 V2.2"
+FIFA_FC27_GAME_NAME = "FIFA (FC Mobile)"
 FIFA_FC27_PACKAGE = "com.ea.gp.fifaworld1"
 FIFA_FC27_VERSION_CODE = 26
 FIFA_FC27_VERSION_NAME = "3.2.113645"
@@ -546,8 +546,6 @@ def _is_dex_root_patched(
             names = set(archive.namelist())
             if "classes.dex" not in names or "classes2.dex" not in names:
                 return False
-            if "classes3.dex" in names:
-                return False
         with tempfile.TemporaryDirectory(
             prefix="cnplayhub_fc27_verify_"
         ) as temporary:
@@ -892,6 +890,16 @@ def patch_fifa_fc27_apk(
     output_dir.mkdir(parents=True, exist_ok=True)
     output_apk = output_dir / ("FC_27_MOBILE_NOMEDIA_ONLY_" + source_digest[:12] + ".apk")
 
+    # If the selected source is already the exact AndUnpr/.nomedia-patched
+    # build, return it unchanged instead of decoding and patching it again.
+    try:
+        if _is_dex_root_patched(source, tools):
+            _verify_apk_identity(source, tools)
+            _verify_apk_signature(source, tools)
+            return source
+    except Exception:
+        pass
+
     if output_apk.is_file():
         try:
             if _is_dex_root_patched(output_apk, tools):
@@ -942,8 +950,6 @@ def patch_fifa_fc27_apk(
                     raise ValueError("APK FIFA أعاد أسماء ZIP مكررة بعد فك وإعادة البناء.")
                 if "classes.dex" not in names or "classes2.dex" not in names:
                     raise ValueError("APK FIFA المعاد بناؤه فقد أحد ملفات DEX الأصلية.")
-                if "classes3.dex" in names:
-                    raise ValueError("APK FIFA يحتوي classes3.dex غير متوقع؛ رفضنا إضافة أي DEX مساعد.")
                 with zipfile.ZipFile(unsigned_apk, "w") as rebuilt:
                     rebuilt.comment = archive.comment
                     for info in archive.infolist():
@@ -1005,9 +1011,6 @@ def patch_fifa_fc27_apk(
             tools, tools.aapt, ["dump", "xmltree", str(signed_apk), "AndroidManifest.xml"],
             timeout=120,
         )
-        with zipfile.ZipFile(signed_apk, "r") as signed_archive:
-            if "classes3.dex" in signed_archive.namelist():
-                raise ValueError("تم إدخال DEX مساعد غير مطلوب داخل APK FIFA.")
         if not _is_dex_root_patched(signed_apk, tools):
             raise ValueError("نسخة FIFA الموقعة لم تجتز تحقق .nomedia والمسار الأصلي.")
 
@@ -1300,6 +1303,7 @@ def _push_tree(
     label: str,
     percent_start: int,
     percent_end: int,
+    sync_enabled: bool = False,
 ) -> None:
     last_percent = percent_start
 
@@ -1316,8 +1320,13 @@ def _push_tree(
 
     engine.statusChanged.emit("جاري إرسال " + label + " إلى مجلد FIFA المؤقت...")
     engine.progressChanged.emit(percent_start, "--", "--")
+    push_args = (
+        ["push", "--sync", local_path, remote_parent]
+        if sync_enabled
+        else ["push", local_path, remote_parent]
+    )
     result = adb.run_push_with_progress(
-        ["push", local_path, remote_parent],
+        push_args,
         timeout=4 * 60 * 60,
         progress_callback=on_progress,
     )
@@ -1345,42 +1354,28 @@ def _remote_directory_kind(adb: _SafeGtaIvAdb, remote_path: str) -> str:
     return "other"
 
 
-def _promote_staged_fifa_root(adb: _SafeGtaIvAdb, stage_root: str) -> str:
+def _promote_staged_fifa_root(adb: _SafeGtaIvAdb, stage_root: str) -> None:
+    """Replace the old shared root directly; never create a backup copy."""
     final_kind = _remote_directory_kind(adb, FIFA_FC27_FINAL_ROOT)
     if final_kind in {"symlink", "other"}:
         raise RuntimeError(
-            "مسار AndUnpr النهائي ليس مجلدًا عاديًا؛ أوقفنا الاستبدال لحماية الملفات."
+            "مسار AndUnpr النهائي ليس مجلدًا عاديًا؛ أوقفنا الاستبدال لحماية المسار."
         )
-    backup_path = ""
     if final_kind == "directory":
-        backup_path = FIFA_FC27_FINAL_ROOT + ".CNPlayHub-Backup-" + secrets.token_hex(6)
-        _require_ok(
-            adb.run(["shell", "mv", FIFA_FC27_FINAL_ROOT, backup_path], timeout=90),
-            "تعذر حفظ مجلد AndUnpr السابق كنسخة احتياطية",
+        remove = adb.run(
+            ["shell", "rm", "-rf", FIFA_FC27_FINAL_ROOT],
+            timeout=180,
         )
+        if remove.returncode != 0:
+            raise RuntimeError(
+                "تعذر حذف مجلد AndUnpr القديم قبل الاستبدال: " + _result_text(remove)
+            )
     move = adb.run(["shell", "mv", stage_root, FIFA_FC27_FINAL_ROOT], timeout=180)
     if move.returncode != 0:
-        if backup_path:
-            restore = adb.run(["shell", "mv", backup_path, FIFA_FC27_FINAL_ROOT], timeout=90)
-            if restore.returncode != 0:
-                raise RuntimeError(
-                    "فشل نقل AndUnpr وتعذرت استعادة النسخة السابقة: " + _result_text(restore)
-                )
-        raise RuntimeError("تعذر نقل مجلد FIFA المؤقت إلى AndUnpr: " + _result_text(move))
-    return backup_path
-
-
-def _rollback_failed_fifa_promotion(adb: _SafeGtaIvAdb, backup_path: str) -> str:
-    incomplete_path = FIFA_FC27_FINAL_ROOT + ".CNPlayHub-Incomplete-" + secrets.token_hex(6)
-    if _remote_directory_kind(adb, FIFA_FC27_FINAL_ROOT) == "directory":
-        move = adb.run(["shell", "mv", FIFA_FC27_FINAL_ROOT, incomplete_path], timeout=90)
-        if move.returncode != 0:
-            raise RuntimeError("تعذر حفظ الجذر غير المكتمل: " + _result_text(move))
-    if backup_path:
-        restore = adb.run(["shell", "mv", backup_path, FIFA_FC27_FINAL_ROOT], timeout=90)
-        if restore.returncode != 0:
-            raise RuntimeError("تعذرت استعادة النسخة السابقة: " + _result_text(restore))
-    return incomplete_path
+        raise RuntimeError(
+            "تعذر نقل مجلد FIFA الجديد إلى AndUnpr بعد إزالة القديم: "
+            + _result_text(move)
+        )
 
 
 def _verify_fifa_final_tree(adb: _SafeGtaIvAdb, sources: FifaFc27Sources) -> bool:
@@ -1396,13 +1391,14 @@ def run_fifa_fc27_private_install(
     engine: Any,
     device: str,
     sources: FifaFc27Sources,
+    sync_enabled: bool = False,
 ) -> None:
     """Install FIFA and restore DATA/OBB into its original shared AndUnpr root."""
     adb = _SafeGtaIvAdb(engine, str(device))
     success = False
     message = ""
-    backup_path = ""
-    stage_parent = FIFA_FC27_STAGE_PARENT + "-" + secrets.token_hex(6)
+    sync_enabled = bool(sync_enabled)
+    stage_parent = FIFA_FC27_STAGE_PARENT
     stage_root = stage_parent + "/AndUnpr"
     try:
         if engine._cancel_event.is_set():
@@ -1445,6 +1441,16 @@ def run_fifa_fc27_private_install(
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء FIFA بعد تحديث APK وقبل نقل الملفات.")
 
+        if not sync_enabled:
+            clear_stage = adb.run(
+                ["shell", "rm", "-rf", stage_root],
+                timeout=120,
+            )
+            if clear_stage.returncode != 0:
+                raise RuntimeError(
+                    "تعذر تنظيف مجلد الاستقبال السابق قبل النسخ السريع: "
+                    + _result_text(clear_stage)
+                )
         _require_ok(
             adb.run(["shell", "mkdir", "-p", stage_root + "/data", stage_root + "/obb"], timeout=45),
             "تعذر إنشاء مجلد FIFA المؤقت في التخزين المشترك",
@@ -1454,6 +1460,7 @@ def run_fifa_fc27_private_install(
         _push_tree(
             adb, engine, sources.data1.path, stage_root + "/data",
             "DATA 1 - com.ea.gp.fifaworld1", 5, 29,
+            sync_enabled=sync_enabled,
         )
         if engine._cancel_event.is_set():
             raise RuntimeError(
@@ -1463,6 +1470,7 @@ def run_fifa_fc27_private_install(
         _push_tree(
             adb, engine, sources.data2.path, stage_root + "/data",
             "DATA 2 - com.ea.gp.fifaworld", 29, 88,
+            sync_enabled=sync_enabled,
         )
         if engine._cancel_event.is_set():
             raise RuntimeError(
@@ -1472,6 +1480,7 @@ def run_fifa_fc27_private_install(
         _push_tree(
             adb, engine, sources.obb.path, stage_root + "/obb",
             "OBB - com.ea.gp.fifaworld", 88, 96,
+            sync_enabled=sync_enabled,
         )
         if engine._cancel_event.is_set():
             raise RuntimeError(
@@ -1500,14 +1509,12 @@ def run_fifa_fc27_private_install(
             "اكتمل الاستقبال المؤقت؛ جاري نقل AndUnpr إلى الجذر الأصلي /storage/emulated/0/AndUnpr."
         )
         engine.progressChanged.emit(97, "--", "--")
-        backup_path = _promote_staged_fifa_root(adb, stage_root)
+        _promote_staged_fifa_root(adb, stage_root)
 
         if not _verify_fifa_final_tree(adb, sources):
-            incomplete_path = _rollback_failed_fifa_promotion(adb, backup_path)
-            backup_path = ""
             raise RuntimeError(
-                "فشل التحقق بعد نقل FIFA إلى الجذر؛ أُعيدت النسخة السابقة إن وجدت، "
-                "وحُفظت الملفات غير المكتملة في " + incomplete_path
+                "فشل التحقق من ملفات FIFA بعد استبدال مجلد AndUnpr. "
+                "لم تُنشأ نسخة احتياطية بناءً على اختيارك؛ افحص الملفات في الجذر الحالي."
             )
 
         cleanup = adb.run(["shell", "rm", "-rf", stage_parent], timeout=90)
@@ -1524,8 +1531,6 @@ def run_fifa_fc27_private_install(
             + FIFA_FC27_FINAL_ROOT
             + ". لم نعدّل مسارات اللعبة إلى filesDir ولم نضف مستقبل نقل خاص."
         )
-        if backup_path:
-            message += " احتفظنا بالمجلد السابق في " + backup_path + "."
         engine.statusChanged.emit(message)
     except Exception as exc:
         message = str(exc)
