@@ -8,6 +8,8 @@ Item {
     property string imageSource: ""
     property string gameColor: "#00D9FF"
     property string sourcePath: ""
+    property var childGameItems: []
+    signal hoverChanged(bool hovered)
     property bool isCustom: false
     property bool hasVersions: !isCustom && (gameName === "eFootball" || gameName === "Grand Theft Auto")
     property string selectedVersion: ""
@@ -23,6 +25,17 @@ Item {
         customDestinationField.text = "/sdcard/Download/KafiaNetControlPro/" + safeName + "/"
         customDestinationError.visible = false
         customCopyDialog.open()
+    }
+
+    function showChildGameGallery() {
+        if (!appController || !root.sourcePath.length)
+            return
+        root.childGameItems = appController.getDashboardGameChildren(root.sourcePath) || []
+        if (root.childGameItems.length === 0 && root.hasVersions) {
+            root.showVersionPicker()
+            return
+        }
+        childGameGallery.open()
     }
 
     function refreshSelectedVersionInfo() {
@@ -166,9 +179,9 @@ Item {
         MouseArea {
             id: versionOpenArea
             anchors.fill: parent
-            acceptedButtons: root.hasVersions ? Qt.LeftButton : Qt.NoButton
-            cursorShape: root.hasVersions ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: root.showVersionPicker()
+            acceptedButtons: Qt.LeftButton
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.showChildGameGallery()
         }
 
         Rectangle {
@@ -673,6 +686,8 @@ Item {
             cursorShape: Qt.PointingHandCursor
 
             acceptedButtons: Qt.NoButton
+            onEntered: root.hoverChanged(true)
+            onExited: root.hoverChanged(false)
         }
     }
 
@@ -769,6 +784,121 @@ Item {
                             customCopyDialog.close()
                     }
                 }
+            }
+        }
+    }
+
+    Dialog {
+        id: childGameGallery
+        objectName: "dashboardChildGameGalleryDialog"
+        parent: Overlay.overlay
+        modal: true
+        focus: true
+        dim: true
+        width: Math.min(920, root.Window.width - 48)
+        height: Math.min(660, root.Window.height - 48)
+        anchors.centerIn: Overlay.overlay
+        standardButtons: Dialog.NoButton
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        background: Rectangle {
+            radius: 22
+            color: "#0C1220"
+            border.width: 1
+            border.color: root.gameColor
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 14
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: root.gameName
+                    color: "#F4F7FC"
+                    font.pixelSize: 21
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
+                Button {
+                    text: "إغلاق"
+                    onClicked: childGameGallery.close()
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "الألعاب الموجودة مباشرة داخل هذا المجلد. تظهر العناصر التي تحتوي على صورة في المجلد نفسه فقط."
+                color: "#AAB8C8"
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+
+            GridView {
+                id: childGameGrid
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                cellWidth: 220
+                cellHeight: 224
+                model: root.childGameItems
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                delegate: Rectangle {
+                    required property var modelData
+                    width: 204
+                    height: 208
+                    radius: 15
+                    color: "#151F30"
+                    border.width: 1
+                    border.color: "#35465D"
+
+                    Column {
+                        anchors.fill: parent
+                        anchors.margins: 9
+                        spacing: 8
+
+                        Image {
+                            width: parent.width
+                            height: 150
+                            source: String(modelData.imageSource || "")
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            cache: true
+                            clip: true
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 9
+                                color: "transparent"
+                                border.width: 1
+                                border.color: "#465B72"
+                            }
+                        }
+
+                        Text {
+                            width: parent.width
+                            height: 32
+                            text: String(modelData.name || "")
+                            color: "#F4F7FC"
+                            font.pixelSize: 13
+                            font.bold: true
+                            elide: Text.ElideRight
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: root.childGameItems.length === 0
+                text: "لا توجد مجلدات فرعية تحتوي على صورة مباشرة."
+                color: "#AAB8C8"
+                font.pixelSize: 13
+                horizontalAlignment: Text.AlignHCenter
             }
         }
     }
