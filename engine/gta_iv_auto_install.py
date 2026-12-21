@@ -17,7 +17,6 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
-from urllib.parse import urlencode
 from typing import Any
 
 from engine.android_game_storage import resolve_android_game_storage_layout
@@ -800,68 +799,28 @@ def run_gta_iv_private_install(
             (1, iso, GTA_IV_INPUT_ISO),
             (2, update, GTA_IV_INPUT_TU8),
         ]
-        files_to_upload = []
-        skipped_files = 0
-        skipped_bytes = 0
-        for file_index, local_file, relative_path in expected_inputs:
-            should_skip = False
-            if should_skip:
-                skipped_files += 1
-                skipped_bytes += local_file.stat().st_size
-                engine.statusChanged.emit("Sync: تم تخطي ملف GTA IV الموجود والحديث: " + local_file.name)
-            else:
-                files_to_upload.append((file_index, local_file, relative_path))
-
-        engine.statusChanged.emit(
-            "بدأ إرسال ISO وTitle Update 8 كدفعة واحدة مباشرة إلى files/install المحمي؛ دون Sync."
+        # Both inputs always travel together in one HTTP/ADB batch. No
+        # per-file Sync probe or skip check is performed in this installer.
+        upload_bytes = total_bytes
+        batch_result = transfer.upload_files(
+            [
+                (local_file, relative_path)
+                for _file_index, local_file, relative_path in expected_inputs
+            ],
+            progress_callback=on_batch_progress,
+            transfer_id=transfer_id,
+            transfer_total_bytes=total_bytes,
+            transfer_completed_bytes=0,
+            transfer_file_index=1,
+            transfer_file_count=2,
         )
-        engine.progressChanged.emit(0, "--", "--")
-        if files_to_upload:
-            first_upload_index = min(item[0] for item in files_to_upload)
-            # Only files explicitly skipped before the first uploaded file count
-            # toward the already-completed byte offset.
-            completed_before = sum(
-                local_file.stat().st_size
-                for file_index, local_file, _relative in expected_inputs
-                if file_index < first_upload_index
-                and all(item[0] != file_index for item in files_to_upload)
-            )
-            upload_bytes = sum(
-                local_file.stat().st_size for _, local_file, _ in files_to_upload
-            )
-            batch_result = transfer.upload_files(
-                [
-                    (local_file, relative_path)
-                    for _, local_file, relative_path in files_to_upload
-                ],
-                progress_callback=on_batch_progress,
-                transfer_id=transfer_id,
-                transfer_total_bytes=total_bytes,
-                transfer_completed_bytes=completed_before,
-                transfer_file_index=first_upload_index,
-                transfer_file_count=2,
-            )
-        else:
-            upload_bytes = 0
-            batch_result = {
-                "ok": True,
-                "files": 0,
-                "bytes": 0,
-                "skipped_files": skipped_files,
-            }
         if (
             batch_result.get("ok") is not True
-            or int(batch_result.get("files") or 0) != len(files_to_upload)
+            or int(batch_result.get("files") or 0) != 2
             or int(batch_result.get("bytes") or 0) != upload_bytes
-            or len(files_to_upload) + skipped_files != 2
         ):
             raise RuntimeError(
-                "لم يؤكد مستقبل GTA IV اكتمال ISO وTitle Update 8؛ "
-                f"أرسلنا {len(files_to_upload)} وتخطينا {skipped_files}."
-            )
-        if skipped_files:
-            engine.statusChanged.emit(
-                f"Sync في GTA IV: تم تخطي {skipped_files} ملف ({skipped_bytes:,} بايت) موجود وحديث."
+                "لم يؤكد مستقبل GTA IV اكتمال ISO وTitle Update 8 كدفعة واحدة."
             )
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء GTA IV بعد استقبال دفعة ISO وTitle Update 8 داخل مساحة التطبيق.")
