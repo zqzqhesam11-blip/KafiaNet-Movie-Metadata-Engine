@@ -50,8 +50,10 @@ public final class MainActivity extends Activity {
     private volatile String activeJob = "";
     private volatile int expectedFiles = 0;
     private volatile int copiedFiles = 0;
+    private volatile int skippedFiles = 0;
     private volatile long copiedBytes = 0L;
     private volatile String jobError = "";
+    private volatile boolean syncEnabled = false;
 
     private TextView statusView;
     private TextView tokenView;
@@ -413,13 +415,38 @@ public final class MainActivity extends Activity {
                 activeJob = body.optString("jobId", "");
                 expectedFiles = body.optInt("fileCount", 0);
                 copiedFiles = 0;
+                skippedFiles = 0;
                 copiedBytes = 0L;
+                syncEnabled = body.optBoolean("syncEnabled", false);
                 jobError = "";
                 if (activeJob.isEmpty() || expectedFiles < 1) {
                     writeResponse(client, 400, new JSONObject().put("error", "invalid job metadata"));
                     return;
                 }
                 writeResponse(client, 200, new JSONObject().put("accepted", true).put("state", "running"));
+                return;
+            }
+
+            if ("POST".equals(method) && "/exists".equals(path)) {
+                JSONObject body = readJson(input, contentLength);
+                String jobId = body.optString("jobId", "");
+                if (!syncEnabled || !activeJob.equals(jobId) || activeJob.isEmpty()) {
+                    writeResponse(client, 400, new JSONObject().put("error", "no matching sync job"));
+                    return;
+                }
+                String relativePath = body.optString("relativePath", "");
+                long sourceSize = body.optLong("size", -1L);
+                long sourceModified = body.optLong("modifiedTimeMs", -1L);
+                boolean skip = isFileCurrentEnough(relativePath, sourceSize, sourceModified);
+                if (skip) {
+                    copiedFiles++;
+                    skippedFiles++;
+                    copiedBytes += Math.max(0L, sourceSize);
+                    showStatus("Sync: تم تخطي ملف موجود وحديث — " + relativePath);
+                }
+                writeResponse(client, 200, new JSONObject()
+                        .put("accepted", true)
+                        .put("skip", skip));
                 return;
             }
 
@@ -452,6 +479,7 @@ public final class MainActivity extends Activity {
                         .put("success", complete)
                         .put("copiedFiles", copiedFiles)
                         .put("expectedFiles", expectedFiles)
+                        .put("skippedFiles", skippedFiles)
                         .put("copiedBytes", copiedBytes)
                         .put("error", finishError);
                 activeJob = "";
@@ -468,6 +496,40 @@ public final class MainActivity extends Activity {
                 }
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    private boolean isFileCurrentEnough(
+            String relativePath, long sourceSize, long sourceModifiedMs
+    ) throws Exception {
+        if (sourceSize < 0 || sourceModifiedMs < 0) return false;
+        String[] segments = validateRelativePath(relativePath);
+        Uri parent = getRootDocumentUri();
+        for (int i = 0; i < segments.length - 1; i++) {
+            parent = findChild(parent, segments[i]);
+            if (parent == null || !isDirectory(parent)) return false;
+        }
+        Uri existing = findChild(parent, segments[segments.length - 1]);
+        if (existing == null || isDirectory(existing)) return false;
+
+        String[] projection = {
+                Document.COLUMN_SIZE,
+                Document.COLUMN_LAST_MODIFIED,
+                Document.COLUMN_MIME_TYPE
+        };
+        try (Cursor cursor = getContentResolver().query(
+                existing, projection, null, null, null
+        )) {
+            if (cursor == null || !cursor.moveToFirst()) return false;
+            int sizeIndex = cursor.getColumnIndex(Document.COLUMN_SIZE);
+            int modifiedIndex = cursor.getColumnIndex(Document.COLUMN_LAST_MODIFIED);
+            int mimeIndex = cursor.getColumnIndex(Document.COLUMN_MIME_TYPE);
+            if (sizeIndex < 0 || modifiedIndex < 0 || mimeIndex < 0) return false;
+            if (Document.MIME_TYPE_DIR.equals(cursor.getString(mimeIndex))) return false;
+            if (cursor.isNull(sizeIndex) || cursor.isNull(modifiedIndex)) return false;
+            long existingSize = cursor.getLong(sizeIndex);
+            long existingModified = cursor.getLong(modifiedIndex);
+            return existingSize == sourceSize && existingModified >= sourceModifiedMs;
         }
     }
 
