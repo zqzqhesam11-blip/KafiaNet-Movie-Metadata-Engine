@@ -385,7 +385,7 @@ class EFootballSAFEngine(QObject):
             self._clear_connection(connection)
             connection.close()
 
-    def _run_transfer(self, device, source_value, destination):
+    def _run_transfer(self, device, source_value, destination, sync_enabled=False):
         job_started = False
         job_id = ""
         token = secrets.token_hex(24)
@@ -411,7 +411,11 @@ class EFootballSAFEngine(QObject):
             job_id = uuid.uuid4().hex
             started = self._api_json(
                 port, token, "/start",
-                {"jobId": job_id, "fileCount": len(files)},
+                {
+                    "jobId": job_id,
+                    "fileCount": len(files),
+                    "syncEnabled": bool(sync_enabled),
+                },
                 timeout=20,
             )
             if not started.get("accepted"):
@@ -420,27 +424,60 @@ class EFootballSAFEngine(QObject):
                 )
             job_started = True
 
-            self.statusChanged.emit("جاري نسخ ملفات اللعبة إلى الهاتف...")
+            self.statusChanged.emit(
+                "جاري مزامنة ملفات eFootball إلى الهاتف..."
+                if sync_enabled else "جاري استبدال ملفات eFootball بسرعة عبر SAF..."
+            )
             start_time = time.monotonic()
-            total_sent = 0
+            completed_bytes = 0
+            wire_bytes = 0
+            skipped_files = 0
             for index, file_path in enumerate(files):
                 self._wait_while_paused()
-                sent = self._stream_file(
-                    port, token, job_id, source, file_path,
-                    index, len(files), total_sent, start_time, total_bytes
-                )
-                total_sent += sent
+                stat = file_path.stat()
+                relative_path = file_path.relative_to(source).as_posix()
+                file_size = max(0, int(stat.st_size))
+                skip = False
+                if sync_enabled:
+                    existing = self._api_json(
+                        port, token, "/exists",
+                        {
+                            "jobId": job_id,
+                            "relativePath": relative_path,
+                            "size": file_size,
+                            "modifiedTimeMs": int(stat.st_mtime_ns // 1_000_000),
+                        },
+                        timeout=30,
+                    )
+                    if existing.get("accepted") is not True:
+                        raise RuntimeError(
+                            str(existing.get("error") or "تعذر فحص ملف SAF قبل المزامنة: " + relative_path)
+                        )
+                    skip = bool(existing.get("skip"))
+                if skip:
+                    sent = 0
+                    skipped_files += 1
+                    self.statusChanged.emit("Sync: تم تخطي ملف حديث: " + relative_path)
+                else:
+                    sent = self._stream_file(
+                        port, token, job_id, source, file_path,
+                        index, len(files), wire_bytes, start_time, total_bytes
+                    )
+                    wire_bytes += sent
+                completed_bytes += file_size
                 elapsed = max(0.001, time.monotonic() - start_time)
-                speed_bytes = total_sent / elapsed
+                speed_bytes = wire_bytes / elapsed
                 percent = self._progress_percent(
-                    total_sent, total_bytes, index, len(files)
+                    completed_bytes, total_bytes, index, len(files)
                 )
                 if total_bytes > 0 and speed_bytes > 0:
                     eta = self._format_eta(
-                        max(0, total_bytes - total_sent) / speed_bytes
+                        max(0, total_bytes - completed_bytes) / speed_bytes
                     )
+                elif completed_bytes >= total_bytes:
+                    eta = "00:00"
                 else:
-                    eta = "00:00" if total_bytes <= 0 else "--"
+                    eta = "--"
                 self.progressChanged.emit(
                     percent, self._format_speed(speed_bytes), eta
                 )
@@ -454,18 +491,19 @@ class EFootballSAFEngine(QObject):
                     str(finished.get("error") or "أبلغ مساعد SAF عن نقل غير مكتمل.")
                 )
             copied = int(finished.get("copiedFiles") or 0)
+            skipped_files = int(finished.get("skippedFiles") or skipped_files)
             if copied != len(files):
                 raise RuntimeError(
                     f"عدد الملفات المستلمة غير مكتمل: {copied}/{len(files)}"
                 )
             elapsed = max(0.001, time.monotonic() - start_time)
-            self.progressChanged.emit(100, self._format_speed(total_sent / elapsed), "00:00")
-            self.statusChanged.emit("اكتمل نسخ eFootball إلى مساحة Ziru_27 عبر SAF.")
+            self.progressChanged.emit(100, self._format_speed(wire_bytes / elapsed), "00:00")
+            self.statusChanged.emit("اكتملت مزامنة eFootball إلى مساحة Ziru_27 عبر SAF.")
             self.finished.emit(
                 True,
                 f"اكتمل نسخ eFootball عبر SAF: {copied} ملف، "
-                f"{total_sent:,} بايت. استُبدلت الملفات المتطابقة فقط، "
-                "وبقيت الملفات الأخرى. لم تُنقل أو تُحذف ملفات المصدر."
+                f"{wire_bytes:,} بايت مرسلة، {skipped_files} ملف متخطى. "
+                "لم تُنقل أو تُحذف ملفات المصدر."
             )
         except InterruptedError as exc:
             self.finished.emit(False, str(exc))
@@ -494,8 +532,8 @@ class EFootballSAFEngine(QObject):
                 except Exception as exc:
                     self.logChanged.emit("EFOOTBALL SAF FORWARD CLEANUP WARNING: " + str(exc))
 
-    @Slot(str, str, str)
-    def push(self, device, source, destination):
+    @Slot(str, str, str, bool)
+    def push(self, device, source, destination, sync_enabled=False):
         if self._thread and self._thread.is_alive():
             self.statusChanged.emit("توجد عملية eFootball قيد التنفيذ على هذا الهاتف.")
             return
@@ -503,7 +541,7 @@ class EFootballSAFEngine(QObject):
         self._pause_event.set()
         self._thread = threading.Thread(
             target=self._run_transfer,
-            args=(str(device), str(source), str(destination)),
+            args=(str(device), str(source), str(destination), bool(sync_enabled)),
             name="EFootball-Ziru27-SAF-" + str(device),
             daemon=True,
         )
