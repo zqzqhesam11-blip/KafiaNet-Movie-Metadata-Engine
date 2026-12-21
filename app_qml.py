@@ -1586,8 +1586,10 @@ class AppController(QObject):
     def setDashboardAutoScrollEnabled(self, enabled):
         selected = bool(enabled)
         if selected != self._dashboard_auto_scroll_enabled:
+            previous = self._dashboard_auto_scroll_enabled
             self._dashboard_auto_scroll_enabled = selected
             if not self._save_settings():
+                self._dashboard_auto_scroll_enabled = previous
                 return False
             self.dashboardAutoScrollEnabledChanged.emit(selected)
             self.messageChanged.emit(
@@ -1732,7 +1734,12 @@ class AppController(QObject):
                 self._save_transfer_history()
                 raise OSError("تعذر حفظ كل البيانات المستوردة؛ تمت استعادة البيانات السابقة.")
 
+            self._migrate_transfer_history()
+            if not self._save_transfer_history():
+                self.messageChanged.emit("تم استيراد البيانات في الذاكرة لكن تعذر حفظ السجل المُحدّث.")
+                return False
             self.transferHistoryChanged.emit(list(reversed(self._transfer_history)))
+            self.refreshADBDevices()
             self.messageChanged.emit(
                 "تم استيراد قاعدة الأجهزة وسجل النقل بنجاح. "
                 "لم تتغير إعدادات الدخول أو بقية إعدادات التطبيق."
