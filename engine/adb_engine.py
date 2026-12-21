@@ -3099,7 +3099,7 @@ class ADBEngine(QObject):
                     return
 
                 self.statusChanged.emit(
-                    "جاري تثبيت حزمة Free Fire..."
+                    "جاري تثبيت حزمة APKS..."
                 )
 
                 result = self._run_install_command(
