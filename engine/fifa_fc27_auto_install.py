@@ -1519,6 +1519,9 @@ def _stream_fifa_fc27_to_andunpr(
 
     process = None
     reader = None
+    monitor = None
+    monitor_stop = threading.Event()
+    monitor_state = {"cancelled": False, "timed_out": False}
     captured = bytearray()
     max_output_bytes = 256 * 1024
     process_lock = getattr(engine, "_process_lock", None)
@@ -1540,6 +1543,26 @@ def _stream_fifa_fc27_to_andunpr(
             captured.extend(chunk)
             if len(captured) > max_output_bytes:
                 del captured[:len(captured) - max_output_bytes]
+
+    def watch_process() -> None:
+        deadline = started_at + 4 * 60 * 60
+        while not monitor_stop.wait(0.2):
+            if process is None or process.poll() is not None:
+                return
+            if engine._cancel_event.is_set():
+                monitor_state["cancelled"] = True
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+                return
+            if time.monotonic() >= deadline:
+                monitor_state["timed_out"] = True
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+                return
 
     def emit_progress(
         done_bytes: int,
@@ -1613,6 +1636,12 @@ def _stream_fifa_fc27_to_andunpr(
             daemon=True,
         )
         reader.start()
+        monitor = threading.Thread(
+            target=watch_process,
+            name="KafiaNetFifaTarAdbMonitor",
+            daemon=True,
+        )
+        monitor.start()
 
         if process.stdin is None:
             raise RuntimeError("تعذر فتح قناة ADB لإرسال تدفق FIFA.")
@@ -1625,13 +1654,15 @@ def _stream_fifa_fc27_to_andunpr(
         )
         process.stdin.flush()
         process.stdin.close()
+        monitor_stop.set()
+        monitor.join(timeout=2)
 
         try:
-            return_code = process.wait(timeout=4 * 60 * 60)
+            return_code = process.wait(timeout=30)
         except subprocess.TimeoutExpired as exc:
             process.kill()
             process.wait(timeout=30)
-            raise RuntimeError("انتهت مهلة استقبال تدفق FIFA على الهاتف.") from exc
+            raise RuntimeError("انتهت مهلة إنهاء استقبال تدفق FIFA على الهاتف.") from exc
 
         if reader is not None:
             reader.join(timeout=15)
@@ -1655,6 +1686,9 @@ def _stream_fifa_fc27_to_andunpr(
             + "؛ الملفات استُخرجت مباشرة في وجهاتها النهائية."
         )
     except Exception as exc:
+        monitor_stop.set()
+        if monitor is not None:
+            monitor.join(timeout=2)
         if process is not None and process.poll() is None:
             try:
                 process.terminate()
@@ -1665,10 +1699,15 @@ def _stream_fifa_fc27_to_andunpr(
                     process.wait(timeout=10)
                 except Exception:
                     pass
-        if engine._cancel_event.is_set():
+        if monitor_state["timed_out"]:
+            raise RuntimeError("انتهت مهلة إرسال تدفق FIFA إلى الهاتف.") from exc
+        if engine._cancel_event.is_set() or monitor_state["cancelled"]:
             raise RuntimeError("تم إلغاء إرسال FIFA.") from exc
         raise
     finally:
+        monitor_stop.set()
+        if monitor is not None:
+            monitor.join(timeout=2)
         if process is not None:
             if process.stdin is not None and not process.stdin.closed:
                 try:
