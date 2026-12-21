@@ -414,30 +414,26 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertNotIn("getFD().sync()", receiver)
         self.assertNotIn("getOrDefault(", receiver)
         self.assertNotIn("Math::max", receiver)
-        # FIFA intentionally does not use the in-app private receiver. Its
-        # original Fastman92/EAIO shared-storage roots must remain unchanged;
-        # files are pushed by ADB into a temporary AndUnpr tree, verified, and
-        # then promoted to the original shared root.
+        # FIFA uses its original Fastman92/EAIO AndUnpr root and sends DATA 1
+        # + DATA 2 together, then OBB, using normal adb push without phone staging.
         fifa_source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
         self.assertIn('FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"', fifa_source)
-        self.assertIn('FIFA_FC27_STAGE_PARENT = "/storage/emulated/0/.CNPlayHubInstall/FIFA27"', fifa_source)
-        self.assertIn('FIFA_FC27_FINAL_DATA1 = FIFA_FC27_FINAL_ROOT + "/data/" + FIFA_FC27_DATA1_NAME', fifa_source)
-        self.assertIn('FIFA_FC27_FINAL_DATA2 = FIFA_FC27_FINAL_ROOT + "/data/" + FIFA_FC27_DATA2_NAME', fifa_source)
-        self.assertIn('FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb/" + FIFA_FC27_OBB_NAME', fifa_source)
-        self.assertIn('["push", "--sync", local_path, remote_parent]', fifa_source)
-        self.assertIn('["push", local_path, remote_parent]', fifa_source)
+        self.assertIn('FIFA_FC27_FINAL_DATA = FIFA_FC27_FINAL_ROOT + "/data"', fifa_source)
+        self.assertIn('FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb"', fifa_source)
+        self.assertIn('["push", *selected_paths, remote_parent]', fifa_source)
+        self.assertIn("fast_transfer=True", (ROOT / "app_qml.py").read_text(encoding="utf-8"))
+        self.assertIn("[current_sources.data1.path, current_sources.data2.path]", fifa_source)
         self.assertIn("adb.run_push_with_progress(", fifa_source)
-        self.assertIn('stage_root = stage_parent + "/AndUnpr"', fifa_source)
-        self.assertIn('["shell", "mv", stage_root, FIFA_FC27_FINAL_ROOT]', fifa_source)
-        self.assertIn("_verify_fifa_final_tree(adb, sources)", fifa_source)
-        self.assertIn('_verify_remote_obb(adb, transfer_root + "/obb/" + FIFA_FC27_OBB_NAME)', fifa_source)
-        self.assertIn("_verify_fifa_fc27_original_roots(decoded_dir)", fifa_source)
+        self.assertNotIn("stage_root", fifa_source)
+        self.assertNotIn("_remote_tree_summary(", fifa_source)
+        self.assertNotIn("_verify_remote_obb(", fifa_source)
         self.assertNotIn("PrivateGameTransferSession", fifa_source)
         self.assertNotIn("transfer.upload_trees(", fifa_source)
         self.assertNotIn("transfer.upload_tree(", fifa_source)
         gta_source = (ROOT / "engine" / "gta_iv_auto_install.py").read_text(encoding="utf-8")
         self.assertIn("transfer.upload_files(", gta_source)
         self.assertNotIn("transfer.upload_file(", gta_source)
+        self.assertNotIn('"/upload/check?"', gta_source)
 
 
 if __name__ == "__main__":
