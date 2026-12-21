@@ -3493,7 +3493,8 @@ def test_paths_and_ui():
     assert '"PUBG Mobile Flash"' in games_config
     dashboard_qml = Path("qml/pages/Dashboard.qml").read_text(encoding="utf-8")
     assert "getDashboardGames" in dashboard_qml
-    assert "Repeater" in dashboard_qml and "model: root.games" in dashboard_qml
+    assert "Repeater" in dashboard_qml and "model: root.filteredGames()" in dashboard_qml
+    assert 'placeholderText: "ابحث عن لعبة..."' in dashboard_qml
     game_config_source = Path("engine/game_config.py").read_text(encoding="utf-8")
     assert "def discover_dashboard_games(source_root, flash_source_root=None)" in game_config_source
     assert "def _dashboard_artwork(folder)" in game_config_source
