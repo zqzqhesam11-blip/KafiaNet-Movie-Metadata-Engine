@@ -246,6 +246,13 @@ _FIFA_FC27_NATIVE_GET_FILES_DIR_CALL = (
     "invoke-virtual {p0}, Landroid/app/Activity;->getFilesDir()Ljava/io/File;"
 )
 
+# Verification-only token for rejecting the former EA private-storage redirect.
+# It is never inserted into the APK; shared Fastman92/AndUnpr paths stay unchanged.
+_FIFA_FC27_NATIVE_STORAGE_HELPER_CALL = (
+    "invoke-static {p0}, Lcom/ea/EAMIO/StorageDirectory;"
+    "->GetPrivateStorageDirectory(Landroid/app/Activity;)Ljava/io/File;"
+)
+
 
 def _find_fifa_smali_file(decoded_dir: Path, file_name: str) -> Path:
     candidates = sorted(decoded_dir.glob(
