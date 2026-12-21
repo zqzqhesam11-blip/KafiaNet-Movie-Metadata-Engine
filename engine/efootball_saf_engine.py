@@ -321,10 +321,13 @@ class EFootballSAFEngine(QObject):
         return f"{minutes:02d}:{seconds:02d}"
 
     def _stream_file(self, port, token, job_id, source_root, file_path,
-                     index, total_files, bytes_before, started_at, total_bytes=0):
+                     index, total_files, bytes_before, started_at, total_bytes=0,
+                     wire_bytes_before=None):
         relative = file_path.relative_to(source_root).as_posix()
         # Read source length once to frame the stream; never stat or re-read destination.
         content_length = file_path.stat().st_size
+        if wire_bytes_before is None:
+            wire_bytes_before = bytes_before
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=None)
         self._set_connection(connection)
         sent = 0
@@ -351,7 +354,8 @@ class EFootballSAFEngine(QObject):
                     remaining -= len(block)
                     elapsed = max(0.001, time.monotonic() - started_at)
                     transferred = max(0, bytes_before + sent)
-                    speed_bytes = transferred / elapsed
+                    wire_transferred = max(0, wire_bytes_before + sent)
+                    speed_bytes = wire_transferred / elapsed
                     speed = self._format_speed(speed_bytes)
                     percent = self._progress_percent(
                         transferred, total_bytes, index, total_files
@@ -461,7 +465,8 @@ class EFootballSAFEngine(QObject):
                 else:
                     sent = self._stream_file(
                         port, token, job_id, source, file_path,
-                        index, len(files), wire_bytes, start_time, total_bytes
+                        index, len(files), completed_bytes, start_time, total_bytes,
+                        wire_bytes_before=wire_bytes,
                     )
                     wire_bytes += sent
                 completed_bytes += file_size
@@ -498,7 +503,10 @@ class EFootballSAFEngine(QObject):
                 )
             elapsed = max(0.001, time.monotonic() - start_time)
             self.progressChanged.emit(100, self._format_speed(wire_bytes / elapsed), "00:00")
-            self.statusChanged.emit("اكتملت مزامنة eFootball إلى مساحة Ziru_27 عبر SAF.")
+            self.statusChanged.emit(
+                "اكتملت مزامنة eFootball إلى مساحة Ziru_27 عبر SAF."
+                if sync_enabled else "اكتمل استبدال ملفات eFootball عبر SAF."
+            )
             self.finished.emit(
                 True,
                 f"اكتمل نسخ eFootball عبر SAF: {copied} ملف، "
