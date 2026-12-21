@@ -1472,7 +1472,7 @@ def _stream_fifa_fc27_to_andunpr(
     engine: Any,
     sources: FifaFc27Sources,
 ) -> None:
-    """Stream DATA 1, DATA 2 and OBB directly to AndUnpr without a pre-scan."""
+    """Stream DATA 1, DATA 2 and OBB to AndUnpr with metadata-only progress indexing."""
     engine.progressChanged.emit(3, "--", "--")
     engine.statusChanged.emit(
         "قراءة أسماء الملفات وأحجامها فقط لعرض تقدم الملفات؛ لا يُفتح محتوى الملفات قبل الإرسال."
@@ -1616,7 +1616,7 @@ def _stream_fifa_fc27_to_andunpr(
         engine.progressChanged.emit(100, "--", "--")
         engine.statusChanged.emit(
             "اكتمل إرسال FIFA مباشرة إلى " + FIFA_FC27_FINAL_ROOT
-            + " دون فهرسة مسبقة أو ملفات وسيطة."
+            + " دون قراءة مسبقة لمحتوى الملفات أو استخدام ملفات وسيطة."
         )
     except Exception as exc:
         monitor_stop.set()
@@ -1742,7 +1742,7 @@ def run_fifa_fc27_private_install(
             + FIFA_FC27_FINAL_ROOT
             + "؛ دون مجلد استقبال مؤقت أو Sync أو نقل منفصل لكل ملف."
         )
-        engine.progressChanged.emit(100, "--", "0s")
+        engine.progressChanged.emit(100, "--", "--")
         engine.statusChanged.emit(message)
     except Exception as exc:
         message = str(exc)
