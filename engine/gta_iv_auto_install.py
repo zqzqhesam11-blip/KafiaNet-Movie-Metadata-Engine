@@ -17,6 +17,7 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from urllib.parse import urlencode
 from typing import Any
 
 from engine.android_game_storage import resolve_android_game_storage_layout
@@ -594,6 +595,7 @@ def run_gta_iv_private_install(
     source_iso: str,
     source_update: str,
     bundled_apk: str,
+    sync_enabled: bool = False,
 ) -> None:
     """Update the in-package receiver and let GTA IV install from its private filesDir."""
     adb = _SafeGtaIvAdb(engine, str(device))
@@ -782,29 +784,98 @@ def run_gta_iv_private_install(
                 f"{file_total / (1024**2):.0f} MiB"
             )
 
+        expected_inputs = [
+            (1, iso, GTA_IV_INPUT_ISO),
+            (2, update, GTA_IV_INPUT_TU8),
+        ]
+        files_to_upload = []
+        skipped_files = 0
+        skipped_bytes = 0
+        for file_index, local_file, relative_path in expected_inputs:
+            should_skip = False
+            if sync_enabled:
+                check_status, remote_file = transfer._http_json(
+                    "GET",
+                    "/upload/check?" + urlencode({"path": relative_path}),
+                    timeout=30,
+                )
+                if check_status != 200 or remote_file.get("ok") is not True:
+                    raise RuntimeError(
+                        "تعذر فحص ملف GTA IV قبل Sync: " + relative_path
+                    )
+                stat = local_file.stat()
+                should_skip = (
+                    remote_file.get("exists") is True
+                    and int(remote_file.get("size") or -1) == stat.st_size
+                    and int(remote_file.get("last_modified_ms") or 0)
+                    >= int(stat.st_mtime_ns // 1_000_000)
+                )
+            if should_skip:
+                skipped_files += 1
+                skipped_bytes += local_file.stat().st_size
+                engine.statusChanged.emit("Sync: تم تخطي ملف GTA IV الموجود والحديث: " + local_file.name)
+            else:
+                files_to_upload.append((file_index, local_file, relative_path))
+
         engine.statusChanged.emit(
-            "بدأ GTA IV استقبال ISO وTitle Update 8 معًا في تدفق USB واحد داخل files/install المحمي؛ لا توجد وجهة Android/data."
+            "بدأ GTA IV مزامنة ISO وTitle Update 8 داخل files/install المحمي؛ "
+            "لا توجد وجهة Android/data."
+            if sync_enabled else
+            "بدأ GTA IV استبدال ISO وTitle Update 8 داخل files/install المحمي؛ لا توجد وجهة Android/data."
         )
         engine.progressChanged.emit(0, "--", "--")
-        batch_result = transfer.upload_files(
-            [
-                (iso, GTA_IV_INPUT_ISO),
-                (update, GTA_IV_INPUT_TU8),
-            ],
-            progress_callback=on_batch_progress,
-            transfer_id=transfer_id,
-            transfer_total_bytes=total_bytes,
-            transfer_completed_bytes=0,
-            transfer_file_index=1,
-            transfer_file_count=2,
-        )
+        if files_to_upload:
+            first_upload_index = min(item[0] for item in files_to_upload)
+            completed_before = sum(
+                local_file.stat().st_size
+                for file_index, local_file, _relative in expected_inputs
+                if file_index < first_upload_index
+                and all(file_index != skipped_index for skipped_index, _, _ in files_to_upload)
+            )
+            # Only files explicitly skipped before the first uploaded file count
+            # toward the already-completed byte offset.
+            completed_before = sum(
+                local_file.stat().st_size
+                for file_index, local_file, _relative in expected_inputs
+                if file_index < first_upload_index
+                and all(item[0] != file_index for item in files_to_upload)
+            )
+            upload_bytes = sum(
+                local_file.stat().st_size for _, local_file, _ in files_to_upload
+            )
+            batch_result = transfer.upload_files(
+                [
+                    (local_file, relative_path)
+                    for _, local_file, relative_path in files_to_upload
+                ],
+                progress_callback=on_batch_progress,
+                transfer_id=transfer_id,
+                transfer_total_bytes=total_bytes,
+                transfer_completed_bytes=completed_before,
+                transfer_file_index=first_upload_index,
+                transfer_file_count=2,
+            )
+        else:
+            upload_bytes = 0
+            batch_result = {
+                "ok": True,
+                "files": 0,
+                "bytes": 0,
+                "skipped_files": skipped_files,
+            }
         if (
             batch_result.get("ok") is not True
-            or int(batch_result.get("files") or 0) != 2
-            or int(batch_result.get("bytes") or 0) != total_bytes
+            or int(batch_result.get("files") or 0) != len(files_to_upload)
+            or int(batch_result.get("bytes") or 0) != upload_bytes
+            or len(files_to_upload) + skipped_files != 2
         ):
             raise RuntimeError(
-                "لم يؤكد مستقبل GTA IV استقبال ملفي ISO وTitle Update 8 كاملين في الدفعة."
+                "لم يؤكد مستقبل GTA IV اكتمال ISO وTitle Update 8؛ "
+                f"أرسلنا {len(files_to_upload)} وتخطينا {skipped_files}."
+            )
+        if skipped_files:
+            engine.statusChanged.emit(
+                f"Sync في GTA IV: تم تخطي {skipped_files} ملف ({skipped_bytes:,} بايت) موجود وحديث."
             )
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء GTA IV بعد استقبال دفعة ISO وTitle Update 8 داخل مساحة التطبيق.")
