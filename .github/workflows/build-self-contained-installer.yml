@@ -87,6 +87,8 @@ jobs:
           PYTHONUTF8: '1'
         run: |
           $ErrorActionPreference = 'Stop'
+          python validation\workflow_preflight_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Workflow preflight structure simulation failed.' }
 
           $required = @(
             'app_qml.py',
@@ -101,6 +103,7 @@ jobs:
             'engine\red_dead_shizuku_install.py',
             'engine\gta_iv_auto_install.py',
             'validation\gta_iv_auto_install_simulation.py',
+            'validation\workflow_preflight_simulation.py',
             'scripts\build_kafianet_gta_iv_android.ps1',
             'scripts\create_cn_playhub_update.ps1',
             'scripts\apply_cn_playhub_update.ps1',
