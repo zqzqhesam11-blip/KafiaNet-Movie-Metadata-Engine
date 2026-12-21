@@ -230,7 +230,8 @@ check(
     and '"rm"' not in saved_copy_stage
     and '"mkdir"' not in saved_copy_stage
     and '"push"' in push_source
-    and "self._synced_push_command(" in push_source
+    and "self._push_command(" in push_source
+    and "sync_enabled=sync_enabled" in push_source
     and "KAFIANET_ANDROID_DATA_PERMISSION_DENIED" in push_source
     and "KAFIANET_SHIZUKU_DESTINATION_MISSING" in engine_source,
 )
