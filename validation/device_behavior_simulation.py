@@ -165,7 +165,9 @@ assert '"install-multiple"' in apks_method
 assert "MediaScannerConnection.scanFile(" in RECEIVER
 assert "scanReceivedVideo(destination);" in RECEIVER
 upload_source = RECEIVER.split('if ("POST".equals(method) && "/upload".equals(path))', 1)[1].split('writeJson(output, 404', 1)[0]
-assert upload_source.index("renameTo(destination)") < upload_source.index("scanReceivedVideo(destination);")
+new_upload_path = upload_source.split("if (!temporaryFile.renameTo(destination))", 1)[1]
+assert new_upload_path.index("scanReceivedVideo(destination);") >= 0
+assert upload_source.count("scanReceivedVideo(destination);") == 2
 assert "versionCode 8" in RECEIVER_GRADLE
 assert "versionName '0.7.1'" in RECEIVER_GRADLE
 assert "versionCode='8' versionName='0.7.1'" in WORKFLOW
