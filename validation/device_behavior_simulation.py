@@ -3,6 +3,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import ast
+import hashlib
+import hmac
 import os
 import sys
 
@@ -171,5 +173,67 @@ assert upload_source.count("scanReceivedVideo(destination);") == 2
 assert "versionCode 8" in RECEIVER_GRADLE
 assert "versionName '0.7.1'" in RECEIVER_GRADLE
 assert "versionCode='8' versionName='0.7.1'" in WORKFLOW
+
+# Execute the direct-child discovery method in isolation to verify that it
+# includes only first-level subfolders with an image located directly inside.
+gallery_method = methods["getDashboardGameChildren"]
+gallery_class = ast.ClassDef(
+    name="GalleryHarness", bases=[], keywords=[],
+    body=[gallery_method], decorator_list=[]
+)
+gallery_module = ast.fix_missing_locations(ast.Module(body=[gallery_class], type_ignores=[]))
+class FakeQUrl:
+    @staticmethod
+    def fromLocalFile(path):
+        return Path(path).as_uri()
+gallery_ns = {
+    "Slot": lambda *args, **kwargs: (lambda fn: fn),
+    "Path": Path,
+    "QUrl": FakeQUrl,
+    "hashlib": hashlib,
+}
+exec(compile(gallery_module, "app_qml.py", "exec"), gallery_ns)
+with TemporaryDirectory(prefix="cnph-child-game-gallery-") as tmp:
+    source_root = Path(tmp) / "games"
+    parent = source_root / "Grand Theft Auto"
+    parent.mkdir(parents=True)
+    first = parent / "GTA 1"
+    first.mkdir()
+    (first / "folder.jpg").write_bytes(b"image")
+    no_image = parent / "GTA 2"
+    no_image.mkdir()
+    deep_only = parent / "GTA 6"
+    (deep_only / "Artwork").mkdir(parents=True)
+    (deep_only / "Artwork" / "cover.png").write_bytes(b"deep-only")
+    last = parent / "GTA 5"
+    last.mkdir()
+    (last / "box.webp").write_bytes(b"image")
+    harness = gallery_ns["GalleryHarness"]()
+    harness.source_root = source_root
+    children = harness.getDashboardGameChildren(str(parent))
+    assert [item["name"] for item in children] == ["GTA 1", "GTA 5"], children
+    assert all(Path(item["sourcePath"]).parent == parent for item in children)
+    assert Path(children[0]["imageSource"].removeprefix("file://")).name == "folder.jpg"
+    assert harness.getDashboardGameChildren(str(Path(tmp) / "outside")) == []
+
+# Verify the action password against the exact configured passphrase without
+# storing that passphrase in the application code or settings files.
+backup_method = methods["_data_backup_password_valid"]
+backup_class = ast.ClassDef(
+    name="BackupHarness", bases=[], keywords=[],
+    body=[backup_method], decorator_list=[]
+)
+backup_module = ast.fix_missing_locations(ast.Module(body=[backup_class], type_ignores=[]))
+class BackupPasswordOwner:
+    _DATA_BACKUP_PASSWORD_SHA256 = "0153f8d2eea90d2e3f154782996f6367d08cc0d41e9f339e98f4fff50d922c1d"
+backup_ns = {
+    "Slot": lambda *args, **kwargs: (lambda fn: fn),
+    "hashlib": hashlib,
+    "hmac": hmac,
+    "AppController": BackupPasswordOwner,
+}
+exec(compile(backup_module, "app_qml.py", "exec"), backup_ns)
+assert backup_ns["BackupHarness"]._data_backup_password_valid("مثفسلخ")
+assert not backup_ns["BackupHarness"]._data_backup_password_valid("wrong-password")
 
 print("DEVICE_UI_AND_SAVED_CLEANUP_SIMULATION: PASS")
