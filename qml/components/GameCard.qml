@@ -795,8 +795,8 @@ Item {
         modal: true
         focus: true
         dim: true
-        width: Math.min(920, root.Window.width - 48)
-        height: Math.min(660, root.Window.height - 48)
+        width: 900
+        height: 640
         anchors.centerIn: Overlay.overlay
         standardButtons: Dialog.NoButton
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
