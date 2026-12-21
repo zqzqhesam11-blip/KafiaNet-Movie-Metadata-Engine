@@ -230,6 +230,15 @@ def parse_uiautomator_xml(xml_text: str) -> tuple[list[str], tuple[int, int] | N
     return texts, install_button, installed
 
 
+def _screen_contains_any_text(screen_texts: list[str], markers: tuple[str, ...]) -> bool:
+    """Match UI markers across all visible labels, including an empty screen."""
+    return any(
+        marker in visible_text
+        for visible_text in screen_texts
+        for marker in markers
+    )
+
+
 def parse_df_available_bytes(output: str, mount_hint: str = "/data") -> int:
     """Parse the Available KiB column from Android toybox df -k output."""
     candidates: list[int] = []
@@ -716,11 +725,11 @@ def run_gta_iv_private_install(
                 engine.progressChanged.emit(100, "--", "0s")
                 engine.statusChanged.emit(message)
                 return
-            if any("Installation failed" in text for text in texts):
+            if _screen_contains_any_text(texts, ("Installation failed",)):
                 raise RuntimeError(
                     "المشغّل يعرض أن تثبيت GTA IV السابق فشل:\n" + "\n".join(texts[-20:])
                 )
-            if any(marker in text for marker in (
+            if _screen_contains_any_text(texts, (
                 "Install the game", "Choose your own ISO", "Title Update 8"
             )):
                 break
@@ -892,14 +901,14 @@ def run_gta_iv_private_install(
                 success = True
                 message = "GTA IV مثبتة بالفعل؛ لم نكرر التثبيت."
                 return
-            if any("Installation failed" in text for text in texts):
+            if _screen_contains_any_text(texts, ("Installation failed",)):
                 raise RuntimeError(
                     "تعذر فحص ISO أو Title Update 8 داخل تطبيق KafiaNet:\n"
                     + "\n".join(texts[-25:])
                 )
             if install_button is not None:
                 break
-            if any("The disc image is not supported" in text for text in texts):
+            if _screen_contains_any_text(texts, ("The disc image is not supported",)):
                 raise RuntimeError("تطبيق KafiaNet رفض صورة ISO؛ لن يبدأ التثبيت.")
             engine.statusChanged.emit(
                 "ينتظر CN PlayHub تأكيد التطبيق أنه فحص ISO وTitle Update 8 من files/install..."
@@ -938,15 +947,15 @@ def run_gta_iv_private_install(
                 engine.statusChanged.emit("نجح تثبيت GTA IV + Title Update 8 في التخزين الداخلي المحمي.")
                 break
 
-            if any("Installation failed" in text for text in texts):
+            if _screen_contains_any_text(texts, ("Installation failed",)):
                 detail = _read_failure_logs(adb)
                 raise RuntimeError(
                     "مثبّت GTA IV أبلغ عن فشل التثبيت."
                     + ("\n" + detail if detail else "\n" + "\n".join(texts[-30:]))
                 )
 
-            for text in texts:
-                match = re.search(r"\b(\d{1,3})\s*%", text)
+            for visible_text in texts:
+                match = re.search(r"\b(\d{1,3})\s*%", visible_text)
                 if match:
                     raw = max(0, min(100, int(match.group(1))))
                     mapped = min(99, 56 + int(raw * 0.43))

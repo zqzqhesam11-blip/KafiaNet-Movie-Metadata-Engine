@@ -27,6 +27,7 @@ from engine.gta_iv_auto_install import (
     GTA_IV_VERSION_NAME,
     GTA_IV_REQUIRED_FREE_MARGIN,
     classify_gta_iv_device,
+    _screen_contains_any_text,
     parse_df_available_bytes,
     parse_uiautomator_xml,
     resolve_gta_iv_sources,
@@ -165,6 +166,13 @@ class GtaIvAutoInstallSimulation(unittest.TestCase):
             with patch("engine.gta_iv_auto_install.GTA_IV_MIN_ISO_BYTES", 1):
                 with self.assertRaisesRegex(ValueError, "ISO واحد"):
                     resolve_gta_iv_sources(root)
+
+    def test_install_screen_marker_matching_handles_empty_and_populated_screens(self):
+        markers = ("Install the game", "Choose your own ISO", "Title Update 8")
+        self.assertFalse(_screen_contains_any_text([], markers))
+        self.assertFalse(_screen_contains_any_text(["Loading"], markers))
+        self.assertTrue(_screen_contains_any_text(["Install the game"], markers))
+        self.assertTrue(_screen_contains_any_text(["Title Update 8"], markers))
 
     def test_ui_parser_finds_install_button_center(self):
         xml = (
