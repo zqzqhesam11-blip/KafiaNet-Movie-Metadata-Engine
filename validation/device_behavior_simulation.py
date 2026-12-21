@@ -182,10 +182,18 @@ gallery_class = ast.ClassDef(
     body=[gallery_method], decorator_list=[]
 )
 gallery_module = ast.fix_missing_locations(ast.Module(body=[gallery_class], type_ignores=[]))
+class FakeUrl:
+    def __init__(self, value):
+        self.value = value
+
+    def toString(self):
+        return self.value
+
+
 class FakeQUrl:
     @staticmethod
     def fromLocalFile(path):
-        return Path(path).as_uri()
+        return FakeUrl(Path(path).as_uri())
 gallery_ns = {
     "Slot": lambda *args, **kwargs: (lambda fn: fn),
     "Path": Path,
