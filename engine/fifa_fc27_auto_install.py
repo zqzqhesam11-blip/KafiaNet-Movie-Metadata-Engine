@@ -287,6 +287,30 @@ def _extract_fifa_smali_method(text: str, signature: str) -> tuple[str, int, int
     return "".join(lines[start:end + 1]), start, end
 
 
+def _extract_fifa_smali_method_by_descriptor(
+    text: str, descriptor: str
+) -> tuple[str, int, int]:
+    """Find one smali method by its name+descriptor, regardless of visibility flags."""
+    lines = text.splitlines(keepends=True)
+    starts = [
+        index for index, line in enumerate(lines)
+        if line.strip().startswith(".method ") and descriptor in line.strip()
+    ]
+    if len(starts) != 1:
+        raise ValueError(
+            "Expected exactly one FIFA smali method with descriptor: " + descriptor
+        )
+    start = starts[0]
+    ends = [
+        index for index in range(start + 1, len(lines))
+        if lines[index].strip() == ".end method"
+    ]
+    if not ends:
+        raise ValueError("FIFA smali method has no .end method: " + descriptor)
+    end = ends[0]
+    return "".join(lines[start:end + 1]), start, end
+
+
 def _fifa_smali_instructions(method_block: str) -> list[str]:
     instructions: list[str] = []
     for raw_line in method_block.splitlines()[1:-1]:
@@ -353,26 +377,9 @@ def _rewrite_fifa_fc27_nomedia_guard(path: Path, *, apply: bool) -> bool:
     """Skip only the optional synchronous .nomedia check in AndUnpr mode."""
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines(keepends=True)
-    starts = [
-        index for index, line in enumerate(lines)
-        if (
-            line.strip().startswith(".method ")
-            and _FIFA_FC27_NOMEDIA_METHOD_DESCRIPTOR in line.strip()
-        )
-    ]
-    if len(starts) != 1:
-        raise ValueError(
-            "Expected exactly one Fastman92 CheckIfDirectoryExists method."
-        )
-    start = starts[0]
-    ends = [
-        index for index in range(start + 1, len(lines))
-        if lines[index].strip() == ".end method"
-    ]
-    if not ends:
-        raise ValueError("CheckIfDirectoryExists has no .end method.")
-    end = ends[0]
-    block = "".join(lines[start:end + 1])
+    block, start, end = _extract_fifa_smali_method_by_descriptor(
+        text, _FIFA_FC27_NOMEDIA_METHOD_DESCRIPTOR
+    )
     if not any(line.strip() == ".locals 9" for line in block.splitlines()):
         raise ValueError(
             "CheckIfDirectoryExists register layout changed; "
@@ -476,8 +483,8 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
     if init_instructions[context_files_calls[0] + 1] != "move-result-object v5":
         raise ValueError("SettingsLoader's original filesDir branch no longer feeds v5.")
 
-    root_block, _, _ = _extract_fifa_smali_method(
-        settings_text, ".method public static CheckIfDirectoryExists(ZLjava/io/File;ZZ)V"
+    root_block, _, _ = _extract_fifa_smali_method_by_descriptor(
+        settings_text, _FIFA_FC27_NOMEDIA_METHOD_DESCRIPTOR
     )
     root_instructions = _fifa_smali_instructions(root_block)
     original_root_pattern = [

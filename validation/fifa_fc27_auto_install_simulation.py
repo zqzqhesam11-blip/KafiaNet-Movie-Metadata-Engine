@@ -61,7 +61,7 @@ def _make_original_root_smali_fixture(root: Path) -> Path:
         "    return-void\n"
         ".end method\n"
         "\n"
-        ".method public static CheckIfDirectoryExists(ZLjava/io/File;ZZ)V\n"
+        ".method private static CheckIfDirectoryExists(ZLjava/io/File;ZZ)V\n"
         "    .locals 9\n"
         "    .line 750\n"
         "    if-eqz p2, :cond_0\n"
