@@ -16,6 +16,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import tarfile
 import sys
 import tempfile
 import threading
@@ -1287,52 +1288,402 @@ def _ensure_fifa_apk_installed(
     engine.statusChanged.emit("تم تأكيد APK FIFA المعدّل وتوقيعه ومسار الحزمة.")
 
 
-def _push_tree(
+
+@dataclass(frozen=True)
+class FifaFc27TransferEntry:
+    source: Path
+    archive_path: str
+    size: int
+    mode: int
+    mtime: int
+    is_directory: bool = False
+
+
+def _build_fifa_fc27_transfer_manifest(
+    sources: FifaFc27Sources,
+) -> tuple[list[FifaFc27TransferEntry], int, int]:
+    """Build one lightweight metadata manifest for a single streamed TAR transfer."""
+    source_root = Path(sources.source_root).resolve(strict=True)
+    roots = (
+        (Path(sources.data1.path), "data/" + FIFA_FC27_DATA1_NAME),
+        (Path(sources.data2.path), "data/" + FIFA_FC27_DATA2_NAME),
+        (Path(sources.obb.path), "obb/" + FIFA_FC27_OBB_NAME),
+    )
+    entries: list[FifaFc27TransferEntry] = []
+    total_files = 0
+    total_bytes = 0
+
+    def raise_walk_error(error: OSError) -> None:
+        raise error
+
+    for raw_root, archive_root in roots:
+        if raw_root.is_symlink():
+            raise ValueError("مصدر FIFA لا يقبل رابطًا رمزيًا: " + str(raw_root))
+        root = raw_root.resolve(strict=True)
+        try:
+            root.relative_to(source_root)
+        except ValueError as exc:
+            raise ValueError("مجلد FIFA خرج من جذر المصدر المسموح.") from exc
+        if not root.is_dir() or root.is_symlink():
+            raise ValueError("مصدر FIFA ليس مجلدًا عاديًا: " + str(root))
+
+        root_stat = root.stat()
+        entries.append(FifaFc27TransferEntry(
+            source=root,
+            archive_path=archive_root,
+            size=0,
+            mode=int(root_stat.st_mode) & 0o777,
+            mtime=int(root_stat.st_mtime),
+            is_directory=True,
+        ))
+
+        for current, directory_names, file_names in os.walk(
+            root,
+            topdown=True,
+            followlinks=False,
+            onerror=raise_walk_error,
+        ):
+            current_path = Path(current)
+            directory_names.sort(key=str.casefold)
+            file_names.sort(key=str.casefold)
+
+            for name in directory_names:
+                directory = current_path / name
+                try:
+                    item_stat = directory.lstat()
+                except OSError as exc:
+                    raise ValueError("تعذرت قراءة مجلد FIFA: {0}: {1}".format(directory, exc)) from exc
+                if directory.is_symlink() or not directory.is_dir():
+                    raise ValueError("مصدر FIFA يحتوي رابطًا أو مجلدًا غير عادي: " + str(directory))
+                relative = directory.relative_to(root).as_posix()
+                entries.append(FifaFc27TransferEntry(
+                    source=directory,
+                    archive_path=archive_root + "/" + relative,
+                    size=0,
+                    mode=int(item_stat.st_mode) & 0o777,
+                    mtime=int(item_stat.st_mtime),
+                    is_directory=True,
+                ))
+
+            for name in file_names:
+                item = current_path / name
+                try:
+                    item_stat = item.lstat()
+                except OSError as exc:
+                    raise ValueError("تعذرت قراءة ملف FIFA: {0}: {1}".format(item, exc)) from exc
+                if item.is_symlink() or not item.is_file():
+                    raise ValueError("مصدر FIFA يحتوي رابطًا أو ملفًا غير عادي: " + str(item))
+                relative = item.relative_to(root).as_posix()
+                size = int(item_stat.st_size)
+                entries.append(FifaFc27TransferEntry(
+                    source=item,
+                    archive_path=archive_root + "/" + relative,
+                    size=size,
+                    mode=int(item_stat.st_mode) & 0o777,
+                    mtime=int(item_stat.st_mtime),
+                    is_directory=False,
+                ))
+                total_files += 1
+                total_bytes += size
+
+    entries.sort(key=lambda entry: entry.archive_path.casefold())
+    if total_files <= 0 or total_bytes <= 0:
+        raise ValueError("مجلدات FIFA لا تحتوي بيانات قابلة للإرسال.")
+    return entries, total_files, total_bytes
+
+
+class _FifaFc27CountingReader:
+    def __init__(self, source, on_read, cancel_check):
+        self.source = source
+        self.on_read = on_read
+        self.cancel_check = cancel_check
+        self.bytes_read = 0
+
+    def read(self, size: int = -1) -> bytes:
+        if self.cancel_check():
+            raise RuntimeError("تم إلغاء إرسال FIFA.")
+        block = self.source.read(size)
+        if block:
+            self.bytes_read += len(block)
+            self.on_read(len(block))
+        return block
+
+
+def _write_fifa_fc27_tar_stream(
+    output_stream,
+    entries: list[FifaFc27TransferEntry],
+    *,
+    total_bytes: int,
+    progress_callback=None,
+    cancel_check=None,
+) -> int:
+    """Write a plain TAR stream; no archive file is created on either device."""
+    should_cancel = cancel_check or (lambda: False)
+    total_files = sum(1 for entry in entries if not entry.is_directory)
+    sent_bytes = 0
+    file_index = 0
+    last_file_name = ""
+
+    archive = tarfile.open(
+        fileobj=output_stream,
+        mode="w|",
+        format=tarfile.PAX_FORMAT,
+        bufsize=4 * 1024 * 1024,
+    )
+    archive.copybufsize = 4 * 1024 * 1024
+    try:
+        for entry in entries:
+            if should_cancel():
+                raise RuntimeError("تم إلغاء إرسال FIFA.")
+            info = tarfile.TarInfo(entry.archive_path)
+            info.mode = (entry.mode & 0o777) or (0o755 if entry.is_directory else 0o644)
+            info.mtime = max(0, int(entry.mtime))
+            info.uid = 0
+            info.gid = 0
+            info.uname = ""
+            info.gname = ""
+
+            if entry.is_directory:
+                info.name = entry.archive_path.rstrip("/") + "/"
+                info.type = tarfile.DIRTYPE
+                info.size = 0
+                archive.addfile(info)
+                continue
+
+            file_index += 1
+            last_file_name = entry.archive_path
+
+            def count_bytes(amount: int) -> None:
+                nonlocal sent_bytes
+                sent_bytes += int(amount)
+                if progress_callback is not None:
+                    progress_callback(
+                        sent_bytes,
+                        file_index,
+                        total_files,
+                        entry.archive_path,
+                        False,
+                    )
+
+            info.type = tarfile.REGTYPE
+            info.size = int(entry.size)
+            with entry.source.open("rb") as source_file:
+                reader = _FifaFc27CountingReader(
+                    source_file,
+                    count_bytes,
+                    should_cancel,
+                )
+                archive.addfile(info, reader)
+            if reader.bytes_read != entry.size:
+                raise RuntimeError(
+                    "تغير حجم ملف FIFA أثناء الإرسال: " + entry.archive_path
+                )
+
+        if sent_bytes != int(total_bytes):
+            raise RuntimeError(
+                "حجم تدفق FIFA لا يطابق القائمة: {0}/{1} بايت.".format(
+                    sent_bytes, int(total_bytes)
+                )
+            )
+    finally:
+        archive.close()
+
+    if progress_callback is not None:
+        progress_callback(
+            sent_bytes,
+            total_files,
+            total_files,
+            last_file_name,
+            True,
+        )
+    return sent_bytes
+
+
+def _stream_fifa_fc27_to_andunpr(
     adb: _SafeGtaIvAdb,
     engine: Any,
-    local_paths: str | list[str],
-    remote_parent: str,
-    label: str,
-    percent_start: int,
-    percent_end: int,
+    sources: FifaFc27Sources,
 ) -> None:
-    """Send one or more complete source directories in one native adb push."""
-    selected_paths = (
-        [str(local_paths)]
-        if isinstance(local_paths, (str, Path))
-        else [str(value) for value in local_paths]
+    """Send DATA 1, DATA 2 and OBB through one raw ADB shell/TAR stream."""
+    engine.progressChanged.emit(3, "--", "--")
+    engine.statusChanged.emit(
+        "تجهيز قائمة الملفات لتدفق FIFA الواحد؛ لا فحص محتوى أو مقارنة Sync."
     )
-    if not selected_paths:
-        raise ValueError("لا توجد مجلدات لإرسالها إلى FIFA.")
+    entries, total_files, total_bytes = _build_fifa_fc27_transfer_manifest(sources)
+    command = adb._command([
+        "shell", "-T", "toybox", "tar", "-xof", "-", "-C", FIFA_FC27_FINAL_ROOT
+    ])
+    print("FIFA TAR STREAM FILES:", total_files)
+    print("FIFA TAR STREAM BYTES:", total_bytes)
+    print("FIFA TAR ADB COMMAND:", " ".join(command))
 
-    last_percent = percent_start
+    process = None
+    reader = None
+    captured = bytearray()
+    max_output_bytes = 256 * 1024
+    process_lock = getattr(engine, "_process_lock", None)
+    started_at = time.monotonic()
+    last_emit_at = 0.0
+    last_sample_at = started_at
+    last_sample_bytes = 0
+    speed_samples: list[float] = []
+    last_percent = 3
 
-    def on_progress(local_percent: int) -> None:
-        nonlocal last_percent
-        mapped = percent_start + int(
-            (percent_end - percent_start) * max(0, min(100, local_percent)) / 100
+    def collect_output() -> None:
+        stream = process.stdout if process is not None else None
+        if stream is None:
+            return
+        while True:
+            chunk = stream.read1(64 * 1024)
+            if not chunk:
+                break
+            captured.extend(chunk)
+            if len(captured) > max_output_bytes:
+                del captured[:len(captured) - max_output_bytes]
+
+    def emit_progress(
+        done_bytes: int,
+        file_index: int,
+        file_count: int,
+        file_name: str,
+        force: bool = False,
+    ) -> None:
+        nonlocal last_emit_at, last_sample_at, last_sample_bytes, last_percent
+        now = time.monotonic()
+        if not force and now - last_emit_at < 0.2:
+            return
+
+        elapsed = now - last_sample_at
+        if elapsed > 0:
+            instantaneous = max(0.0, (done_bytes - last_sample_bytes) / elapsed)
+            if instantaneous > 0:
+                speed_samples.append(instantaneous)
+                if len(speed_samples) > 5:
+                    del speed_samples[:-5]
+            last_sample_at = now
+            last_sample_bytes = done_bytes
+
+        speed = sum(speed_samples) / len(speed_samples) if speed_samples else 0.0
+        if speed > 0:
+            remaining_seconds = max(0.0, (total_bytes - done_bytes) / speed)
+            hours = int(remaining_seconds // 3600)
+            minutes = int((remaining_seconds % 3600) // 60)
+            seconds = int(remaining_seconds % 60)
+            eta_text = "{0:02d}:{1:02d}:{2:02d}".format(hours, minutes, seconds)
+            speed_text = "{0:.1f} MiB/s".format(speed / (1024 * 1024))
+        else:
+            eta_text = "--"
+            speed_text = "--"
+
+        mapped = 3 + round(97 * min(total_bytes, max(0, done_bytes)) / total_bytes)
+        mapped = min(99, max(last_percent, mapped))
+        last_percent = mapped
+        engine.progressChanged.emit(mapped, speed_text, eta_text)
+        engine.statusChanged.emit(
+            "FIFA عبر تدفق واحد إلى AndUnpr: {0:.1f}/{1:.1f} MiB | "
+            "{2} | {3} | ملف {4}/{5}: {6}".format(
+                done_bytes / (1024 * 1024),
+                total_bytes / (1024 * 1024),
+                speed_text,
+                eta_text,
+                file_index,
+                file_count,
+                file_name,
+            )
         )
-        mapped = max(percent_start, min(percent_end, mapped))
-        if mapped > last_percent:
-            last_percent = mapped
-            engine.progressChanged.emit(mapped, "--", "--")
-            engine.statusChanged.emit(f"إرسال {label}: {local_percent}%")
+        last_emit_at = now
 
-    engine.statusChanged.emit("إرسال " + label + " مباشرة إلى " + remote_parent)
-    engine.progressChanged.emit(percent_start, "--", "--")
-    # Deliberately no --sync: this is the normal fast adb push path.
-    result = adb.run_push_with_progress(
-        ["push", *selected_paths, remote_parent],
-        timeout=4 * 60 * 60,
-        progress_callback=on_progress,
-    )
-    output = _result_text(result)
-    if result.returncode != 0:
-        raise RuntimeError(
-            "فشل إرسال " + label + " مباشرة إلى AndUnpr: "
-            + (output or "ADB push failed")
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=64 * 1024,
+            creationflags=adb._creation_flags(),
+            close_fds=True,
+            shell=False,
         )
-    engine.progressChanged.emit(percent_end, "--", "--")
+        if process_lock is not None:
+            with process_lock:
+                engine._current_process = process
+        reader = threading.Thread(
+            target=collect_output,
+            name="KafiaNetFifaTarAdbOutput",
+            daemon=True,
+        )
+        reader.start()
+
+        if process.stdin is None:
+            raise RuntimeError("تعذر فتح قناة ADB لإرسال تدفق FIFA.")
+        _write_fifa_fc27_tar_stream(
+            process.stdin,
+            entries,
+            total_bytes=total_bytes,
+            progress_callback=emit_progress,
+            cancel_check=lambda: bool(engine._cancel_event.is_set()),
+        )
+        process.stdin.flush()
+        process.stdin.close()
+
+        try:
+            return_code = process.wait(timeout=4 * 60 * 60)
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            process.wait(timeout=30)
+            raise RuntimeError("انتهت مهلة استقبال تدفق FIFA على الهاتف.") from exc
+
+        if reader is not None:
+            reader.join(timeout=15)
+        if reader is not None and reader.is_alive() and process.stdout is not None:
+            process.stdout.close()
+            reader.join(timeout=2)
+
+        output = captured.decode("utf-8", errors="replace").strip()
+        if return_code != 0:
+            lowered = output.casefold()
+            if "no space left on device" in lowered or "enospc" in lowered:
+                raise RuntimeError("لا توجد مساحة كافية في AndUnpr لاستقبال ملفات FIFA.")
+            raise RuntimeError(
+                "فشل استخراج تدفق FIFA مباشرة داخل AndUnpr: "
+                + (output or "ADB TAR exit code {0}".format(return_code))
+            )
+
+        engine.progressChanged.emit(100, "0 MiB/s", "00:00")
+        engine.statusChanged.emit(
+            "اكتمل تدفق FIFA الواحد إلى " + FIFA_FC27_FINAL_ROOT
+            + "؛ الملفات استُخرجت مباشرة في وجهاتها النهائية."
+        )
+    except Exception as exc:
+        if process is not None and process.poll() is None:
+            try:
+                process.terminate()
+                process.wait(timeout=5)
+            except Exception:
+                try:
+                    process.kill()
+                    process.wait(timeout=10)
+                except Exception:
+                    pass
+        if engine._cancel_event.is_set():
+            raise RuntimeError("تم إلغاء إرسال FIFA.") from exc
+        raise
+    finally:
+        if process is not None:
+            if process.stdin is not None and not process.stdin.closed:
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
+            if process.stdout is not None and not process.stdout.closed:
+                try:
+                    process.stdout.close()
+                except OSError:
+                    pass
+            if process_lock is not None:
+                with process_lock:
+                    if getattr(engine, "_current_process", None) is process:
+                        engine._current_process = None
 
 
 def run_fifa_fc27_private_install(
@@ -1365,7 +1716,7 @@ def run_fifa_fc27_private_install(
             raise RuntimeError("تغيرت مسارات مصدر FIFA بعد اختيارها؛ أوقفنا النقل.")
 
         engine.statusChanged.emit(
-            "جاري تجهيز APK FIFA؛ نقل ملفات اللعبة سيكون مباشرًا إلى AndUnpr دون فحص شجرة الملفات."
+            "جاري تجهيز APK FIFA؛ ستُنقل DATA 1 وDATA 2 وOBB معًا في تدفق واحد إلى AndUnpr."
         )
         tools = _find_android_sdk_tools()
         patched_apk = patch_fifa_fc27_apk(sources.apk_path, tools=tools)
@@ -1398,39 +1749,17 @@ def run_fifa_fc27_private_install(
             "تعذر تجهيز مجلد AndUnpr النهائي",
         )
 
-        engine.progressChanged.emit(3, "--", "--")
-        _push_tree(
-            adb,
-            engine,
-            [current_sources.data1.path, current_sources.data2.path],
-            FIFA_FC27_FINAL_DATA,
-            "DATA 1 + DATA 2",
-            3,
-            88,
-        )
+        _stream_fifa_fc27_to_andunpr(adb, engine, current_sources)
         if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء إرسال DATA 1 وDATA 2 إلى AndUnpr.")
-
-        _push_tree(
-            adb,
-            engine,
-            current_sources.obb.path,
-            FIFA_FC27_FINAL_OBB,
-            "OBB",
-            88,
-            100,
-        )
-        if engine._cancel_event.is_set():
-            raise RuntimeError("تم إلغاء إرسال OBB إلى AndUnpr.")
+            raise RuntimeError("تم إلغاء تدفق FIFA إلى AndUnpr.")
 
         # A successful adb push is the completion signal. Do not run find/du,
         # remote tree summaries, file checksums, or a second promotion pass.
         success = True
         message = (
-            "اكتمل إرسال FIFA مباشرة إلى "
+            "اكتمل إرسال FIFA في تدفق TAR واحد مباشرة إلى "
             + FIFA_FC27_FINAL_ROOT
-            + ". أُرسلت DATA 1 وDATA 2 معًا في دفعة ADB واحدة، ثم OBB؛ "
-            "دون مجلد استقبال مؤقت أو Sync أو فحص شجرة الملفات بعد النقل."
+            + "؛ دون مجلد استقبال مؤقت أو Sync أو نقل منفصل لكل ملف."
         )
         engine.progressChanged.emit(100, "--", "0s")
         engine.statusChanged.emit(message)
