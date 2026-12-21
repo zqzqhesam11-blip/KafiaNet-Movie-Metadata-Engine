@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
+import android.media.MediaScannerConnection;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
@@ -769,6 +770,9 @@ public final class ReceiverService extends Service {
                                 totalBytes, completedBytes, fileIndex, fileCount
                         );
                         transferStarted = true;
+                        // A previously received video may predate media indexing.
+                        // Re-scan it even when the upload is correctly skipped.
+                        scanReceivedVideo(destination);
                         JSONObject skipped = new JSONObject();
                         skipped.put("ok", true);
                         skipped.put("skipped", true);
@@ -822,6 +826,8 @@ public final class ReceiverService extends Service {
                         throw new IOException("Could not finalize the received file");
                     }
                     temporaryFile = null;
+                    // Index only after the temporary file has been closed and renamed.
+                    scanReceivedVideo(destination);
 
                     JSONObject result = new JSONObject();
                     result.put("ok", true);
@@ -874,6 +880,38 @@ public final class ReceiverService extends Service {
         } finally {
             onHttpClientFinished();
         }
+    }
+
+    private void scanReceivedVideo(File file) {
+        if (file == null || !file.isFile()) return;
+        String name = file.getName().toLowerCase(Locale.ROOT);
+        if (!(name.endsWith(".mp4") || name.endsWith(".m4v")
+                || name.endsWith(".mkv") || name.endsWith(".mov")
+                || name.endsWith(".avi") || name.endsWith(".webm")
+                || name.endsWith(".3gp") || name.endsWith(".ts")
+                || name.endsWith(".mpeg") || name.endsWith(".mpg")
+                || name.endsWith(".wmv") || name.endsWith(".flv"))) {
+            return;
+        }
+
+        MediaScannerConnection.scanFile(
+                getApplicationContext(),
+                new String[] { file.getAbsolutePath() },
+                null,
+                (scannedPath, contentUri) -> {
+                    if (contentUri == null) {
+                        android.util.Log.w(
+                                "CNPH-Receiver",
+                                "Video was not indexed by MediaStore: " + scannedPath
+                        );
+                    } else {
+                        android.util.Log.i(
+                                "CNPH-Receiver",
+                                "Indexed received video: " + contentUri
+                        );
+                    }
+                }
+        );
     }
 
     private JSONObject healthJson() throws Exception {
