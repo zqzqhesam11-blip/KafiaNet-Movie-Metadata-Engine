@@ -47,9 +47,9 @@
         "install": true,
         "privateInstaller": true
     },
-    "FIFA 16 MOD FC 27 V2.2": {
+    "FIFA (FC Mobile)": {
         "source": "D:\\games\\فيفا (FC Mobile)\\2027",
-        "destination": "FIFA 16 MOD FC 27 V2.2",
+        "destination": "FIFA (FC Mobile)",
         "install": true,
         "privateInstaller": true,
         "dashboardWhenSourceExists": true,
