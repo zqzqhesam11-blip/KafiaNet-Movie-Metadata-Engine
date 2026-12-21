@@ -50,14 +50,18 @@ class PrivateGameTransferSession:
         device: str,
         package_id: str,
         private_root: str,
+        shared_root: str = "",
     ) -> None:
         self.engine = engine
         self.adb = adb
         self.device = str(device)
         self.package_id = str(package_id)
         self.private_root = str(private_root).strip("/\\")
-        if not self.package_id or not self.private_root:
-            raise ValueError("Package ID ومسار التخزين الخاص مطلوبان.")
+        self.shared_root = str(shared_root or "").replace("\\", "/").rstrip("/")
+        if self.shared_root and self.shared_root != "/storage/emulated/0/AndUnpr":
+            raise ValueError("مسار التخزين المشترك غير مسموح.")
+        if not self.package_id or (not self.private_root and not self.shared_root):
+            raise ValueError("Package ID ومسار التخزين مطلوبان.")
         self.token = secrets.token_urlsafe(36)
         self.host_port: int | None = None
         self.started = False
@@ -157,13 +161,16 @@ class PrivateGameTransferSession:
                 "هوية مستقبل اللعبة أو حزمة Android أو جذر التخزين المحمي غير مطابق."
             )
         root = str(payload.get("root") or "").replace("\\", "/")
-        expected_roots = {
-            "/data/user/0/" + self.package_id + "/files/" + self.private_root,
-            "/data/data/" + self.package_id + "/files/" + self.private_root,
-        }
+        if self.shared_root:
+            expected_roots = {self.shared_root}
+        else:
+            expected_roots = {
+                "/data/user/0/" + self.package_id + "/files/" + self.private_root,
+                "/data/data/" + self.package_id + "/files/" + self.private_root,
+            }
         if root not in expected_roots:
             raise PrivateGameTransferError(
-                "مستقبل اللعبة لا يكتب في filesDir المحمي المتوقع: " + root
+                "مسار مستقبل اللعبة غير مطابق للوجهة المطلوبة: " + root
             )
         return payload
 

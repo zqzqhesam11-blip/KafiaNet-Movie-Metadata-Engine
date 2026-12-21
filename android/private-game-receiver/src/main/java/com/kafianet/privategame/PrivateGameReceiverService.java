@@ -11,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.Environment;
 
 import org.json.JSONObject;
 
@@ -504,8 +505,33 @@ public final class PrivateGameReceiverService extends Service {
         );
         String configured = info.metaData == null ? null
                 : info.metaData.getString(META_ROOT);
+        if ("shared:AndUnpr".equals(configured)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    && checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE")
+                    != PackageManager.PERMISSION_GRANTED) {
+                throw new SecurityException("WRITE_EXTERNAL_STORAGE is not granted");
+            }
+            if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
+                throw new IOException("Shared external storage is not mounted");
+            }
+            File externalRoot = Environment.getExternalStorageDirectory().getCanonicalFile();
+            File root = new File(externalRoot, "AndUnpr").getCanonicalFile();
+            String expected = externalRoot.getPath() + File.separator + "AndUnpr";
+            if (!root.getPath().equals(expected)
+                    || !"/storage/emulated/0/AndUnpr".equals(root.getPath())) {
+                throw new SecurityException("FIFA shared receiver root is not the original AndUnpr path");
+            }
+            if (!root.exists() && !root.mkdirs()) {
+                throw new IOException("Cannot create AndUnpr receiver root");
+            }
+            if (!root.isDirectory() || !root.canWrite()) {
+                throw new IOException("AndUnpr receiver root is not writable");
+            }
+            return root;
+        }
+
         if (configured == null || configured.trim().isEmpty()
-                || configured.startsWith("/") || configured.contains("\\")
+                || configured.startsWith("/") || configured.contains("\\\\")
                 || configured.contains("..")) {
             throw new SecurityException("Private receiver root is not configured safely");
         }
