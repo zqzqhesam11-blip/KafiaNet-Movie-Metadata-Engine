@@ -1,6 +1,7 @@
 """Regression tests for explicit per-phone ADB Sync mode."""
 from __future__ import annotations
 
+import inspect
 import unittest
 from pathlib import Path
 import sys
@@ -33,6 +34,14 @@ class TransferSyncSimulation(unittest.TestCase):
             ],
         )
         self.assertNotIn("--sync", command)
+
+    def test_sync_is_opt_in_on_all_phone_transfer_backends(self):
+        from engine.efootball_saf_engine import EFootballSAFEngine
+
+        self.assertFalse(inspect.signature(ADBEngine.push).parameters["sync_enabled"].default)
+        self.assertFalse(
+            inspect.signature(EFootballSAFEngine.push).parameters["sync_enabled"].default
+        )
 
     def test_sync_mode_adds_adb_sync_flag_only_when_selected(self):
         command = ADBEngine._push_command(
