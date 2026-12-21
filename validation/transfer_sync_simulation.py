@@ -83,6 +83,8 @@ class TransferSyncSimulation(unittest.TestCase):
         self.assertIn("targetSdk 29", build_file)
         self.assertIn("sourceCompatibility JavaVersion.VERSION_11", build_file)
         self.assertIn("applicationId 'com.kafianet.shizukubridge'", build_file)
+        self.assertIn("versionCode 23", build_file)
+        self.assertIn("versionName '1.8.1'", build_file)
 
     def test_private_receiver_exposes_size_and_modification_time_for_sync(self):
         receiver_source = (
