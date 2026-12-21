@@ -826,12 +826,6 @@ def run_gta_iv_private_install(
         engine.progressChanged.emit(0, "--", "--")
         if files_to_upload:
             first_upload_index = min(item[0] for item in files_to_upload)
-            completed_before = sum(
-                local_file.stat().st_size
-                for file_index, local_file, _relative in expected_inputs
-                if file_index < first_upload_index
-                and all(file_index != skipped_index for skipped_index, _, _ in files_to_upload)
-            )
             # Only files explicitly skipped before the first uploaded file count
             # toward the already-completed byte offset.
             completed_before = sum(
