@@ -145,7 +145,7 @@ DASHBOARD_GAME_VISUALS = {
     "PUBG Mobile Flash": {"color": "#28A8F4"},
     "Call of Duty Mobile": {"color": "#FF4D4D"},
     "Grand Theft Auto": {"color": "#9B59B6"},
-    "FIFA 16 MOD FC 27 V2.2": {"color": "#3A86FF"},
+    "FIFA (FC Mobile)": {"color": "#3A86FF"},
 }
 
 DASHBOARD_GAME_ORDER = (
