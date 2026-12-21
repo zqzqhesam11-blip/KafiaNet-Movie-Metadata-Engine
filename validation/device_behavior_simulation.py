@@ -148,6 +148,13 @@ assert "del sync_enabled" in gta_transfer
 assert "transfer.upload_files(" in gta_transfer
 assert '"/upload/check?"' not in gta_transfer
 
+# ADB push progress for large folder batches is read in buffered blocks, not
+# one Python read call for every output character.
+assert "stream.read1(64 * 1024)" in GTA_IV_ENGINE
+assert "max_output_bytes = 256 * 1024" in GTA_IV_ENGINE
+assert "bufsize=64 * 1024" in GTA_IV_ENGINE
+assert "stream.read(1)" not in GTA_IV_ENGINE
+
 # Game library search, direct-child artwork gallery, and delayed slow scrolling.
 assert 'placeholderText: "ابحث عن لعبة..."' in DASHBOARD
 assert "model: root.filteredGames()" in DASHBOARD
