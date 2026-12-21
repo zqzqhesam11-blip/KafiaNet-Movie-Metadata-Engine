@@ -20,6 +20,7 @@ from typing import Any
 
 PRIVATE_GAME_RECEIVER_ACTIVITY = "com.kafianet.privategame.PrivateGameControlActivity"
 PRIVATE_GAME_RECEIVER_PORT = 43862
+PRIVATE_GAME_TRANSFER_CHUNK_BYTES = 4 * 1024 * 1024
 
 
 class PrivateGameTransferError(RuntimeError):
@@ -353,7 +354,7 @@ class PrivateGameTransferSession:
                     with source.open("rb") as stream:
                         while True:
                             self._check_cancelled()
-                            chunk = stream.read(1024 * 1024)
+                            chunk = stream.read(PRIVATE_GAME_TRANSFER_CHUNK_BYTES)
                             if not chunk:
                                 break
                             connection.send(chunk)
