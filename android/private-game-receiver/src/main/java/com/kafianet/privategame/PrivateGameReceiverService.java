@@ -256,6 +256,7 @@ public final class PrivateGameReceiverService extends Service {
                 payload.put("ok", true);
                 payload.put("exists", destination.isFile());
                 payload.put("size", destination.isFile() ? destination.length() : 0L);
+                payload.put("last_modified_ms", destination.isFile() ? destination.lastModified() : 0L);
                 payload.put("free_bytes", parent == null ? 0L : parent.getUsableSpace());
                 payload.put("path", destination.getAbsolutePath());
                 respond(output, 200, payload.toString());
