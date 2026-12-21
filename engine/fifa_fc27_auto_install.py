@@ -1290,9 +1290,95 @@ def _ensure_fifa_apk_installed(
 
 
 
+@dataclass(frozen=True)
+class FifaFc27TransferEntry:
+    source: Path
+    archive_path: str
+    size: int
+    mode: int
+    mtime: int
+    is_directory: bool = False
+
+
+def _build_fifa_fc27_transfer_manifest(
+    sources: FifaFc27Sources,
+) -> tuple[list[FifaFc27TransferEntry], int, int]:
+    """Read names and stat metadata only; never open file contents."""
+    source_root = Path(sources.source_root).resolve(strict=True)
+    roots = (
+        (Path(sources.data1.path), "data/" + FIFA_FC27_DATA1_NAME),
+        (Path(sources.data2.path), "data/" + FIFA_FC27_DATA2_NAME),
+        (Path(sources.obb.path), "obb/" + FIFA_FC27_OBB_NAME),
+    )
+    entries: list[FifaFc27TransferEntry] = []
+    total_files = 0
+    total_bytes = 0
+
+    def raise_walk_error(error: OSError) -> None:
+        raise error
+
+    for raw_root, archive_root in roots:
+        if raw_root.is_symlink():
+            raise ValueError("مصدر FIFA لا يقبل رابطًا رمزيًا: " + str(raw_root))
+        root = raw_root.resolve(strict=True)
+        try:
+            root.relative_to(source_root)
+        except ValueError as exc:
+            raise ValueError("مجلد FIFA خرج من جذر المصدر المسموح.") from exc
+        if not root.is_dir() or root.is_symlink():
+            raise ValueError("مصدر FIFA ليس مجلدًا عاديًا: " + str(root))
+
+        root_stat = root.stat()
+        entries.append(FifaFc27TransferEntry(
+            source=root, archive_path=archive_root, size=0,
+            mode=int(root_stat.st_mode) & 0o777,
+            mtime=int(root_stat.st_mtime), is_directory=True,
+        ))
+
+        for current, directory_names, file_names in os.walk(
+            root, topdown=True, followlinks=False, onerror=raise_walk_error
+        ):
+            current_path = Path(current)
+            directory_names.sort(key=str.casefold)
+            file_names.sort(key=str.casefold)
+
+            for name in directory_names:
+                directory = current_path / name
+                item_stat = directory.lstat()
+                if directory.is_symlink() or not stat.S_ISDIR(item_stat.st_mode):
+                    raise ValueError("مصدر FIFA يحتوي رابطًا أو مجلدًا غير عادي: " + str(directory))
+                relative = directory.relative_to(root).as_posix()
+                entries.append(FifaFc27TransferEntry(
+                    source=directory, archive_path=archive_root + "/" + relative,
+                    size=0, mode=int(item_stat.st_mode) & 0o777,
+                    mtime=int(item_stat.st_mtime), is_directory=True,
+                ))
+
+            for name in file_names:
+                item = current_path / name
+                item_stat = item.lstat()
+                if item.is_symlink() or not stat.S_ISREG(item_stat.st_mode):
+                    raise ValueError("مصدر FIFA يحتوي رابطًا أو ملفًا غير عادي: " + str(item))
+                relative = item.relative_to(root).as_posix()
+                size = int(item_stat.st_size)
+                entries.append(FifaFc27TransferEntry(
+                    source=item, archive_path=archive_root + "/" + relative,
+                    size=size, mode=int(item_stat.st_mode) & 0o777,
+                    mtime=int(item_stat.st_mtime), is_directory=False,
+                ))
+                total_files += 1
+                total_bytes += size
+
+    entries.sort(key=lambda entry: entry.archive_path.casefold())
+    if total_files <= 0 or total_bytes <= 0:
+        raise ValueError("مجلدات FIFA لا تحتوي بيانات قابلة للإرسال.")
+    return entries, total_files, total_bytes
+
+
 class _FifaFc27CountingReader:
-    def __init__(self, source, cancel_check):
+    def __init__(self, source, on_read, cancel_check):
         self.source = source
+        self.on_read = on_read
         self.cancel_check = cancel_check
         self.bytes_read = 0
 
@@ -1302,115 +1388,83 @@ class _FifaFc27CountingReader:
         block = self.source.read(size)
         if block:
             self.bytes_read += len(block)
+            self.on_read(len(block))
         return block
 
 
 def _write_fifa_fc27_tar_stream(
     output_stream,
-    sources: FifaFc27Sources,
+    entries: list[FifaFc27TransferEntry],
     *,
+    total_bytes: int,
+    total_files: int,
+    progress_callback=None,
     cancel_check=None,
-) -> tuple[int, int]:
-    """Walk each source once and write each file into the live TAR/ADB stream immediately."""
+) -> int:
+    """Write file contents only during the live TAR stream."""
     should_cancel = cancel_check or (lambda: False)
-    source_root = Path(sources.source_root).resolve(strict=True)
-    trees = (
-        (Path(sources.data1.path), "data/" + FIFA_FC27_DATA1_NAME),
-        (Path(sources.data2.path), "data/" + FIFA_FC27_DATA2_NAME),
-        (Path(sources.obb.path), "obb/" + FIFA_FC27_OBB_NAME),
-    )
-    transferred_files = 0
-    transferred_bytes = 0
+    sent_bytes = 0
+    file_index = 0
+    last_file_name = ""
 
     archive = tarfile.open(
-        fileobj=output_stream,
-        mode="w|",
-        format=tarfile.PAX_FORMAT,
+        fileobj=output_stream, mode="w|", format=tarfile.PAX_FORMAT,
         bufsize=4 * 1024 * 1024,
     )
     archive.copybufsize = 4 * 1024 * 1024
 
-    def metadata(info: tarfile.TarInfo, item_stat, *, directory: bool) -> None:
-        info.mode = (int(item_stat.st_mode) & 0o777) or (
-            0o755 if directory else 0o644
-        )
-        info.mtime = max(0, int(item_stat.st_mtime))
+    def set_metadata(info: tarfile.TarInfo, entry: FifaFc27TransferEntry) -> None:
+        info.mode = (entry.mode & 0o777) or (0o755 if entry.is_directory else 0o644)
+        info.mtime = max(0, int(entry.mtime))
         info.uid = 0
         info.gid = 0
         info.uname = ""
         info.gname = ""
 
-    def write_directory(directory: Path, archive_path: str, item_stat=None) -> None:
-        nonlocal transferred_files, transferred_bytes
-        if should_cancel():
-            raise RuntimeError("تم إلغاء إرسال FIFA.")
-        try:
-            current_stat = item_stat if item_stat is not None else directory.lstat()
-            if stat.S_ISLNK(current_stat.st_mode) or not stat.S_ISDIR(current_stat.st_mode):
-                raise ValueError("مصدر FIFA يحتوي رابطًا رمزيًا أو مجلدًا غير عادي: " + str(directory))
-
-            info = tarfile.TarInfo(archive_path.rstrip("/") + "/")
-            metadata(info, current_stat, directory=True)
-            info.type = tarfile.DIRTYPE
-            info.size = 0
-            archive.addfile(info)
-
-            # Do not sort, collect, count, or stat the tree in advance. Each
-            # directory entry is handled and sent as soon as it is encountered.
-            with os.scandir(directory) as children:
-                for child in children:
-                    if should_cancel():
-                        raise RuntimeError("تم إلغاء إرسال FIFA.")
-                    child_stat = child.stat(follow_symlinks=False)
-                    if stat.S_ISLNK(child_stat.st_mode):
-                        raise ValueError("مصدر FIFA يحتوي رابطًا رمزيًا: " + child.path)
-
-                    child_archive_path = archive_path.rstrip("/") + "/" + child.name
-                    child_path = Path(child.path)
-                    if stat.S_ISDIR(child_stat.st_mode):
-                        write_directory(child_path, child_archive_path, child_stat)
-                        continue
-
-                    if not stat.S_ISREG(child_stat.st_mode):
-                        raise ValueError("مصدر FIFA يحتوي عنصرًا غير عادي: " + child.path)
-
-                    file_size = int(child_stat.st_size)
-                    file_info = tarfile.TarInfo(child_archive_path)
-                    metadata(file_info, child_stat, directory=False)
-                    file_info.type = tarfile.REGTYPE
-                    file_info.size = file_size
-
-                    with open(child.path, "rb", buffering=4 * 1024 * 1024) as source_file:
-                        reader = _FifaFc27CountingReader(source_file, should_cancel)
-                        archive.addfile(file_info, reader)
-
-                    if reader.bytes_read != file_size:
-                        raise RuntimeError("تغير حجم ملف FIFA أثناء إرساله: " + child.path)
-                    transferred_files += 1
-                    transferred_bytes += reader.bytes_read
-        except OSError as exc:
-            raise RuntimeError(
-                "تعذرت متابعة القراءة المباشرة لعنصر FIFA: {0}: {1}".format(directory, exc)
-            ) from exc
-
     try:
-        for raw_root, archive_root in trees:
+        for entry in entries:
             if should_cancel():
                 raise RuntimeError("تم إلغاء إرسال FIFA.")
-            if raw_root.is_symlink():
-                raise ValueError("مصدر FIFA لا يقبل رابطًا رمزيًا: " + str(raw_root))
-            root = raw_root.resolve(strict=True)
-            try:
-                root.relative_to(source_root)
-            except ValueError as exc:
-                raise ValueError("مجلد FIFA خرج من جذر المصدر المسموح.") from exc
-            write_directory(root, archive_root)
+            info = tarfile.TarInfo(entry.archive_path)
+            set_metadata(info, entry)
+            if entry.is_directory:
+                info.name = entry.archive_path.rstrip("/") + "/"
+                info.type = tarfile.DIRTYPE
+                info.size = 0
+                archive.addfile(info)
+                continue
+
+            file_index += 1
+            last_file_name = entry.archive_path
+
+            def count_bytes(amount: int) -> None:
+                nonlocal sent_bytes
+                sent_bytes += int(amount)
+                if progress_callback is not None:
+                    progress_callback(
+                        sent_bytes, int(total_bytes), file_index,
+                        int(total_files), entry.archive_path,
+                    )
+
+            info.type = tarfile.REGTYPE
+            info.size = int(entry.size)
+            with entry.source.open("rb", buffering=4 * 1024 * 1024) as source_file:
+                reader = _FifaFc27CountingReader(source_file, count_bytes, should_cancel)
+                archive.addfile(info, reader)
+            if reader.bytes_read != entry.size:
+                raise RuntimeError("تغير حجم ملف FIFA أثناء الإرسال: " + entry.archive_path)
     finally:
         archive.close()
 
-    if transferred_files <= 0 or transferred_bytes <= 0:
-        raise ValueError("مجلدات FIFA لا تحتوي بيانات قابلة للإرسال.")
-    return transferred_files, transferred_bytes
+    if sent_bytes != int(total_bytes) or file_index != int(total_files):
+        raise RuntimeError(
+            "حجم أو عدد ملفات FIFA لا يطابق الفهرس: {0}/{1} بايت، {2}/{3} ملف.".format(
+                sent_bytes, int(total_bytes), file_index, int(total_files)
+            )
+        )
+    if progress_callback is not None:
+        progress_callback(sent_bytes, int(total_bytes), file_index, int(total_files), last_file_name, True)
+    return sent_bytes
 
 
 def _stream_fifa_fc27_to_andunpr(
@@ -1419,9 +1473,28 @@ def _stream_fifa_fc27_to_andunpr(
     sources: FifaFc27Sources,
 ) -> None:
     """Stream DATA 1, DATA 2 and OBB directly to AndUnpr without a pre-scan."""
+    engine.progressChanged.emit(3, "--", "--")
     engine.statusChanged.emit(
-        "بدأ الإرسال المباشر الآن إلى AndUnpr عبر قناة USB واحدة؛ لا تجهيز قائمة أو مزامنة."
+        "قراءة أسماء الملفات وأحجامها فقط لعرض تقدم الملفات؛ لا يُفتح محتوى الملفات قبل الإرسال."
     )
+    entries, total_files, total_bytes = _build_fifa_fc27_transfer_manifest(sources)
+    last_progress_at = 0.0
+    last_percent = 3
+
+    def report_progress(done_bytes, expected_bytes, file_index, file_count, name, force=False):
+        nonlocal last_progress_at, last_percent
+        now = time.monotonic()
+        if not force and now - last_progress_at < 0.2:
+            return
+        ratio = 0.0 if expected_bytes <= 0 else min(1.0, max(0.0, done_bytes / expected_bytes))
+        percent = min(99, max(last_percent, 3 + int(ratio * 96)))
+        last_percent = percent
+        engine.progressChanged.emit(percent, "--", "--")
+        engine.statusChanged.emit(
+            "FIFA إلى AndUnpr: ملف {0}/{1} | {2}".format(file_index, file_count, name)
+        )
+        last_progress_at = now
+
     command = adb._command([
         "shell", "-T", "toybox", "tar", "-xof", "-", "-C", FIFA_FC27_FINAL_ROOT
     ])
@@ -1499,7 +1572,10 @@ def _stream_fifa_fc27_to_andunpr(
             raise RuntimeError("تعذر فتح قناة ADB لإرسال تدفق FIFA.")
         _write_fifa_fc27_tar_stream(
             process.stdin,
-            sources,
+            entries,
+            total_bytes=total_bytes,
+            total_files=total_files,
+            progress_callback=report_progress,
             cancel_check=lambda: bool(engine._cancel_event.is_set()),
         )
         process.stdin.flush()
