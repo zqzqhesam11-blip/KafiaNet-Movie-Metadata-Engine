@@ -1185,6 +1185,17 @@ class ADBEngine(QObject):
         ]
 
     @staticmethod
+    def _push_command(adb, device, sources, destination, *, sync_enabled=False):
+        """Choose fast overwrite by default, or timestamp-aware sync when requested."""
+        if sync_enabled:
+            return ADBEngine._synced_push_command(adb, device, sources, destination)
+        return [
+            str(adb), "-s", str(device), "push",
+            *[str(source) for source in sources],
+            str(destination),
+        ]
+
+    @staticmethod
     def _is_pubg_saved_destination(destination):
         normalized = str(destination or "").replace("\\", "/").casefold()
         if normalized.startswith("/sdcard/"):
@@ -1428,19 +1439,14 @@ class ADBEngine(QObject):
                     str(retry_file_path),
                     retry_remote_file,
                 ]
-            elif sync_enabled:
-                command = self._synced_push_command(
+            else:
+                command = self._push_command(
                     self.adb,
                     device,
                     adb_sources,
                     adb_destination,
+                    sync_enabled=sync_enabled,
                 )
-            else:
-                command = [
-                    self.adb, "-s", str(device), "push",
-                    *[str(item) for item in adb_sources],
-                    str(adb_destination),
-                ]
 
             print(
                 "ADB FAST PUSH:",
