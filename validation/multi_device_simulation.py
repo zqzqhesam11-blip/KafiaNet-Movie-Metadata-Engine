@@ -60,10 +60,12 @@ class FakeOperationEngine(QObject):
         self.calls = []
         self.cancelled = False
         self.paused = False
+        self.sync_enabled = False
         FakeOperationEngine.instances.append(self)
 
-    def push(self, serial, source, destination):
+    def push(self, serial, source, destination, sync_enabled=False):
         self.serial = serial
+        self.sync_enabled = bool(sync_enabled)
         self.calls.append(("push", serial, source, destination))
 
     def pull(self, serial, remote_source, local_destination, comparison_root=""):
@@ -1944,6 +1946,8 @@ def test_busy_phone_can_be_deselected_without_interrupting_transfer():
 
 
 def test_independent_operations(controller):
+    # Sync belongs to one physical phone only; the second phone stays in fast mode.
+    controller._sync_devices.add("SERIAL_A")
     controller._start_operation(
         dict(rows(["SERIAL_A"])[0], source="src", destination="dst")
     )
@@ -1953,6 +1957,8 @@ def test_independent_operations(controller):
     assert set(controller._active_operations) == {"SERIAL_A", "SERIAL_B"}
     assert engine_for("SERIAL_A").calls[-1][1] == "SERIAL_A"
     assert engine_for("SERIAL_B").calls[-1][1] == "SERIAL_B"
+    assert engine_for("SERIAL_A").sync_enabled is True
+    assert engine_for("SERIAL_B").sync_enabled is False
     engine_for("SERIAL_A").progress(35, "10 MB/s", "00:10")
     engine_for("SERIAL_B").progress(78, "20 MB/s", "00:05")
     state = {row["serial"]: row for row in controller._operation_rows()}
