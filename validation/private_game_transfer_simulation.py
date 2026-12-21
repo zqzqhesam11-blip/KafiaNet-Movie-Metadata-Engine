@@ -423,16 +423,18 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertNotIn("getFD().sync()", receiver)
         self.assertNotIn("getOrDefault(", receiver)
         self.assertNotIn("Math::max", receiver)
-        # FIFA uses its original Fastman92/EAIO AndUnpr root and sends DATA 1
-        # + DATA 2 together, then OBB, using normal adb push without phone staging.
+        # FIFA keeps its original Fastman92/EAIO shared AndUnpr root. All
+        # DATA 1, DATA 2 and OBB files are sent in one raw ADB TAR stream.
         fifa_source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
         self.assertIn('FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"', fifa_source)
         self.assertIn('FIFA_FC27_FINAL_DATA = FIFA_FC27_FINAL_ROOT + "/data"', fifa_source)
         self.assertIn('FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb"', fifa_source)
-        self.assertIn('["push", *selected_paths, remote_parent]', fifa_source)
+        self.assertIn("_stream_fifa_fc27_to_andunpr(adb, engine, current_sources)", fifa_source)
+        self.assertIn('"shell", "-T", "toybox", "tar", "-xof", "-"', fifa_source)
+        self.assertIn("_build_fifa_fc27_transfer_manifest", fifa_source)
+        self.assertNotIn('["push", *selected_paths, remote_parent]', fifa_source)
+        self.assertNotIn("adb.run_push_with_progress(", fifa_source)
         self.assertIn("fast_transfer=True", (ROOT / "app_qml.py").read_text(encoding="utf-8"))
-        self.assertIn("[current_sources.data1.path, current_sources.data2.path]", fifa_source)
-        self.assertIn("adb.run_push_with_progress(", fifa_source)
         self.assertNotIn("stage_root", fifa_source)
         self.assertNotIn("_remote_tree_summary(", fifa_source)
         self.assertNotIn("_verify_remote_obb(", fifa_source)
