@@ -3529,7 +3529,9 @@ def test_paths_and_ui():
         'text: "إغلاق اللعبة"',
     ):
         assert action in card_qml
-    assert "def _discovered_folder_package_id(self, game_name)" in current
+    assert "def _discovered_folder_package_id(self, game_name, source_path=None)" in current
+    assert "def _selected_game_package_id(self, game_name, source_path=None)" in current
+    assert "resolve_dashboard_game_child" in current
     assert "transferSummary.completed" not in dashboard_qml
     assert "النسخ المكتملة" not in dashboard_qml
     assert "successfulDevices" in history_qml
@@ -3780,10 +3782,11 @@ def test_paths_and_ui():
     assert "self.adbDiscoveryCompleted.connect(self._apply_adb_devices)" in current
     assert "def refreshADBDevices(self):" in current
     assert "active = any(" in current
-    launch_start = current.index("    def launchGame(self, game_name):")
+    launch_start = current.index("    def launchGame(self, game_name, source_path=None):")
     launch_end = current.find("\n    @Slot(", launch_start)
     assert launch_end > launch_start
     launch = current[launch_start:launch_end]
+    assert "self._selected_game_package_id(game_name, source_path)" in launch
     assert "self.adb_engine.get_devices()" not in launch
     assert "يرجى تحديد هاتف واحد على الأقل قبل تشغيل اللعبة." in launch
     assert '"pm", "path", package_id' in launch
