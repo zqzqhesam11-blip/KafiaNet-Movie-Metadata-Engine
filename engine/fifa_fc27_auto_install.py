@@ -1480,16 +1480,21 @@ def _stream_fifa_fc27_to_andunpr(
             now = time.monotonic()
             if now - last_progress_at < 0.15 and file_index < file_count:
                 return
-            ratio = 0.0 if total_bytes <= 0 else min(1.0, max(0.0, done_bytes / total_bytes))
-            percent = min(99, max(last_percent, 3 + int(ratio * 96)))
+            if total_bytes > 0:
+                ratio = min(1.0, max(0.0, done_bytes / total_bytes))
+                percent = min(99, max(last_percent, 3 + int(ratio * 96)))
+            else:
+                percent = min(95, max(last_percent, 3 + int(done_bytes / (128 * 1024 * 1024))))
             last_percent = percent
             engine.progressChanged.emit(percent, "--", "--")
             engine.statusChanged.emit(
-                "FIFA: {0}/{1} | {2}".format(file_index, file_count, file_name)
+                "FIFA: {0:.2f} GB مرسلة | {1}".format(
+                    done_bytes / (1024 * 1024 * 1024), file_name
+                )
             )
             last_progress_at = now
 
-        transfer.upload_trees(
+        transfer.upload_trees_streaming(
             [
                 (sources.data1.path, "data/" + FIFA_FC27_DATA1_NAME),
                 (sources.data2.path, "data/" + FIFA_FC27_DATA2_NAME),
