@@ -30,7 +30,9 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -373,6 +375,8 @@ public final class PrivateGameReceiverService extends Service {
             return;
         }
         File root = receiverRoot();
+        Set<String> preparedParentPaths = new HashSet<>();
+        long estimatedUsableSpace = root.getUsableSpace();
         byte[] copyBuffer = new byte[BATCH_BUFFER_BYTES];
         long consumed = 0L;
         long copiedBytes = 0L;
@@ -397,21 +401,35 @@ public final class PrivateGameReceiverService extends Service {
                 return;
             }
 
-            File destination = resolveDestination(relativePath);
+            File destination = resolveDestination(relativePath, root);
             if (destination == null) {
                 respond(output, 400, error("Unsafe destination path in batch"));
                 return;
             }
             File parent = destination.getParentFile();
-            if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+            if (parent == null) {
                 respond(output, 500, error("Cannot create batch destination directory"));
                 return;
             }
-            if (destination.exists() && !destination.isFile()) {
+            String parentPath = parent.getPath();
+            if (!preparedParentPaths.contains(parentPath)) {
+                if ((!parent.exists() && !parent.mkdirs()) || !parent.isDirectory()) {
+                    respond(output, 500, error("Cannot create batch destination directory"));
+                    return;
+                }
+                preparedParentPaths.add(parentPath);
+            }
+            boolean replacing = destination.exists();
+            if (replacing && !destination.isFile()) {
                 respond(output, 409, error("A directory already exists at a batch file destination"));
                 return;
             }
-            if (parent.getUsableSpace() < fileLength) {
+            long replacedLength = replacing ? destination.length() : 0L;
+            // Refresh filesystem free space periodically, not once per small file.
+            if (index % 256 == 0) {
+                estimatedUsableSpace = parent.getUsableSpace();
+            }
+            if (estimatedUsableSpace < fileLength) {
                 // Drain the rest of this HTTP request before replying so the
                 // sender receives a clean 507 instead of a broken USB socket.
                 drainExactly(input, bodyLength - consumed);
@@ -440,11 +458,12 @@ public final class PrivateGameReceiverService extends Service {
                 }
                 consumed += copied;
                 copiedBytes += copied;
-                boolean replacing = destination.exists();
                 if (!replaceFile(partial, destination)) {
                     throw new IOException("Could not atomically replace batch file: " + destination.getName());
                 }
                 if (replacing) replacedFiles++;
+                estimatedUsableSpace = Math.max(
+                        0L, estimatedUsableSpace - fileLength + replacedLength);
                 Integer previousIndex = batchProgress.get(transferId);
                 if (previousIndex == null || displayIndex > previousIndex) {
                     batchProgress.put(transferId, displayIndex);
@@ -557,17 +576,27 @@ public final class PrivateGameReceiverService extends Service {
 
     private File resolveDestination(String value) {
         try {
+            return resolveDestination(value, receiverRoot());
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    private File resolveDestination(String value, File root) {
+        try {
             String normalized = value.replace('\\', '/');
-            if (normalized.startsWith("/") || normalized.indexOf('\0') >= 0) return null;
-            File root = receiverRoot();
-            File destination = new File(root, normalized).getCanonicalFile();
-            String prefix = root.getCanonicalPath() + File.separator;
-            if (!destination.getPath().startsWith(prefix)) return null;
+            if (root == null || normalized.startsWith("/") || normalized.indexOf('\0') >= 0) {
+                return null;
+            }
             String[] segments = normalized.split("/");
             for (String part : segments) {
                 if (part.isEmpty() || ".".equals(part) || "..".equals(part)
                         || part.indexOf(':') >= 0) return null;
             }
+            File destination = new File(root, normalized).getCanonicalFile();
+            // receiverRoot() already returned a canonical root; avoid canonicalizing it per file.
+            String prefix = root.getPath() + File.separator;
+            if (!destination.getPath().startsWith(prefix)) return null;
             return destination;
         } catch (Exception error) {
             return null;

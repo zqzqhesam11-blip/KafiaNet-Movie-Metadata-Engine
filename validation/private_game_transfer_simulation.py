@@ -41,6 +41,24 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("BATCH_BUFFER_BYTES = 4 * 1024 * 1024", receiver)
 
+    def test_batch_receiver_caches_root_directories_and_free_space_checks(self):
+        receiver = (
+            ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
+            / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
+        ).read_text(encoding="utf-8")
+        batch = receiver.split("    private void handleBatch(", 1)[1].split(
+            "    private static boolean replaceFile(", 1
+        )[0]
+        self.assertIn("File destination = resolveDestination(relativePath, root);", batch)
+        self.assertNotIn("File destination = resolveDestination(relativePath);", batch)
+        self.assertIn("Set<String> preparedParentPaths = new HashSet<>();", batch)
+        self.assertIn("if (index % 256 == 0)", batch)
+        self.assertEqual(batch.count("parent.getUsableSpace()"), 1)
+        self.assertIn(
+            "estimatedUsableSpace - fileLength + replacedLength", batch
+        )
+        self.assertIn("private File resolveDestination(String value, File root)", receiver)
+
     def make_session(self, package: str, root: str, shared_root: str = "") -> PrivateGameTransferSession:
         return PrivateGameTransferSession(
             engine=_FakeEngine(),
