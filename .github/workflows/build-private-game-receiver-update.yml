@@ -8,6 +8,7 @@ on:
       - '.github/workflows/build-private-game-receiver-update.yml'
       - 'android/private-game-receiver/src/main/java/com/kafianet/privategame/**'
       - 'scripts/build_private_game_receiver.ps1'
+      - 'scripts/apply_cn_playhub_update.ps1'
   workflow_dispatch:
 
 concurrency:
@@ -26,6 +27,38 @@ jobs:
     steps:
       - name: Checkout selected branch
         uses: actions/checkout@v4
+
+      - name: Validate differential updater supports file-only updates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $updaterPath = Join-Path $PWD 'scripts\apply_cn_playhub_update.ps1'
+          if (-not (Test-Path -LiteralPath $updaterPath -PathType Leaf)) {
+            throw 'The CN PlayHub differential updater script is missing.'
+          }
+          $tokens = $null
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            $updaterPath, [ref]$tokens, [ref]$parseErrors
+          )
+          if ($parseErrors.Count -gt 0) {
+            throw "Differential updater PowerShell syntax failed: $($parseErrors[0].Message)"
+          }
+          $updaterSource = Get-Content -LiteralPath $updaterPath -Raw
+          foreach ($requiredText in @(
+            'if ($baseExeHash -eq $targetExeHash)',
+            'if ($currentExeHash -ne $baseExeHash -and $currentExeHash -ne $targetExeHash)',
+            'if ($filesToApply.Count -eq 0)',
+            'if ($installedFileHash -ne $item.ExpectedHash)'
+          )) {
+            if (-not $updaterSource.Contains($requiredText)) {
+              throw "Differential updater is missing required file-only update handling: $requiredText"
+            }
+          }
+          if ($updaterSource.Contains('if ($currentExeHash -eq $targetExeHash)')) {
+            throw 'Differential updater still exits early when only the EXE matches the target hash.'
+          }
+          Write-Host 'FILE-ONLY DIFFERENTIAL UPDATER VALIDATION: PASS' -ForegroundColor Green
 
       - name: Set up only the Java compiler
         uses: actions/setup-java@v5
