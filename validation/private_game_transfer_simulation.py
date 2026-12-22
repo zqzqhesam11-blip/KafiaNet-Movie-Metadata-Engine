@@ -570,7 +570,7 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertIn('FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"', fifa_source)
         self.assertIn("PrivateGameTransferSession(", fifa_source)
         self.assertIn("shared_root=FIFA_FC27_FINAL_ROOT", fifa_source)
-        self.assertIn("transfer.upload_trees(", fifa_source)
+        self.assertIn("transfer.upload_trees_streaming(", fifa_source)
         self.assertNotIn("tarfile", fifa_source)
         self.assertNotIn("toybox", fifa_source)
         self.assertNotIn("Android/data", source.split("def upload_file(", 1)[1].split("def upload_tree(", 1)[0])
