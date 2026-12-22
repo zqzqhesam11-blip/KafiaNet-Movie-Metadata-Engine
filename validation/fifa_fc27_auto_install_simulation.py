@@ -466,8 +466,6 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
 
 
     def test_fifa_receiver_dex_is_embedded_and_checked(self):
-
-    def test_fifa_receiver_dex_is_embedded_and_checked(self):
         source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
         self.assertIn("_find_fifa_fc27_receiver_dex", source)
         self.assertIn("_next_fifa_receiver_dex_name", source)
@@ -483,8 +481,13 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             apk = Path(temporary) / "fifa.apk"
             with zipfile.ZipFile(apk, "w") as archive:
                 archive.writestr("classes3.dex", old)
+            with zipfile.ZipFile(apk, "a") as archive:
+                archive.writestr("classes4.dex", current)
             with zipfile.ZipFile(apk, "r") as archive:
-                self.assertFalse(_apk_has_fifa_receiver_dex(archive, current))
+                self.assertFalse(
+                    _apk_has_fifa_receiver_dex(archive, current),
+                    "A current receiver must not coexist with a stale duplicate receiver DEX.",
+                )
             with zipfile.ZipFile(apk, "w") as archive:
                 archive.writestr("classes3.dex", current)
             with zipfile.ZipFile(apk, "r") as archive:

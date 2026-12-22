@@ -921,8 +921,16 @@ def _apk_has_fifa_receiver_dex(archive: zipfile.ZipFile, expected_dex: bytes) ->
     for name in archive.namelist():
         if not re.fullmatch(r"classes(?:[3-9]|[1-9][0-9]+)\.dex", name):
             continue
-        if archive.read(name) == expected_dex:
+        payload = archive.read(name)
+        if payload == expected_dex:
             matches += 1
+        elif (
+            b"PrivateGameReceiverService" in payload
+            and b"PrivateGameControlActivity" in payload
+        ):
+            # A stale embedded receiver must be replaced, not silently left
+            # beside the new DEX under another secondary-dex name.
+            return False
     return matches == 1
 
 
