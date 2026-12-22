@@ -59,6 +59,9 @@ FIFA_FC27_TEST_CERT_URL = (
 
 FIFA_FC27_PRIVATE_ROOT = "AndUnpr"
 FIFA_FC27_RECEIVER_ROOT = FIFA_FC27_PRIVATE_ROOT
+FIFA_FC27_FINAL_ROOT = (
+    f"/data/user/0/{FIFA_FC27_PACKAGE}/files/{FIFA_FC27_PRIVATE_ROOT}"
+)
 
 _APK_PACKAGE_RE = re.compile(
     r"package:\s+name='([^']+)'\s+versionCode='(\d+)'(?:\s+versionName='([^']*)')?",
