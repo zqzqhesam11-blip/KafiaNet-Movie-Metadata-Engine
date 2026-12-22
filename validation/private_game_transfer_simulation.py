@@ -52,11 +52,9 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertIn("File destination = resolveDestination(relativePath, root);", batch)
         self.assertNotIn("File destination = resolveDestination(relativePath);", batch)
         self.assertIn("Set<String> preparedParentPaths = new HashSet<>();", batch)
-        self.assertIn("if (index % 256 == 0)", batch)
-        self.assertEqual(batch.count("parent.getUsableSpace()"), 1)
-        self.assertIn(
-            "estimatedUsableSpace - fileLength + replacedLength", batch
-        )
+        self.assertNotIn("getUsableSpace", batch)
+        self.assertNotIn("estimatedUsableSpace", batch)
+        self.assertNotIn("INSUFFICIENT_STORAGE", batch)
         self.assertIn("private File resolveDestination(String value, File root)", receiver)
 
     def make_session(self, package: str, root: str, shared_root: str = "") -> PrivateGameTransferSession:

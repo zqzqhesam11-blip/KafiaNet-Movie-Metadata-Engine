@@ -376,7 +376,6 @@ public final class PrivateGameReceiverService extends Service {
         }
         File root = receiverRoot();
         Set<String> preparedParentPaths = new HashSet<>();
-        long estimatedUsableSpace = root.getUsableSpace();
         byte[] copyBuffer = new byte[BATCH_BUFFER_BYTES];
         long consumed = 0L;
         long copiedBytes = 0L;
@@ -424,24 +423,6 @@ public final class PrivateGameReceiverService extends Service {
                 respond(output, 409, error("A directory already exists at a batch file destination"));
                 return;
             }
-            long replacedLength = replacing ? destination.length() : 0L;
-            // Refresh filesystem free space periodically, not once per small file.
-            if (index % 256 == 0) {
-                estimatedUsableSpace = parent.getUsableSpace();
-            }
-            if (estimatedUsableSpace < fileLength) {
-                // Drain the rest of this HTTP request before replying so the
-                // sender receives a clean 507 instead of a broken USB socket.
-                drainExactly(input, bodyLength - consumed);
-                consumed = bodyLength;
-                JSONObject noSpace = new JSONObject();
-                noSpace.put("ok", false);
-                noSpace.put("code", "INSUFFICIENT_STORAGE");
-                noSpace.put("error", "Not enough free space for " + destination.getName());
-                respond(output, 507, noSpace.toString());
-                return;
-            }
-
             String displayName = destination.getName();
             if (index == 1 || index % 1000 == 0 || index == fileCount) {
                 updateNotification("استقبال " + displayName
@@ -462,8 +443,6 @@ public final class PrivateGameReceiverService extends Service {
                     throw new IOException("Could not atomically replace batch file: " + destination.getName());
                 }
                 if (replacing) replacedFiles++;
-                estimatedUsableSpace = Math.max(
-                        0L, estimatedUsableSpace - fileLength + replacedLength);
                 Integer previousIndex = batchProgress.get(transferId);
                 if (previousIndex == null || displayIndex > previousIndex) {
                     batchProgress.put(transferId, displayIndex);
