@@ -87,12 +87,12 @@ class PrivateGameTransferSession:
         result = self.adb.run_long(args, timeout=30)
         output = _result_text(result)
         launch_error = re.search(
-            r"(?im)^\\s*(?:Error:|Error type \\d+|Exception|"
-            r"Activity class .* does not exist|Permission Denial|SecurityException)\\b",
+            r"(?im)^\s*(?:Error:|Error type \d+|Exception|"
+            r"Activity class .* does not exist|Permission Denial|SecurityException)\b",
             output,
         )
         launch_acknowledged = re.search(
-            r"(?im)^\\s*Starting:\\s+Intent\\b",
+            r"(?im)^\s*Starting:\s+Intent\b",
             output,
         )
         if result.returncode != 0 or launch_error or not launch_acknowledged:
