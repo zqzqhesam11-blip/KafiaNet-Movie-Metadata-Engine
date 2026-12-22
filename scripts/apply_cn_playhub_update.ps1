@@ -5,6 +5,18 @@ function Show-UpdateMessage([string]$Message) {
     Write-Host $Message -ForegroundColor Cyan
 }
 
+# Canonicalize install-folder paths so registry values with/without a trailing
+# separator resolve to one candidate instead of appearing as separate installs.
+function Get-CnPlayHubNormalizedRoot([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    $normalized = [System.IO.Path]::GetFullPath($Path.Trim())
+    $pathRoot = [System.IO.Path]::GetPathRoot($normalized)
+    if ($normalized.Length -gt $pathRoot.Length) {
+        $normalized = $normalized.TrimEnd([char[]]@('\', '/'))
+    }
+    return $normalized
+}
+
 # Pass ACL arguments through one explicitly quoted Win32 command line for paths containing spaces.
 function Invoke-CnPlayHubIcacls([string]$Executable, [string]$TargetPath, [string]$Operation, [string]$Sid) {
     $normalizedTarget = [string]$TargetPath
@@ -128,14 +140,14 @@ try {
     $validRoots = @(
         $candidateRoots.ToArray() |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-        ForEach-Object { [System.IO.Path]::GetFullPath($_) } |
+        ForEach-Object { Get-CnPlayHubNormalizedRoot $_ } |
         Select-Object -Unique |
         Where-Object { Test-Path -LiteralPath (Join-Path $_ 'CN_PLAYHUB.exe') -PathType Leaf }
     )
     $registeredFullPaths = @(
         $registeredRoots.ToArray() |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-        ForEach-Object { [System.IO.Path]::GetFullPath($_) } |
+        ForEach-Object { Get-CnPlayHubNormalizedRoot $_ } |
         Select-Object -Unique
     )
 
