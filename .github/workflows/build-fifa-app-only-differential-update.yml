@@ -318,26 +318,7 @@ jobs:
           Write-Host 'Android receiver DEX, ADB, and every other unchanged base file remain byte-for-byte from stable #689.'
           Write-Host 'No Android SDK, Gradle, receiver compilation, installer, or Portable app build is required for this differential update.'
 
-          $reconstructedBaseZip = Join-Path $downloadRoot 'CN_PLAYHUB_Base_After_Update15.zip'
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          [System.IO.Compression.ZipFile]::CreateFromDirectory($baseBundleDir, $reconstructedBaseZip, [System.IO.Compression.CompressionLevel]::Fastest, $false)
-          if (-not (Test-Path -LiteralPath $reconstructedBaseZip -PathType Leaf)) { throw 'Could not package the reconstructed installed #15 base bundle.' }
-          $archive = [System.IO.Compression.ZipFile]::OpenRead($reconstructedBaseZip)
-          try {
-            $archiveNames = @($archive.Entries | ForEach-Object { $_.FullName })
-            foreach ($requiredEntry in @('CN_PLAYHUB.exe', '_internal/base_library.zip', '_internal/android_support/private_game_receiver/classes.dex', '_internal/platform-tools/adb.exe')) {
-              if ($archiveNames -notcontains $requiredEntry) { throw "Reconstructed #15 ZIP is missing required root entry: $requiredEntry" }
-            }
-          } finally { $archive.Dispose() }
-          "CN_PLAYHUB_FIFA_DIFF_BASE_TAG=$installedUpdateTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CN_PLAYHUB_FIFA_DIFF_BASE_ZIP=$reconstructedBaseZip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "VERIFIED STABLE SEED: $baseTag" -ForegroundColor Green
-          Write-Host "RECONSTRUCTED INSTALLED BASE #7: $priorUpdateTag" -ForegroundColor Green
-          Write-Host "RECONSTRUCTED INSTALLED BASE #15: $installedUpdateTag" -ForegroundColor Green
-          Write-Host "INSTALLED BASE EXE SHA256: $reconstructedExeHash"
-          Write-Host "INSTALLED BASE PYTHON RUNTIME SHA256: $reconstructedRuntimeHash"
-          Write-Host 'Android receiver DEX, ADB, and every other unchanged base file remain byte-for-byte from stable #689.'
-          Write-Host 'No Android SDK, Gradle, receiver compilation, installer, or Portable app build is required for this differential update.'
+
 
       - name: Reuse the verified base Android support and platform tools
         shell: pwsh
