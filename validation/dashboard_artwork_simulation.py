@@ -132,7 +132,7 @@ def main():
             raise AssertionError("The library root itself was accepted as a selected child.")
 
     card_source = (ROOT / "qml" / "components" / "GameCard.qml").read_text(encoding="utf-8")
-    action_start = card_source.index("spacing: 7 * root.cardScale", card_source.index("Column {\\n                    width: parent.width"))
+    action_start = card_source.index("spacing: 7 * root.cardScale")
     action_block = card_source[card_source.rfind("Column {", 0, action_start):card_source.index(
         "id: uninstallConfirmDialog", action_start
     )]
