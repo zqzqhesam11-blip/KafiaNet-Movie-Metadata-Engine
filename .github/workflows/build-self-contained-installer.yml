@@ -54,6 +54,7 @@ permissions:
 
 jobs:
   build:
+    if: github.ref != 'refs/heads/feature/ui-requested-updates-20261221'
     name: Build, smoke-test and compress CN PlayHub
     runs-on: windows-latest
     permissions:

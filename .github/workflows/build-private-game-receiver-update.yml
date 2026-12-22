@@ -1,0 +1,196 @@
+name: CN PlayHub - FIFA Private Receiver Update Only
+
+on:
+  push:
+    branches:
+      - feature/ui-requested-updates-20261221
+    paths:
+      - '.github/workflows/build-private-game-receiver-update.yml'
+      - 'android/private-game-receiver/src/main/java/com/kafianet/privategame/**'
+      - 'scripts/build_private_game_receiver.ps1'
+  workflow_dispatch:
+
+concurrency:
+  group: cn-playhub-private-game-receiver-update-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    if: ${{ github.ref }} == 'refs/heads/feature/ui-requested-updates-20261221'
+    name: Build only FIFA private receiver DEX and publish app update
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@v4
+
+      - name: Set up only the Java compiler
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up only Android API 35 and D8
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+
+      - name: Compile only the in-app private game receiver DEX
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .scriptsuild_private_game_receiver.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Private game receiver DEX build failed.' }
+
+          $dex = Join-Path $PWD 'buildandroid_supportprivate_game_receiverclasses.dex'
+          if (-not (Test-Path -LiteralPath $dex -PathType Leaf)) {
+            throw 'The updated private game receiver DEX was not produced.'
+          }
+          $bytes = [System.IO.File]::ReadAllBytes($dex)
+          if ($bytes.Length -lt 4096 -or
+              [System.Text.Encoding]::ASCII.GetString($bytes, 0, 4) -cne ('dex' + [char]10) -or
+              $bytes[4] -ne 48 -or $bytes[7] -ne 0) {
+            throw 'Updated receiver classes.dex failed the DEX format check.'
+          }
+          Write-Host ("UPDATED DEX SIZE: {0}" -f $bytes.Length)
+          Write-Host ("UPDATED DEX SHA256: {0}" -f (Get-FileHash -LiteralPath $dex -Algorithm SHA256).Hash.ToLowerInvariant())
+
+      - name: Create a one-file differential app update
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # Exact #689 base verified against the installed PC executable.
+          $baseTag = 'cn-playhub-windows-8de17acfa4d5-51115197471-1'
+          $baseExeSha256 = '744827ae559848a0bb26976467151d4be6b4b893f6e428c2476b61e0be3b2e23'
+          $updatedDex = Join-Path $PWD 'buildandroid_supportprivate_game_receiverclasses.dex'
+          $applyScript = Join-Path $PWD 'scriptsapply_cn_playhub_update.ps1'
+
+          foreach ($required in @($updatedDex, $applyScript)) {
+            if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+              throw "Required one-file update input is missing: $required"
+            }
+          }
+
+          $dexHash = (Get-FileHash -LiteralPath $updatedDex -Algorithm SHA256).Hash.ToLowerInvariant()
+          $dexLength = [int64](Get-Item -LiteralPath $updatedDex).Length
+          $relativePath = '_internal/android_support/private_game_receiver/classes.dex'
+
+          $workRoot = Join-Path $env:RUNNER_TEMP ('cnph-fifa-dex-update-' + [Guid]::NewGuid().ToString('N'))
+          $packageRoot = Join-Path $workRoot 'package'
+          $payloadFile = Join-Path $packageRoot ('payload' + $relativePath.Replace('/', ''))
+          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $payloadFile) | Out-Null
+
+          try {
+            Copy-Item -LiteralPath $updatedDex -Destination $payloadFile -Force
+            Copy-Item -LiteralPath $applyScript -Destination (Join-Path $packageRoot 'Apply_Update.ps1') -Force
+
+            @'
+          @echo off
+          setlocal
+          powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Apply_Update.ps1"
+          set "UPDATE_EXIT=%ERRORLEVEL%"
+          if not "%UPDATE_EXIT%"=="0" pause
+          exit /b %UPDATE_EXIT%
+          '@ | Set-Content -LiteralPath (Join-Path $packageRoot 'Update_CN_PLAYHUB.cmd') -Encoding ascii
+
+            @"
+          تحديث مستقبل FIFA في CN PlayHub
+
+          هذا تحديث تفاضلي لملف واحد فقط:
+          _internal/android_support/private_game_receiver/classes.dex
+
+          1) أغلق CN PlayHub بالكامل.
+          2) فك ضغط الحزمة في مجلد عادي.
+          3) شغّل Update_CN_PLAYHUB.cmd ووافق على صلاحيات مسؤول Windows.
+          4) لا تستخدم هذه الحزمة إلا على إصدار #689 ذي بصمة البرنامج المحددة في manifest.json.
+
+          لا يعيد هذا التحديث بناء البرنامج أو استبدال CN_PLAYHUB.exe.
+          لا يغيّر إعدادات المستخدم أو سجل النقل أو ملفات الألعاب.
+          يحفظ updater نسخة احتياطية من ملف DEX السابق ويتحقق من بصمة الملف بعد نسخه.
+          "@ | Set-Content -LiteralPath (Join-Path $packageRoot 'README_AR.txt') -Encoding utf8
+
+            $manifest = [ordered]@{
+              schema_version = 1
+              product = 'CN PlayHub'
+              base_release_tag = $baseTag
+              base_exe_sha256 = $baseExeSha256
+              target_commit = $env:GITHUB_SHA
+              target_exe_sha256 = $baseExeSha256
+              changed_file_count = 1
+              files = @(
+                [ordered]@{
+                  path = $relativePath
+                  sha256 = $dexHash
+                  length = $dexLength
+                }
+              )
+            }
+            [System.IO.File]::WriteAllText(
+              (Join-Path $packageRoot 'manifest.json'),
+              ($manifest | ConvertTo-Json -Depth 8),
+              [System.Text.UTF8Encoding]::new($false)
+            )
+
+            $outputZip = Join-Path $workRoot 'CN_PLAYHUB_Update.zip'
+            $shaFile = Join-Path $workRoot 'CN_PLAYHUB_Update_SHA256.txt'
+            Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $outputZip -CompressionLevel Optimal
+
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($outputZip)
+            try {
+              $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('', '/') })
+              foreach ($requiredEntry in @('Apply_Update.ps1', 'Update_CN_PLAYHUB.cmd', 'README_AR.txt', 'manifest.json', ('payload/' + $relativePath))) {
+                if ($entries -notcontains $requiredEntry) {
+                  throw "One-file update ZIP is missing required entry: $requiredEntry"
+                }
+              }
+              $payloadEntries = @($entries | Where-Object { $_.StartsWith('payload/') })
+              if ($payloadEntries.Count -ne 1) {
+                throw "Expected exactly one changed payload file, found $($payloadEntries.Count)."
+              }
+            } finally {
+              $archive.Dispose()
+            }
+
+            $digest = (Get-FileHash -LiteralPath $outputZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            "SHA256  CN_PLAYHUB_Update.zip  $digest" | Set-Content -LiteralPath $shaFile -Encoding ascii
+            Write-Host "BASE RELEASE: $baseTag"
+            Write-Host "UPDATED FILE: $relativePath"
+            Write-Host "UPDATED FILE SHA256: $dexHash"
+            Write-Host "UPDATE ZIP SHA256: $digest"
+            Write-Host 'ONE-FILE DIFFERENTIAL UPDATE PACKAGE: PASS' -ForegroundColor Green
+
+            $shortSha = $env:GITHUB_SHA.Substring(0, 12)
+            $tag = "cn-playhub-fifa-receiver-update-$shortSha-$env:GITHUB_RUN_ID"
+            $title = "CN PlayHub - FIFA Private Receiver Update $shortSha"
+            $notes = @"
+          One-file FIFA private game receiver update for the verified CN PlayHub #689 installation base.
+          Replaces only $relativePath.
+          CN_PLAYHUB.exe and the rest of the installed application are unchanged.
+          No full Windows app, Android assistant, WiFi receiver, Red Dead, GTA IV, or other tool packages were rebuilt.
+          The updater checks the installed EXE SHA256, backs up the old DEX, and verifies the new DEX after copying.
+          "@
+            & gh release create $tag $outputZip $shaFile --repo $env:GITHUB_REPOSITORY --title $title --notes $notes --prerelease --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw 'Could not publish the one-file FIFA receiver update release.' }
+
+            $publishedRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not verify the published one-file update release.' }
+            $published = $publishedRaw | ConvertFrom-Json
+            foreach ($assetName in @('CN_PLAYHUB_Update.zip', 'CN_PLAYHUB_Update_SHA256.txt')) {
+              if (@($published.assets | Where-Object { $_.name -eq $assetName }).Count -ne 1) {
+                throw "Published release is missing a unique update asset: $assetName"
+              }
+            }
+            Write-Host "ONE-FILE UPDATE RELEASE: $($published.html_url)" -ForegroundColor Green
+          }
+          finally {
+            if (Test-Path -LiteralPath $workRoot) {
+              Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
