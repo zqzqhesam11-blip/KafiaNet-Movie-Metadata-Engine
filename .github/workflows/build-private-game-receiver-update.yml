@@ -154,7 +154,10 @@ jobs:
                   throw "One-file update ZIP is missing required entry: $requiredEntry"
                 }
               }
-              $payloadEntries = @($entries | Where-Object { $_.StartsWith('payload/') })
+              $payloadEntries = @($archive.Entries | Where-Object {
+                $_.FullName.Replace('\', '/').StartsWith('payload/') -and
+                -not [string]::IsNullOrEmpty($_.Name)
+              })
               if ($payloadEntries.Count -ne 1) {
                 throw "Expected exactly one changed payload file, found $($payloadEntries.Count)."
               }
