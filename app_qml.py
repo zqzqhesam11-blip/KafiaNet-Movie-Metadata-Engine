@@ -7388,7 +7388,10 @@ class AppController(QObject):
         # use the first selected serial consistently with selected_device.
         self.selected_device = target_devices[0]
         device = self.selected_device
-        package_id = self._selected_game_package_id(game_name, source_path)
+        package_id = (
+            self._selected_game_package_id(game_name, source_path)
+            if source_path else self._selected_game_package_id(game_name)
+        )
 
         if not package_id:
             self.messageChanged.emit(
@@ -7519,7 +7522,10 @@ class AppController(QObject):
             )
             return
 
-        package_id = self._selected_game_package_id(game_name, source_path)
+        package_id = (
+            self._selected_game_package_id(game_name, source_path)
+            if source_path else self._selected_game_package_id(game_name)
+        )
         if not package_id:
             self.messageChanged.emit(
                 f"لا يوجد Package ID للعبة {game_name}"
@@ -7566,7 +7572,10 @@ class AppController(QObject):
             )
             return
 
-        package_id = self._selected_game_package_id(game_name, source_path)
+        package_id = (
+            self._selected_game_package_id(game_name, source_path)
+            if source_path else self._selected_game_package_id(game_name)
+        )
         if not package_id:
             self.messageChanged.emit(
                 f"لا يوجد Package ID للعبة {game_name}"

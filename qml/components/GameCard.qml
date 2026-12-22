@@ -498,7 +498,7 @@ Item {
 
                 Text {
                     width: parent.width
-                    text: "سيتم حذف " + root.gameName + " وبيانات التطبيق من الهاتف المحدد. هل تريد المتابعة؟"
+                    text: "سيتم حذف " + root.activeGameName() + " وبيانات التطبيق من الهاتف المحدد. هل تريد المتابعة؟"
                     color: "#E8EDF5"
                     font.pixelSize: 13
                     wrapMode: Text.Wrap
