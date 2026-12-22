@@ -347,112 +347,9 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         )
 
 
-    def test_streaming_upload_starts_immediately_and_uses_chunked_body_without_inventory(self):
-        session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
-        session.host_port = 45678
 
-        class FakeResponse:
-            status = 201
 
-            @staticmethod
-            def read(_limit):
-                return b'{"ok":true,"files":2,"bytes":3,"last_completed_file_index":2}'
 
-        class FakeConnection:
-            def __init__(self):
-                self.headers = {}
-                self.body = bytearray()
-                self.request = None
-                self.closed = False
-
-            def putrequest(self, method, path):
-                self.request = (method, path)
-
-            def putheader(self, key, value):
-                self.headers[key.lower()] = value
-
-            def endheaders(self):
-                self.headers_sent = True
-
-            def send(self, payload):
-                self.body.extend(payload)
-
-            @staticmethod
-            def getresponse():
-                return FakeResponse()
-
-            def close(self):
-                self.closed = True
-
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "one.bin").write_bytes(b"A")
-            (root / "two.bin").write_bytes(b"BC")
-            connection = FakeConnection()
-            with patch(
-                "engine.private_game_transfer.http.client.HTTPConnection",
-                return_value=connection,
-            ) as factory:
-                result = session.upload_trees_streaming(
-                    [(root, "data/com.ea.gp.fifaworld1")],
-                    transfer_id="stream-test",
-                )
-
-        factory.assert_called_once()
-        self.assertEqual(connection.request, ("POST", "/batch-stream"))
-        self.assertEqual(connection.headers["transfer-encoding"], "chunked")
-        self.assertNotIn("content-length", connection.headers)
-        self.assertTrue(connection.closed)
-        body = bytes(connection.body)
-        decoded = bytearray()
-        cursor = 0
-        chunk_count = 0
-        while True:
-            end = body.index(b"\r\n", cursor)
-            size = int(body[cursor:end], 16)
-            cursor = end + 2
-            if size == 0:
-                break
-            chunk_count += 1
-            decoded.extend(body[cursor:cursor + size])
-            cursor += size
-            self.assertEqual(body[cursor:cursor + 2], b"\r\n")
-            cursor += 2
-        cursor = 0
-        records = []
-        for _ in range(2):
-            path_length, size, _index = struct.unpack_from(">IQI", decoded, cursor)
-            cursor += 16
-            path = bytes(decoded[cursor:cursor + path_length]).decode("utf-8")
-            cursor += path_length
-            contents = bytes(decoded[cursor:cursor + size])
-            cursor += size
-            records.append((path, contents))
-        self.assertEqual(records, [
-            ("data/com.ea.gp.fifaworld1/one.bin", b"A"),
-            ("data/com.ea.gp.fifaworld1/two.bin", b"BC"),
-        ])
-        self.assertEqual(chunk_count, 1, "small files share one wire chunk")
-        self.assertEqual(result, (2, 3))
-
-    def test_stream_receiver_overwrites_directly_and_caches_destination_directories(self):
-        receiver = (
-            ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
-            / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
-        ).read_text(encoding="utf-8")
-        handler = receiver.split("private void handleStreamingBatch(", 1)[1].split(
-            "private static boolean replaceFile(", 1
-        )[0]
-        self.assertIn("new FileOutputStream(destination, false)", handler)
-        self.assertNotIn("destination.exists()", handler)
-        self.assertNotIn("destination.isFile()", handler)
-        self.assertNotIn("replaceFile(", handler)
-        self.assertIn("resolvedParents", handler)
-        self.assertIn("ChunkedInputStream", receiver)
-        self.assertIn('Log.e(TAG, "Streaming batch failed transfer="', handler)
-        self.assertIn('"completedFiles=" + processedFiles', handler)
-        self.assertIn('"lastCompletedIndex=" + lastCompletedIndex', handler)
-        self.assertIn('Log.e(TAG, "Receiver request failed:', receiver)
 
     def test_single_file_upload_uses_batch_and_never_skips_same_name(self):
         session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
@@ -574,7 +471,10 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertIn('FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"', fifa_source)
         self.assertIn("PrivateGameTransferSession(", fifa_source)
         self.assertIn("shared_root=FIFA_FC27_FINAL_ROOT", fifa_source)
-        self.assertIn("transfer.upload_trees_streaming(", fifa_source)
+        self.assertIn("transfer.upload_trees(", fifa_source)
+        self.assertNotIn("upload_trees_streaming(", fifa_source)
+        self.assertNotIn('"/batch-stream"', receiver)
+        self.assertNotIn("ChunkedInputStream", receiver)
         self.assertNotIn("tarfile", fifa_source)
         self.assertNotIn("toybox", fifa_source)
         self.assertNotIn("Android/data", source.split("def upload_file(", 1)[1].split("def upload_tree(", 1)[0])

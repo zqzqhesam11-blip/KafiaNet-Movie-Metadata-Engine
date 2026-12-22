@@ -50,8 +50,6 @@ public final class PrivateGameReceiverService extends Service {
     private static final int MAX_BATCH_FILES = 250000;
     private static final int MAX_METADATA_BYTES = 65536;
     private static final int BATCH_BUFFER_BYTES = 4 * 1024 * 1024;
-    private static final int STREAM_BUFFER_BYTES = 8 * 1024 * 1024;
-    private static final long STREAM_SPACE_CHECK_BYTES = 256L * 1024L * 1024L;
 
     private final ExecutorService clients = Executors.newFixedThreadPool(2);
     private final Map<String, Integer> batchProgress = new ConcurrentHashMap<>();
@@ -212,15 +210,6 @@ public final class PrivateGameReceiverService extends Service {
                 handleBatch(input, output, headers);
                 return;
             }
-            if ("POST".equals(method) && "/batch-stream".equals(route)) {
-                if (!"chunked".equalsIgnoreCase(headers.get("transfer-encoding"))) {
-                    respond(output, 501, error("Streaming batch requires HTTP chunked transfer"));
-                    return;
-                }
-                handleStreamingBatch(new ChunkedInputStream(input), output, headers);
-                return;
-            }
-
             Map<String, String> query = parseQuery(target);
             String relativePath = query.get("path");
             if (relativePath == null || relativePath.isEmpty()) {
@@ -481,111 +470,11 @@ public final class PrivateGameReceiverService extends Service {
         accepted.put("path", root.getAbsolutePath());
         respond(output, 201, accepted.toString());
         updateNotification("اكتمل استقبال " + fileCount + " ملف");
+        Log.i(TAG, "Batch accepted transfer=" + transferId + " files=" + fileCount
+                + " bytes=" + copiedBytes + " replaced=" + replacedFiles
+                + " root=" + root.getAbsolutePath());
     }
 
-
-    private void handleStreamingBatch(InputStream input, OutputStream output,
-                                      Map<String, String> headers) throws Exception {
-        String transferId = headers.get("x-cnph-transfer-id");
-        if (transferId == null || transferId.trim().isEmpty()) {
-            respond(output, 400, error("Missing transfer ID for streaming batch"));
-            return;
-        }
-
-        File root = receiverRoot();
-        File mediaGuard = new File(root, ".nomedia");
-        boolean createdMediaGuard = false;
-        try {
-            createdMediaGuard = mediaGuard.createNewFile();
-        } catch (IOException ignored) { }
-
-        Map<String, File> resolvedParents = new HashMap<>();
-        byte[] copyBuffer = new byte[STREAM_BUFFER_BYTES];
-        long copiedBytes = 0L;
-        long bytesSinceSpaceCheck = STREAM_SPACE_CHECK_BYTES;
-        long availableBytes = root.getUsableSpace();
-        int processedFiles = 0;
-        int lastCompletedIndex = batchProgress.containsKey(transferId)
-                ? batchProgress.get(transferId) : 0;
-
-        try {
-            while (true) {
-                int pathLength = readInt32OrEof(input);
-                if (pathLength == -1) break;
-                long fileLength = readInt64(input);
-                int displayIndex = readInt32(input);
-                if (pathLength < 1 || pathLength > MAX_METADATA_BYTES
-                        || fileLength < 0L || fileLength > MAX_FILE_BYTES
-                        || displayIndex <= 0) {
-                    respond(output, 413, error("Streaming file header is outside the allowed range"));
-                    return;
-                }
-
-                byte[] pathBytes = new byte[pathLength];
-                readExactly(input, pathBytes, pathLength);
-                String relativePath = new String(pathBytes, StandardCharsets.UTF_8);
-                File destination = resolveStreamingDestination(root, relativePath, resolvedParents);
-                File parent = destination.getParentFile();
-                if (parent == null) {
-                    respond(output, 400, error("Streaming destination has no parent directory"));
-                    return;
-                }
-
-                if (processedFiles == 0 || bytesSinceSpaceCheck >= STREAM_SPACE_CHECK_BYTES
-                        || fileLength > availableBytes) {
-                    availableBytes = parent.getUsableSpace();
-                    bytesSinceSpaceCheck = 0L;
-                    if (availableBytes < fileLength) {
-                        JSONObject noSpace = new JSONObject();
-                        noSpace.put("ok", false);
-                        noSpace.put("code", "INSUFFICIENT_STORAGE");
-                        noSpace.put("error", "Not enough free space for " + destination.getName());
-                        respond(output, 507, noSpace.toString());
-                        return;
-                    }
-                }
-
-                try (FileOutputStream file = new FileOutputStream(destination, false)) {
-                    copyExactly(input, file, fileLength, copyBuffer);
-                }
-                copiedBytes += fileLength;
-                bytesSinceSpaceCheck += fileLength;
-                processedFiles++;
-                if (displayIndex > lastCompletedIndex) {
-                    lastCompletedIndex = displayIndex;
-                    batchProgress.put(transferId, lastCompletedIndex);
-                }
-                if (processedFiles == 1 || processedFiles % 512 == 0) {
-                    updateNotification("استقبال FIFA: " + displayIndex);
-                }
-            }
-
-            JSONObject accepted = new JSONObject();
-            accepted.put("ok", true);
-            accepted.put("files", processedFiles);
-            accepted.put("bytes", copiedBytes);
-            accepted.put("last_completed_file_index", lastCompletedIndex);
-            accepted.put("path", root.getAbsolutePath());
-            respond(output, 201, accepted.toString());
-            updateNotification("اكتمل استقبال FIFA: " + processedFiles + " ملف");
-            Log.i(TAG, "Streaming batch accepted transfer=" + transferId
-                    + " files=" + processedFiles + " bytes=" + copiedBytes
-                    + " lastIndex=" + lastCompletedIndex);
-        } catch (Exception error) {
-            Log.e(TAG, "Streaming batch failed transfer=" + transferId
-                    + " completedFiles=" + processedFiles
-                    + " lastCompletedIndex=" + lastCompletedIndex
-                    + " copiedBytes=" + copiedBytes
-                    + " error=" + error.getClass().getSimpleName()
-                    + ": " + safeMessage(error), error);
-            throw error;
-        } finally {
-            if (createdMediaGuard) {
-                //noinspection ResultOfMethodCallIgnored
-                mediaGuard.delete();
-            }
-        }
-    }
 
     private static boolean replaceFile(File partial, File destination) {
         if (!destination.exists()) return partial.renameTo(destination);
@@ -686,42 +575,6 @@ public final class PrivateGameReceiverService extends Service {
     }
 
 
-    private File resolveStreamingDestination(File root, String value,
-                                             Map<String, File> resolvedParents) throws IOException {
-        String normalized = value.replace('\\', '/');
-        if (normalized.isEmpty() || normalized.startsWith("/") || normalized.indexOf('\0') >= 0) {
-            throw new IllegalArgumentException("Unsafe streaming destination path");
-        }
-        String[] segments = normalized.split("/", -1);
-        for (String segment : segments) {
-            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)
-                    || segment.indexOf(':') >= 0) {
-                throw new IllegalArgumentException("Unsafe streaming destination path");
-            }
-        }
-
-        int separator = normalized.lastIndexOf('/');
-        String parentRelative = separator < 0 ? "" : normalized.substring(0, separator);
-        String fileName = separator < 0 ? normalized : normalized.substring(separator + 1);
-        File parent = resolvedParents.get(parentRelative);
-        if (parent == null) {
-            File candidate = parentRelative.isEmpty() ? root : new File(root, parentRelative);
-            File canonical = candidate.getCanonicalFile();
-            String rootPath = root.getCanonicalPath();
-            String prefix = rootPath + File.separator;
-            if (!canonical.getPath().equals(rootPath)
-                    && !canonical.getPath().startsWith(prefix)) {
-                throw new SecurityException("Streaming destination escaped AndUnpr");
-            }
-            if (!canonical.isDirectory() && !canonical.mkdirs()) {
-                throw new IOException("Cannot create streaming destination directory");
-            }
-            parent = canonical;
-            resolvedParents.put(parentRelative, parent);
-        }
-        return new File(parent, fileName);
-    }
-
     private static void summarizeTree(File directory, long[] totals) throws IOException {
         File[] entries = directory.listFiles();
         if (entries == null) throw new IOException("Cannot enumerate private game directory");
@@ -755,74 +608,6 @@ public final class PrivateGameReceiverService extends Service {
         return values;
     }
 
-
-    private static final class ChunkedInputStream extends InputStream {
-        private final InputStream source;
-        private final byte[] singleByte = new byte[1];
-        private long remaining;
-        private boolean finished;
-
-        ChunkedInputStream(InputStream source) {
-            this.source = source;
-        }
-
-        private boolean nextChunk() throws IOException {
-            String line = readLine(source);
-            if (line == null || line.isEmpty()) {
-                throw new IOException("Missing HTTP chunk size");
-            }
-            int extension = line.indexOf(';');
-            String sizeText = extension >= 0 ? line.substring(0, extension) : line;
-            final long size;
-            try {
-                size = Long.parseLong(sizeText.trim(), 16);
-            } catch (NumberFormatException invalid) {
-                throw new IOException("Invalid HTTP chunk size", invalid);
-            }
-            if (size < 0L) throw new IOException("Negative HTTP chunk size");
-            if (size == 0L) {
-                String trailer;
-                do {
-                    trailer = readLine(source);
-                    if (trailer == null) throw new IOException("Truncated HTTP chunk trailers");
-                } while (!trailer.isEmpty());
-                finished = true;
-                return false;
-            }
-            remaining = size;
-            return true;
-        }
-
-        @Override
-        public int read() throws IOException {
-            int count = read(singleByte, 0, 1);
-            return count < 0 ? -1 : singleByte[0] & 0xff;
-        }
-
-        @Override
-        public int read(byte[] buffer, int offset, int length) throws IOException {
-            if (buffer == null) throw new NullPointerException("buffer");
-            if (offset < 0 || length < 0 || length > buffer.length - offset) {
-                throw new IndexOutOfBoundsException();
-            }
-            if (length == 0) return 0;
-            if (finished) return -1;
-            if (remaining == 0L && !nextChunk()) return -1;
-
-            int count = source.read(buffer, offset, (int) Math.min((long) length, remaining));
-            if (count < 0) throw new IOException("Connection closed inside HTTP chunk");
-            if (count == 0) return 0;
-            remaining -= count;
-            if (remaining == 0L) {
-                int carriage = source.read();
-                int lineFeed = source.read();
-                if (carriage != '\r' || lineFeed != '\n') {
-                    throw new IOException("Invalid HTTP chunk terminator");
-                }
-            }
-            return count;
-        }
-    }
 
     private static Map<String, String> readHeaders(InputStream input) throws IOException {
         Map<String, String> headers = new HashMap<>();
@@ -871,19 +656,6 @@ public final class PrivateGameReceiverService extends Service {
                 | ((c & 0xff) << 8) | (d & 0xff);
     }
 
-
-    private static int readInt32OrEof(InputStream input) throws IOException {
-        int a = input.read();
-        if (a < 0) return -1;
-        int b = input.read();
-        int c = input.read();
-        int d = input.read();
-        if ((b | c | d) < 0) {
-            throw new IOException("Connection closed inside streaming file header");
-        }
-        return ((a & 0xff) << 24) | ((b & 0xff) << 16)
-                | ((c & 0xff) << 8) | (d & 0xff);
-    }
 
     private static long readInt64(InputStream input) throws IOException {
         long high = ((long) readInt32(input)) & 0xffffffffL;

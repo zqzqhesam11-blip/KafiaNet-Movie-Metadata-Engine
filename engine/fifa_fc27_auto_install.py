@@ -1494,15 +1494,20 @@ def _stream_fifa_fc27_to_andunpr(
             )
             last_progress_at = now
 
-        transfer.upload_trees_streaming(
+        uploaded_files, planned_files = transfer.upload_trees(
             [
                 (sources.data1.path, "data/" + FIFA_FC27_DATA1_NAME),
                 (sources.data2.path, "data/" + FIFA_FC27_DATA2_NAME),
                 (sources.obb.path, "obb/" + FIFA_FC27_OBB_NAME),
             ],
             progress_callback=report_progress,
-            transfer_id="fifa-" + secrets.token_hex(12),
+            transfer_id="fc27-" + secrets.token_hex(12),
+            completed_before=0,
         )
+        if uploaded_files != planned_files:
+            raise PrivateGameTransferError(
+                f"دفعة FIFA لم تتضمن جميع الملفات المطلوبة: {uploaded_files}/{planned_files}."
+            )
         engine.progressChanged.emit(100, "--", "--")
         engine.statusChanged.emit("اكتمل نقل FIFA إلى " + FIFA_FC27_FINAL_ROOT)
     except PrivateGameInsufficientStorageError as exc:

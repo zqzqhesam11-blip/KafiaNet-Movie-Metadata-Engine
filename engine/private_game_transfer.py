@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import http.client
 import json
-import os
 import re
-import stat
 import secrets
 import socket
 import struct
@@ -22,7 +20,6 @@ from typing import Any
 
 PRIVATE_GAME_RECEIVER_ACTIVITY = "com.kafianet.privategame.PrivateGameControlActivity"
 PRIVATE_GAME_RECEIVER_PORT = 43862
-PRIVATE_GAME_TRANSFER_CHUNK_BYTES = 4 * 1024 * 1024
 
 
 class PrivateGameTransferError(RuntimeError):
@@ -363,7 +360,7 @@ class PrivateGameTransferSession:
                     with source.open("rb") as stream:
                         while True:
                             self._check_cancelled()
-                            chunk = stream.read(PRIVATE_GAME_TRANSFER_CHUNK_BYTES)
+                            chunk = stream.read(1024 * 1024)
                             if not chunk:
                                 break
                             connection.send(chunk)
@@ -583,210 +580,6 @@ class PrivateGameTransferSession:
         )
         return len(entries), len(entries)
 
-
-    def upload_trees_streaming(
-        self,
-        trees: list[tuple[str | Path, str]],
-        *,
-        progress_callback=None,
-        transfer_id: str = "",
-    ) -> tuple[int, int]:
-        """Stream files immediately, without a phone inventory or full source prewalk."""
-        if not trees:
-            raise PrivateGameTransferError("لا توجد مجلدات FIFA لإرسالها.")
-        if self.host_port is None:
-            raise PrivateGameTransferError("قناة ADB Forward غير جاهزة.")
-
-        normalized_trees: list[tuple[Path, str]] = []
-        for source_root, remote_root in trees:
-            source = Path(source_root).resolve(strict=True)
-            if not source.is_dir():
-                raise PrivateGameTransferError("مصدر اللعبة ليس مجلدًا: " + str(source))
-            normalized_trees.append((
-                source,
-                self._safe_relative_path(str(remote_root).rstrip("/")),
-            ))
-
-        transfer_key = str(transfer_id or secrets.token_urlsafe(18))
-        resume_after = 0
-
-        for attempt in range(2):
-            self._check_cancelled()
-            connection = http.client.HTTPConnection(
-                "127.0.0.1", int(self.host_port or 0), timeout=4 * 60 * 60
-            )
-            file_index = 0
-            sent_bytes = 0
-            last_progress_at = 0.0
-            pending_payload = bytearray()
-
-            def flush_pending() -> None:
-                if pending_payload:
-                    send_chunk(bytes(pending_payload))
-                    pending_payload.clear()
-
-            def send_chunk(payload: bytes) -> None:
-                if not payload:
-                    return
-                prefix = ("%X\r\n" % len(payload)).encode("ascii")
-                if len(payload) <= 512 * 1024:
-                    connection.send(prefix + payload + b"\r\n")
-                else:
-                    connection.send(prefix)
-                    connection.send(payload)
-                    connection.send(b"\r\n")
-
-            def emit_progress(name: str, *, force: bool = False) -> None:
-                nonlocal last_progress_at
-                if progress_callback is None:
-                    return
-                now = time.monotonic()
-                if force or now - last_progress_at >= 0.15:
-                    progress_callback(sent_bytes, 0, file_index, 0, name)
-                    last_progress_at = now
-
-            try:
-                connection.putrequest("POST", "/batch-stream")
-                connection.putheader("Host", "127.0.0.1")
-                connection.putheader("Content-Type", "application/octet-stream")
-                connection.putheader("Transfer-Encoding", "chunked")
-                connection.putheader("X-CNPH-Token", self.token)
-                connection.putheader("X-CNPH-Transfer-Id", transfer_key)
-                connection.putheader("Connection", "close")
-                connection.endheaders()
-
-                def walk_error(error: OSError) -> None:
-                    raise PrivateGameTransferError(
-                        "تعذرت قراءة مجلد مصدر FIFA أثناء الإرسال: " + str(error)
-                    ) from error
-
-                for source, remote_root in normalized_trees:
-                    for current, directory_names, file_names in os.walk(
-                        source, topdown=True, followlinks=False, onerror=walk_error
-                    ):
-                        self._check_cancelled()
-                        current_path = Path(current)
-                        for name in directory_names:
-                            if (current_path / name).is_symlink():
-                                raise PrivateGameTransferError(
-                                    "مصدر FIFA يحتوي رابطًا رمزيًا: " + str(current_path / name)
-                                )
-                        directory_names.sort(key=str.casefold)
-                        file_names.sort(key=str.casefold)
-
-                        for name in file_names:
-                            self._check_cancelled()
-                            source_file = current_path / name
-                            file_stat = source_file.stat(follow_symlinks=False)
-                            if not stat.S_ISREG(file_stat.st_mode):
-                                raise PrivateGameTransferError(
-                                    "مصدر FIFA يحتوي عنصرًا غير عادي: " + str(source_file)
-                                )
-                            file_index += 1
-                            if file_index <= resume_after:
-                                continue
-
-                            relative = source_file.relative_to(source).as_posix()
-                            remote = self._safe_relative_path(remote_root + "/" + relative)
-                            path_bytes = remote.encode("utf-8")
-                            if not path_bytes or len(path_bytes) > 65536:
-                                raise PrivateGameTransferError(
-                                    "مسار ملف FIFA تجاوز الحد المسموح."
-                                )
-                            file_length = int(file_stat.st_size)
-                            frame_header = struct.pack(
-                                ">IQI", len(path_bytes), file_length, file_index
-                            ) + path_bytes
-
-                            if file_length <= 8 * 1024 * 1024:
-                                if len(pending_payload) + len(frame_header) + file_length > 8 * 1024 * 1024:
-                                    flush_pending()
-                                with source_file.open("rb", buffering=0) as stream:
-                                    data = stream.read(file_length)
-                                    if len(data) != file_length or stream.read(1):
-                                        raise PrivateGameTransferError(
-                                            "تغير حجم ملف FIFA أثناء الإرسال: " + str(source_file)
-                                        )
-                                pending_payload.extend(frame_header)
-                                pending_payload.extend(data)
-                            else:
-                                flush_pending()
-                                with source_file.open("rb", buffering=0) as stream:
-                                    remaining = file_length
-                                    first_size = 8 * 1024 * 1024
-                                    first = stream.read(first_size)
-                                    if len(first) != first_size:
-                                        raise PrivateGameTransferError(
-                                            "تغير حجم ملف FIFA أثناء الإرسال: " + str(source_file)
-                                        )
-                                    send_chunk(frame_header + first)
-                                    remaining -= len(first)
-                                    while remaining:
-                                        self._check_cancelled()
-                                        chunk = stream.read(min(8 * 1024 * 1024, remaining))
-                                        if not chunk:
-                                            raise PrivateGameTransferError(
-                                                "انتهى ملف FIFA قبل اكتمال إرساله: " + str(source_file)
-                                            )
-                                        send_chunk(chunk)
-                                        remaining -= len(chunk)
-                                    if stream.read(1):
-                                        raise PrivateGameTransferError(
-                                            "زاد حجم ملف FIFA أثناء الإرسال: " + str(source_file)
-                                        )
-
-                            sent_bytes += file_length
-                            emit_progress(source_file.name)
-
-                if file_index == 0 and resume_after == 0:
-                    raise PrivateGameTransferError("مجلدات FIFA المحددة لا تحتوي ملفات.")
-                flush_pending()
-                connection.send(b"0\r\n\r\n")
-                response = connection.getresponse()
-                raw = response.read(1024 * 1024)
-                try:
-                    payload = json.loads(raw.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    raise PrivateGameTransferError(
-                        f"رد مستقبل FIFA غير صالح (HTTP {response.status})."
-                    ) from exc
-                if not isinstance(payload, dict):
-                    raise PrivateGameTransferError("رد مستقبل FIFA لا يحتوي JSON object.")
-                if response.status == 507 or payload.get("code") == "INSUFFICIENT_STORAGE":
-                    raise PrivateGameInsufficientStorageError(
-                        str(payload.get("error") or "لا توجد مساحة كافية على الهاتف.")
-                    )
-                if response.status not in (200, 201) or payload.get("ok") is not True:
-                    if response.status >= 500:
-                        raise ConnectionError(
-                            str(payload.get("error") or f"تعطل مستقبل FIFA (HTTP {response.status}).")
-                        )
-                    raise PrivateGameTransferError(
-                        str(payload.get("error") or f"رفض مستقبل FIFA الدفعة (HTTP {response.status}).")
-                    )
-                last_completed = int(payload.get("last_completed_file_index") or file_index)
-                return max(file_index, last_completed), sent_bytes
-            except (OSError, http.client.HTTPException, TimeoutError, ConnectionError) as exc:
-                connection.close()
-                if attempt:
-                    raise PrivateGameTransferError(
-                        "انقطع اتصال نقل FIFA بعد محاولة الاستكمال: " + str(exc)
-                    ) from exc
-                self._recover_connection()
-                status, checkpoint = self._http_json(
-                    "GET",
-                    "/batch/status?" + urlencode({"transfer_id": transfer_key}),
-                    timeout=20,
-                )
-                if status != 200 or checkpoint.get("ok") is not True:
-                    raise PrivateGameTransferError(
-                        str(checkpoint.get("error") or "تعذر تحديد آخر ملف وصل كاملاً.")
-                    )
-                resume_after = int(checkpoint.get("last_completed_file_index") or 0)
-            finally:
-                connection.close()
-
-        raise PrivateGameTransferError("تعذر إكمال نقل FIFA.")
 
     def upload_tree(
         self,
