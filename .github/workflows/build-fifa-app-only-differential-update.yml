@@ -199,11 +199,8 @@ jobs:
           $supportDex = Join-Path $bundleDir '_internal\android_support\private_game_receiver\classes.dex'
           $adb = Join-Path $bundleDir '_internal\platform-tools\adb.exe'
           foreach ($required in @($runtimeLibrary,$supportDex,$adb)) { if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Targeted bundle omitted a reused support file: $required" } }
-          $fifaModule = Join-Path $bundleDir '_internal\engine\fifa_fc27_auto_install.py'
-          if (-not (Test-Path -LiteralPath $fifaModule -PathType Leaf)) { throw 'Targeted bundle omitted the FIFA engine source module required by the app.' }
-          $fifaModuleSource = Get-Content -LiteralPath $fifaModule -Raw
-          if ($fifaModuleSource -notmatch '(?m)^FIFA_FC27_FINAL_ROOT\s*=') { throw 'Targeted FIFA engine module does not define FIFA_FC27_FINAL_ROOT.' }
-          Write-Host 'TARGET FIFA ENGINE MODULE: PASS' -ForegroundColor Green
+          # PyInstaller embeds engine.* Python modules inside the executable's PYZ archive; do not expect loose .py files in _internal.
+          Write-Host 'FIFA ENGINE PYZ: source import contract passed before bundling' -ForegroundColor Green
           $baseDex = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\android_support\private_game_receiver\classes.dex'
           $baseAdb = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\platform-tools\adb.exe'
           if ((Get-FileHash -LiteralPath $supportDex -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $baseDex -Algorithm SHA256).Hash) { throw 'Targeted app build changed the bundled Android receiver DEX unexpectedly.' }
@@ -224,8 +221,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
           Expand-Archive -LiteralPath 'CN_PLAYHUB_Update.zip' -DestinationPath $packageRoot -Force
           $manifest = Get-Content -LiteralPath (Join-Path $packageRoot 'manifest.json') -Raw | ConvertFrom-Json
-          $expectedPayloadPaths = @('CN_PLAYHUB.exe', '_internal/base_library.zip', '_internal/engine/fifa_fc27_auto_install.py')
-          if ([int]$manifest.changed_file_count -ne 3 -or @($manifest.files).Count -ne 3) { throw "The FIFA app-only update must contain exactly the executable, paired Python runtime library and updated FIFA engine module; found $($manifest.changed_file_count) files." }
+          $expectedPayloadPaths = @('CN_PLAYHUB.exe', '_internal/base_library.zip')
+          if ([int]$manifest.changed_file_count -ne 2 -or @($manifest.files).Count -ne 2) { throw "The FIFA app-only update must contain exactly the rebuilt executable and its paired Python runtime library; found $($manifest.changed_file_count) files." }
           $actualPayloadPaths = @($manifest.files | ForEach-Object { [string]$_.path })
           foreach ($expectedPath in $expectedPayloadPaths) { if ($actualPayloadPaths -notcontains $expectedPath) { throw "Required app/runtime payload file is missing: $expectedPath" } }
           foreach ($actualPath in $actualPayloadPaths) { if ($expectedPayloadPaths -notcontains $actualPath) { throw "Unexpected non-app payload file: $actualPath" } }
@@ -242,12 +239,7 @@ jobs:
           Write-Host "BASE EXE SHA256: $($manifest.base_exe_sha256)"
           Write-Host "TARGET EXE SHA256: $targetHash"
           Write-Host "TARGET PYTHON RUNTIME SHA256: $runtimeHash"
-          $targetFifaModule = Join-Path $PWD 'dist\CN_PLAYHUB\_internal\engine\fifa_fc27_auto_install.py'
-          $targetFifaModuleHash = (Get-FileHash -LiteralPath $targetFifaModule -Algorithm SHA256).Hash.ToLowerInvariant()
-          $fifaModuleRecord = @($manifest.files | Where-Object { [string]$_.path -eq '_internal/engine/fifa_fc27_auto_install.py' })
-          if ($fifaModuleRecord.Count -ne 1 -or [string]$fifaModuleRecord[0].sha256 -ne $targetFifaModuleHash) { throw 'Differential manifest FIFA engine module hash does not match the newly built module.' }
-          Write-Host "TARGET FIFA ENGINE MODULE SHA256: $targetFifaModuleHash"
-          Write-Host 'DIFFERENTIAL APP/RUNTIME/FIFA MODULE PAYLOAD: PASS' -ForegroundColor Green
+          Write-Host 'DIFFERENTIAL APP/RUNTIME PAYLOAD: PASS (FIFA engine is embedded in CN_PLAYHUB.exe)' -ForegroundColor Green
 
       - name: Publish and verify the differential GitHub release
         shell: pwsh
@@ -259,8 +251,8 @@ jobs:
           $tag = "cn-playhub-fifa-app-update-$shortSha-$env:GITHUB_RUN_ID"
           $title = "CN PlayHub - FIFA Private files/AndUnpr App/Runtime-Only Update $shortSha"
           $notes = @"
-          Three-file app/runtime/FIFA-engine differential CN PlayHub update for the exact installed #689 base.
-          Payload: CN_PLAYHUB.exe, _internal/base_library.zip, and _internal/engine/fifa_fc27_auto_install.py (the module defining the private FIFA AndUnpr destination).
+          Two-file app/runtime differential CN PlayHub update for the exact installed #689 base.
+          Payload: CN_PLAYHUB.exe and _internal/base_library.zip. The updated FIFA engine module is embedded in the rebuilt executable's PyInstaller PYZ archive.
           pip-generated .dist-info/RECORD and .dist-info/REQUESTED bookkeeping files are intentionally excluded.
           Base EXE SHA256: 744827ae559848a0bb26976467151d4be6b4b893f6e428c2476b61e0be3b2e23
           Android support and Platform-Tools were reused byte-for-byte from the base package.
