@@ -489,25 +489,136 @@ _FIFA_FC27_PRIVATE_FUNCTION_BRANCH = (
     ":cond_cnph_external_root",
 )
 
-_FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH = (
+
+_FIFA_FC27_PRIMARY_ROOT_METHOD_SIGNATURE = (
+    ".method public static GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;"
+)
+_FIFA_FC27_PRIMARY_ROOT_METHOD_INSTRUCTIONS = (
     "sget-object v0, Lcom/fastman92/main_activity_launcher/Settings;->AndroidDirectory:Ljava/lang/String;",
     'const-string v1, "AndUnpr"',
     "invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
     "move-result v0",
-    "if-eqz v0, :cond_cnph_external_storage",
-    "sget-object v0, Lcom/fastman92/main_activity_launcher/SettingsLoader;->context:Landroid/content/Context;",
-    "if-eqz v0, :cond_cnph_private_context_missing",
-    "invoke-virtual {v0}, Landroid/content/Context;->getApplicationContext()Landroid/content/Context;",
-    "move-result-object v0",
-    "if-eqz v0, :cond_cnph_private_context_missing",
+    "if-eqz v0, :cond_cnph_external_root",
+    "sget-object v0, Lcom/ea/gp/fifaworld/fifa;->myContext:Landroid/content/Context;",
+    "if-eqz v0, :cond_cnph_external_root",
     "invoke-virtual {v0}, Landroid/content/Context;->getFilesDir()Ljava/io/File;",
     "move-result-object v0",
+    "if-eqz v0, :cond_cnph_external_root",
     "return-object v0",
-    ":cond_cnph_private_context_missing",
-    "const/4 v0, 0x0",
+    ":cond_cnph_external_root",
+    "invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;",
+    "move-result-object v0",
     "return-object v0",
-    ":cond_cnph_external_storage",
 )
+_FIFA_FC27_EFFECTIVE_ROOT_CALL = (
+    "invoke-static {}, Lcom/ea/gp/fifaworld/fifa;"
+    "->GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;"
+)
+_FIFA_FC27_EXTERNAL_ROOT_CALL = (
+    "invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;"
+    "->getExternalStorageDirectory()Ljava/io/File;"
+)
+
+
+def _find_fifa_class_smali_file(decoded_dir: Path, relative_path: str) -> Path:
+    candidates = sorted(decoded_dir.glob("smali*/" + relative_path))
+    if len(candidates) != 1 or not candidates[0].is_file():
+        raise ValueError("Apktool must decode exactly one " + relative_path + " file.")
+    return candidates[0]
+
+
+def _ensure_fifa_primary_root_method(path: Path, *, apply: bool) -> bool:
+    text = path.read_text(encoding="utf-8")
+    if _FIFA_FC27_PRIMARY_ROOT_METHOD_SIGNATURE in text:
+        block, _, _ = _extract_fifa_smali_method(
+            text, _FIFA_FC27_PRIMARY_ROOT_METHOD_SIGNATURE
+        )
+        if _fifa_smali_instructions(block) == list(_FIFA_FC27_PRIMARY_ROOT_METHOD_INSTRUCTIONS):
+            return True
+        raise ValueError("FIFA effective primary-root helper exists with unexpected instructions.")
+    if not apply:
+        return False
+    method = (
+        "\n.method public static GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;\n"
+        "    .locals 2\n"
+        "    .line 371\n"
+        + "".join("    " + instruction + "\n" for instruction in _FIFA_FC27_PRIMARY_ROOT_METHOD_INSTRUCTIONS)
+        + ".end method\n"
+    )
+    path.write_text(text.rstrip() + "\n" + method, encoding="utf-8")
+    return True
+
+
+def _rewrite_fifa_smali_method_call(
+    path: Path,
+    signature: str,
+    old_call: str,
+    new_call: str,
+    expected_count: int,
+    *,
+    apply: bool,
+) -> bool:
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    block, start, end = _extract_fifa_smali_method(text, signature)
+    instructions = _fifa_smali_instructions(block)
+    old_count = instructions.count(old_call)
+    new_count = instructions.count(new_call)
+    if old_count == 0 and new_count == expected_count:
+        return True
+    if old_count != expected_count or new_count:
+        raise ValueError("FIFA method call count changed or was only partially patched: " + signature)
+    if not apply:
+        return False
+
+    method_lines = lines[start:end + 1]
+    replaced = 0
+    output: list[str] = []
+    for line in method_lines:
+        if line.strip() == old_call:
+            indent = line[:len(line) - len(line.lstrip())]
+            newline = "\r\n" if line.endswith("\r\n") else "\n"
+            output.append(indent + new_call + newline)
+            replaced += 1
+        else:
+            output.append(line)
+    if replaced != expected_count:
+        raise ValueError("FIFA method source-line replacement count changed: " + signature)
+    lines[start:end + 1] = output
+    path.write_text("".join(lines), encoding="utf-8")
+    return True
+
+
+def _fifa_private_root_calls_are_patched(
+    path: Path,
+    replacements: tuple[tuple[str, int], ...],
+) -> bool:
+    try:
+        text = path.read_text(encoding="utf-8")
+        for signature, expected_count in replacements:
+            block, _, _ = _extract_fifa_smali_method(text, signature)
+            instructions = _fifa_smali_instructions(block)
+            if instructions.count(_FIFA_FC27_EFFECTIVE_ROOT_CALL) != expected_count:
+                return False
+            if _FIFA_FC27_EXTERNAL_ROOT_CALL in instructions:
+                return False
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+_FIFA_FC27_FIFA_ROOT_REPLACEMENTS = (
+    (".method public static GetPrimaryExternalStorageDirectoryRoot()Ljava/lang/String;", 1),
+    (".method appHasLocalData()Z", 2),
+    (".method expansionFilesDelivered()Z", 1),
+)
+_FIFA_FC27_HELPER_ROOT_REPLACEMENTS = (
+    (".method public static getFilesystemRoot(Ljava/lang/String;)Ljava/io/File;", 1),
+    (".method public static getSaveFilePath(Landroid/content/Context;)Ljava/lang/String;", 1),
+    (".method public static isFilenameValid(Ljava/lang/String;)Z", 1),
+)
+
+
 
 
 def _rewrite_fifa_private_root_method(
@@ -560,7 +671,6 @@ def _rewrite_fifa_private_root_method(
 
 def _patch_fifa_fc27_private_root_redirects(decoded_dir: Path) -> None:
     functions = _find_fifa_smali_file(decoded_dir, "Functions.smali")
-    environment = _find_fifa_smali_file(decoded_dir, "Environment.smali")
     _rewrite_fifa_private_root_method(
         functions,
         ".method public static getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
@@ -568,33 +678,45 @@ def _patch_fifa_fc27_private_root_redirects(decoded_dir: Path) -> None:
         _FIFA_FC27_PRIVATE_FUNCTION_BRANCH,
         apply=True,
     )
-    _rewrite_fifa_private_root_method(
-        environment,
-        ".method public static getExternalStorageDirectory()Ljava/io/File;",
-        ".locals 2",
-        _FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH,
-        apply=True,
+
+    fifa = _find_fifa_class_smali_file(decoded_dir, "com/ea/gp/fifaworld/fifa.smali")
+    _ensure_fifa_primary_root_method(fifa, apply=True)
+    for signature, expected_count in _FIFA_FC27_FIFA_ROOT_REPLACEMENTS:
+        _rewrite_fifa_smali_method_call(
+            fifa, signature, _FIFA_FC27_EXTERNAL_ROOT_CALL,
+            _FIFA_FC27_EFFECTIVE_ROOT_CALL, expected_count, apply=True,
+        )
+
+    helpers = _find_fifa_class_smali_file(
+        decoded_dir, "com/google/android/vending/expansion/downloader/Helpers.smali"
     )
+    for signature, expected_count in _FIFA_FC27_HELPER_ROOT_REPLACEMENTS:
+        _rewrite_fifa_smali_method_call(
+            helpers, signature, _FIFA_FC27_EXTERNAL_ROOT_CALL,
+            _FIFA_FC27_EFFECTIVE_ROOT_CALL, expected_count, apply=True,
+        )
 
 
 def _fifa_fc27_private_root_redirects_are_patched(decoded_dir: Path) -> bool:
     try:
         functions = _find_fifa_smali_file(decoded_dir, "Functions.smali")
-        environment = _find_fifa_smali_file(decoded_dir, "Environment.smali")
         function_block, _, _ = _extract_fifa_smali_method(
             functions.read_text(encoding="utf-8"),
             ".method public static getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
         )
-        environment_block, _, _ = _extract_fifa_smali_method(
-            environment.read_text(encoding="utf-8"),
-            ".method public static getExternalStorageDirectory()Ljava/io/File;",
+        if tuple(_fifa_smali_instructions(function_block)[:len(_FIFA_FC27_PRIVATE_FUNCTION_BRANCH)]) != _FIFA_FC27_PRIVATE_FUNCTION_BRANCH:
+            return False
+
+        fifa = _find_fifa_class_smali_file(decoded_dir, "com/ea/gp/fifaworld/fifa.smali")
+        if not _ensure_fifa_primary_root_method(fifa, apply=False):
+            return False
+        if not _fifa_private_root_calls_are_patched(fifa, _FIFA_FC27_FIFA_ROOT_REPLACEMENTS):
+            return False
+
+        helpers = _find_fifa_class_smali_file(
+            decoded_dir, "com/google/android/vending/expansion/downloader/Helpers.smali"
         )
-        return (
-            tuple(_fifa_smali_instructions(function_block)[:len(_FIFA_FC27_PRIVATE_FUNCTION_BRANCH)])
-            == _FIFA_FC27_PRIVATE_FUNCTION_BRANCH
-            and tuple(_fifa_smali_instructions(environment_block)[:len(_FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH)])
-            == _FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH
-        )
+        return _fifa_private_root_calls_are_patched(helpers, _FIFA_FC27_HELPER_ROOT_REPLACEMENTS)
     except (OSError, ValueError):
         return False
 
@@ -693,25 +815,7 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
         environment_text,
         ".method public static getExternalStorageDirectory()Ljava/io/File;",
     )
-    environment_instructions = _fifa_smali_instructions(environment_block)
-    environment_branch_present = (
-        tuple(environment_instructions[:len(_FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH)])
-        == _FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH
-    )
-    if not environment_branch_present and any(
-        marker in environment_block
-        for marker in (
-            ":cond_cnph_external_root",
-            ":cond_cnph_external_storage",
-            ":cond_cnph_private_context_missing",
-        )
-    ):
-        raise ValueError("Fastman92 external-root redirect is partial or misplaced.")
-    environment_fallback = (
-        environment_instructions[len(_FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH):]
-        if environment_branch_present else environment_instructions
-    )
-    expected_external_fallback = [
+    if _fifa_smali_instructions(environment_block) != [
         "sget-object v0, Lcom/fastman92/main_activity_launcher/Settings;->ExternalStorageDirectory:Ljava/lang/String;",
         "if-eqz v0, :cond_0",
         "new-instance v0, Ljava/io/File;",
@@ -721,9 +825,8 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
         ":cond_0",
         "const/4 v0, 0x0",
         "return-object v0",
-    ]
-    if environment_fallback != expected_external_fallback:
-        raise ValueError("Fastman92's original non-private external-storage fallback changed.")
+    ]:
+        raise ValueError("Fastman92's general external-storage API must remain unchanged.")
 
     storage_text = storage.read_text(encoding="utf-8")
     if "GetPrivateStorageDirectory" in storage_text:
@@ -797,6 +900,9 @@ def _patch_fifa_fc27_receiver_manifest(decoded_dir: Path) -> None:
         "android.permission.WAKE_LOCK",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+        # FIFA checks these declarations before enabling its launch UI.
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
     )
     present_permissions = {
         node.get(android_name, "") for node in manifest.findall("uses-permission")
@@ -807,7 +913,6 @@ def _patch_fifa_fc27_receiver_manifest(decoded_dir: Path) -> None:
             node.set(android_name, permission)
             manifest.insert(0, node)
 
-    application.attrib.pop("{" + android_ns + "}requestLegacyExternalStorage", None)
     receiver_meta = next(
         (
             node for node in application.findall("meta-data")
@@ -877,9 +982,11 @@ def _fifa_fc27_receiver_manifest_is_patched(decoded_dir: Path) -> bool:
         return (
             "com.kafianet.privategame.PrivateGameControlActivity" in activities
             and "com.kafianet.privategame.PrivateGameReceiverService" in services
-            and app.get(android_ns + "requestLegacyExternalStorage") is None
+            and "android.permission.INTERNET" in permissions
+            and "android.permission.READ_EXTERNAL_STORAGE" in permissions
+            and "android.permission.WRITE_EXTERNAL_STORAGE" in permissions
         )
-    except (OSError, ET.ParseError, ValueError):
+    except (OSError, ET.ParseError, ValueError):    except (OSError, ET.ParseError, ValueError):
         return False
 
 

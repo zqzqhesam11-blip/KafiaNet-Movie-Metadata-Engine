@@ -118,7 +118,72 @@ def _make_original_root_smali_fixture(root: Path) -> Path:
         encoding="utf-8",
     )
 
+    fifa_dir = root / "smali" / "com" / "ea" / "gp" / "fifaworld"
+    fifa_dir.mkdir(parents=True)
+    (fifa_dir / "fifa.smali").write_text(
+        ".class public Lcom/ea/gp/fifaworld/fifa;\n"
+        ".field protected static myContext:Landroid/content/Context;\n"
+        ".method public static GetPrimaryExternalStorageDirectoryRoot()Ljava/lang/String;\n"
+        "    .locals 1\n"
+        "    .line 373\n"
+        "    invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v0\n"
+        "    invoke-virtual {v0}, Ljava/io/File;->getAbsolutePath()Ljava/lang/String;\n"
+        "    move-result-object v0\n"
+        "    return-object v0\n"
+        ".end method\n"
+        ".method appHasLocalData()Z\n"
+        "    .locals 5\n"
+        "    .line 228\n"
+        "    invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v3\n"
+        "    invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v4\n"
+        "    const/4 v0, 0x0\n"
+        "    return v0\n"
+        ".end method\n"
+        ".method expansionFilesDelivered()Z\n"
+        "    .locals 9\n"
+        "    .line 200\n"
+        "    invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v8\n"
+        "    const/4 v0, 0x0\n"
+        "    return v0\n"
+        ".end method\n",
+        encoding="utf-8",
+    )
 
+    helpers_dir = (
+        root / "smali" / "com" / "google" / "android" / "vending"
+        / "expansion" / "downloader"
+    )
+    helpers_dir.mkdir(parents=True)
+    (helpers_dir / "Helpers.smali").write_text(
+        ".class public Lcom/google/android/vending/expansion/downloader/Helpers;\n"
+        ".method public static getFilesystemRoot(Ljava/lang/String;)Ljava/io/File;\n"
+        "    .locals 3\n"
+        "    .line 71\n"
+        "    invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v0\n"
+        "    return-object v0\n"
+        ".end method\n"
+        ".method public static getSaveFilePath(Landroid/content/Context;)Ljava/lang/String;\n"
+        "    .locals 2\n"
+        "    .line 220\n"
+        "    invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v0\n"
+        "    return-object v0\n"
+        ".end method\n"
+        ".method public static isFilenameValid(Ljava/lang/String;)Z\n"
+        "    .locals 2\n"
+        "    .line 111\n"
+        "    invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v1\n"
+        "    const/4 v0, 0x1\n"
+        "    return v0\n"
+        ".end method\n",
+        encoding="utf-8",
+    )
 
     ea_root = root / "smali" / "com" / "ea"
     eamio = ea_root / "EAMIO"
@@ -246,6 +311,8 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 "settings": package / "SettingsLoader.smali",
                 "functions": package / "Functions.smali",
                 "environment": package / "Environment.smali",
+                "fifa": root / "smali" / "com" / "ea" / "gp" / "fifaworld" / "fifa.smali",
+                "helpers": root / "smali" / "com" / "google" / "android" / "vending" / "expansion" / "downloader" / "Helpers.smali",
                 "storage": ea_root / "EAMIO" / "StorageDirectory.smali",
                 "eaio": ea_root / "EAIO" / "EAIO.smali",
                 "rwfilesystem": ea_root / "rwfilesystem" / "rwfilesystem.smali",
@@ -258,9 +325,9 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertTrue(_fifa_fc27_smali_is_patched(root))
             self.assertEqual(
                 {key for key in after if after[key] != before[key]},
-                {"functions", "environment", "settings"},
+                {"functions", "fifa", "helpers", "settings"},
             )
-            for key in ("altered", "storage", "eaio", "rwfilesystem"):
+            for key in ("altered", "environment", "storage", "eaio", "rwfilesystem"):
                 self.assertEqual(after[key], before[key], f"{key} must remain byte-for-byte original")
 
             functions = paths["functions"].read_text(encoding="utf-8")
@@ -271,10 +338,29 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertIn("getPathToSDcardFromAndroidDir_pattern", functions)
 
             environment = paths["environment"].read_text(encoding="utf-8")
-            self.assertIn("getApplicationContext()Landroid/content/Context;", environment)
-            self.assertIn("getFilesDir()Ljava/io/File;", environment)
-            self.assertIn(":cond_cnph_external_storage", environment)
             self.assertIn("Settings;->ExternalStorageDirectory", environment)
+            self.assertNotIn("cond_cnph_private", environment)
+
+            fifa = paths["fifa"].read_text(encoding="utf-8")
+            self.assertIn("GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;", fifa)
+            self.assertIn("myContext:Landroid/content/Context;", fifa)
+            self.assertIn("getFilesDir()Ljava/io/File;", fifa)
+            self.assertEqual(
+                fifa.count("->GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;"),
+                4,
+            )
+            self.assertEqual(
+                fifa.count("Environment;->getExternalStorageDirectory()Ljava/io/File;"),
+                1,
+                "Only the new helper's non-private fallback may retain the external-root API.",
+            )
+
+            helpers = paths["helpers"].read_text(encoding="utf-8")
+            self.assertEqual(
+                helpers.count("GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;"),
+                3,
+            )
+            self.assertNotIn("Environment;->getExternalStorageDirectory()", helpers)
 
             settings = paths["settings"].read_text(encoding="utf-8")
             self.assertIn('const-string v0, "AndUnpr"', settings)
@@ -409,7 +495,7 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
         self.assertNotIn("CNPlayHub-Backup", engine_source)
         self.assertNotIn("_rollback_failed_fifa_promotion", engine_source)
 
-    def test_fifa_receiver_manifest_targets_private_files_dir_without_legacy_storage_permissions(self):
+    def test_fifa_receiver_manifest_preserves_gameplay_storage_permissions(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest = root / "AndroidManifest.xml"
@@ -429,15 +515,15 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 if node.get(android_ns + "name") == "com.kafianet.privategame.ROOT"
             )
             self.assertEqual(root_meta.get(android_ns + "value"), "AndUnpr")
-            self.assertIsNone(app.get(android_ns + "requestLegacyExternalStorage"))
+            self.assertEqual(app.get(android_ns + "requestLegacyExternalStorage"), "true")
             self.assertTrue(app.find("activity") is not None)
             self.assertTrue(app.find("service") is not None)
             permissions = {
                 node.get(android_ns + "name") for node in parsed.findall("uses-permission")
             }
             self.assertIn("android.permission.INTERNET", permissions)
-            self.assertNotIn("android.permission.WRITE_EXTERNAL_STORAGE", permissions)
-            self.assertNotIn("android.permission.READ_EXTERNAL_STORAGE", permissions)
+            self.assertIn("android.permission.WRITE_EXTERNAL_STORAGE", permissions)
+            self.assertIn("android.permission.READ_EXTERNAL_STORAGE", permissions)
             self.assertEqual(parsed.find("uses-sdk").get(android_ns + "targetSdkVersion"), "27")
 
 

@@ -66,6 +66,9 @@ jobs:
           python validation\private_game_transfer_simulation.py
           if ($LASTEXITCODE -ne 0) { throw '#578 direct single-batch private transfer regression simulation failed.' }
           @'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd()))
           import PySide6, psutil, qrcode, zeroconf
           from engine.adb_engine import ADBEngine
           from engine.fifa_fc27_auto_install import patch_fifa_fc27_apk, run_fifa_fc27_private_install
