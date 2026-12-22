@@ -16,7 +16,6 @@ import android.util.Log;
 
 import org.json.JSONObject;
 
-import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -52,7 +51,7 @@ public final class PrivateGameReceiverService extends Service {
     private static final long MAX_BATCH_BYTES = 1024L * 1024L * 1024L * 1024L;
     private static final int MAX_BATCH_FILES = 250000;
     private static final int MAX_METADATA_BYTES = 65536;
-    private static final int BATCH_BUFFER_BYTES = 8 * 1024 * 1024;
+    private static final int BATCH_BUFFER_BYTES = 4 * 1024 * 1024;
 
     private final ExecutorService clients = Executors.newFixedThreadPool(2);
     private final Map<String, Integer> batchProgress = new ConcurrentHashMap<>();
@@ -443,9 +442,8 @@ public final class PrivateGameReceiverService extends Service {
             boolean completed = false;
             try {
                 long copied;
-                try (OutputStream bufferedFile = new BufferedOutputStream(
-                        new FileOutputStream(partial, false), BATCH_BUFFER_BYTES)) {
-                    copied = copyExactly(input, bufferedFile, fileLength, copyBuffer);
+                try (FileOutputStream file = new FileOutputStream(partial, false)) {
+                    copied = copyExactly(input, file, fileLength, copyBuffer);
                 }
                 consumed += copied;
                 copiedBytes += copied;
