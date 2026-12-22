@@ -13,7 +13,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.private_game_transfer import (
-    PRIVATE_GAME_TRANSFER_CHUNK_BYTES,
     PrivateGameTransferError,
     PrivateGameTransferSession,
 )
@@ -33,8 +32,9 @@ class _FakeAdb:
 
 
 class PrivateGameTransferSimulation(unittest.TestCase):
-    def test_transfer_uses_four_megabyte_chunks_like_android_receiver(self):
-        self.assertEqual(PRIVATE_GAME_TRANSFER_CHUNK_BYTES, 4 * 1024 * 1024)
+    def test_transfer_uses_578_one_megabyte_send_chunks_with_android_batch_buffer(self):
+        transfer_source = (ROOT / "engine" / "private_game_transfer.py").read_text(encoding="utf-8")
+        self.assertIn("chunk = stream.read(1024 * 1024)", transfer_source)
         receiver = (
             ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
             / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
