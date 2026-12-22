@@ -88,7 +88,7 @@ class PrivateGameTransferSession:
         output = _result_text(result)
         launch_error = re.search(
             r"(?im)^\s*(?:Error:|Error type \d+|Exception|"
-            r"Activity class .* does not exist|Permission Denial|SecurityException)\b",
+            r"Activity class .* does not exist|Permission Denial|SecurityException)",
             output,
         )
         launch_acknowledged = re.search(
