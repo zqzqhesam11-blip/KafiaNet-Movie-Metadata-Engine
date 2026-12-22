@@ -475,8 +475,8 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
         self.assertNotIn("_rollback_failed_fifa_promotion", source)
 
     def test_stale_fifa_receiver_dex_is_rejected_by_exact_byte_comparison(self):
-        current = b"CURRENT-RECEIVER-DEX"
-        old = b"OLD-RECEIVER-DEX"
+        current = b"CURRENT-DEX:PrivateGameReceiverService:PrivateGameControlActivity"
+        old = b"OLD-DEX:PrivateGameReceiverService:PrivateGameControlActivity"
         with tempfile.TemporaryDirectory() as temporary:
             apk = Path(temporary) / "fifa.apk"
             with zipfile.ZipFile(apk, "w") as archive:
