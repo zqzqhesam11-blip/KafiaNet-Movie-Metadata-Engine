@@ -41,7 +41,7 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("BATCH_BUFFER_BYTES = 4 * 1024 * 1024", receiver)
 
-    def test_batch_receiver_caches_root_directories_and_free_space_checks(self):
+    def test_batch_receiver_caches_root_and_parent_directories_without_space_checks(self):
         receiver = (
             ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
             / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
