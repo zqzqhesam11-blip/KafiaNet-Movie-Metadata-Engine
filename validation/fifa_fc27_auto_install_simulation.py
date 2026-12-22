@@ -17,6 +17,7 @@ from engine.fifa_fc27_auto_install import (
     FIFA_FC27_DATA1_NAME,
     FIFA_FC27_DATA2_NAME,
     FIFA_FC27_PRIVATE_ROOT,
+    FIFA_FC27_FINAL_ROOT,
     FIFA_FC27_OBB_NAME,
     FIFA_FC27_GAME_NAME,
     FIFA_FC27_RECEIVER_ROOT,
@@ -464,6 +465,11 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
 
     def test_fifa_andunpr_resolves_inside_the_package_private_files_directory(self):
         self.assertEqual(FIFA_FC27_PRIVATE_ROOT, "AndUnpr")
+        self.assertEqual(
+            FIFA_FC27_FINAL_ROOT,
+            "/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr",
+        )
+        self.assertTrue(FIFA_FC27_FINAL_ROOT.endswith("/files/" + FIFA_FC27_PRIVATE_ROOT))
         self.assertEqual(FIFA_FC27_GAME_NAME, "FIFA (FC Mobile)")
         self.assertNotIn("/storage/emulated", FIFA_FC27_PRIVATE_ROOT)
         self.assertNotIn("/Android/data/", FIFA_FC27_PRIVATE_ROOT)
