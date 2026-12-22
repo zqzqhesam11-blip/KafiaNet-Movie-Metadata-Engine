@@ -165,27 +165,48 @@ try {
         throw "More than one registered CN PlayHub installation matches this update. Refusing to guess: $paths. No files were changed."
     }
     else {
-        $baseMatches = @($candidateRecords | Where-Object { $_.Sha256 -eq $baseExeHash })
-        $targetMatches = @($candidateRecords | Where-Object { $_.Sha256 -eq $targetExeHash })
-        if ($baseMatches.Count -eq 1 -and $targetMatches.Count -eq 0) {
-            $installRoot = [string]$baseMatches[0].Root
-        }
-        elseif ($targetMatches.Count -eq 1 -and $baseMatches.Count -eq 0) {
-            $installRoot = [string]$targetMatches[0].Root
-        }
-        elseif ($baseMatches.Count -eq 0 -and $targetMatches.Count -eq 0) {
-            $details = if ($candidateRecords.Count -gt 0) {
-                @($candidateRecords | ForEach-Object { "$($_.Root) [$($_.Sha256)]" }) -join '; '
-            } else {
-                '<no folders containing CN_PLAYHUB.exe were found>'
+        if ($baseExeHash -eq $targetExeHash) {
+            # File-only updates intentionally keep CN_PLAYHUB.exe unchanged.
+            $sameBuildMatches = @($candidateRecords | Where-Object { $_.Sha256 -eq $baseExeHash })
+            if ($sameBuildMatches.Count -eq 1) {
+                $installRoot = [string]$sameBuildMatches[0].Root
             }
-            throw "No CN PlayHub folder matches this update's base or target executable hash. Expected base $baseExeHash or target $targetExeHash. Found: $details. No files were changed."
+            elseif ($sameBuildMatches.Count -eq 0) {
+                $details = if ($candidateRecords.Count -gt 0) {
+                    @($candidateRecords | ForEach-Object { "$($_.Root) [$($_.Sha256)]" }) -join '; '
+                } else {
+                    '<no folders containing CN_PLAYHUB.exe were found>'
+                }
+                throw "No CN PlayHub folder matches this file-only update's executable hash $baseExeHash. Found: $details. No files were changed."
+            }
+            else {
+                $details = @($sameBuildMatches | ForEach-Object { "$($_.Root) [$($_.Sha256)]" }) -join '; '
+                throw "More than one CN PlayHub folder matches this file-only update and no unique registered installation identifies the active copy. Refusing to guess: $details. No files were changed."
+            }
         }
         else {
-            $details = @($candidateRecords | Where-Object {
-                $_.Sha256 -eq $baseExeHash -or $_.Sha256 -eq $targetExeHash
-            } | ForEach-Object { "$($_.Root) [$($_.Sha256)]" }) -join '; '
-            throw "More than one CN PlayHub folder matches this update and no unique registered installation identifies the active copy. Refusing to guess: $details. No files were changed."
+            $baseMatches = @($candidateRecords | Where-Object { $_.Sha256 -eq $baseExeHash })
+            $targetMatches = @($candidateRecords | Where-Object { $_.Sha256 -eq $targetExeHash })
+            if ($baseMatches.Count -eq 1 -and $targetMatches.Count -eq 0) {
+                $installRoot = [string]$baseMatches[0].Root
+            }
+            elseif ($targetMatches.Count -eq 1 -and $baseMatches.Count -eq 0) {
+                $installRoot = [string]$targetMatches[0].Root
+            }
+            elseif ($baseMatches.Count -eq 0 -and $targetMatches.Count -eq 0) {
+                $details = if ($candidateRecords.Count -gt 0) {
+                    @($candidateRecords | ForEach-Object { "$($_.Root) [$($_.Sha256)]" }) -join '; '
+                } else {
+                    '<no folders containing CN_PLAYHUB.exe were found>'
+                }
+                throw "No CN PlayHub folder matches this update's base or target executable hash. Expected base $baseExeHash or target $targetExeHash. Found: $details. No files were changed."
+            }
+            else {
+                $details = @($candidateRecords | Where-Object {
+                    $_.Sha256 -eq $baseExeHash -or $_.Sha256 -eq $targetExeHash
+                } | ForEach-Object { "$($_.Root) [$($_.Sha256)]" }) -join '; '
+                throw "More than one CN PlayHub folder matches this update and no unique registered installation identifies the active copy. Refusing to guess: $details. No files were changed."
+            }
         }
     }
 
@@ -198,14 +219,8 @@ try {
 
     $installedExe = Join-Path $installRoot 'CN_PLAYHUB.exe'
     $currentExeHash = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($currentExeHash -eq $targetExeHash) {
-        Show-UpdateMessage "CN PlayHub already has the target build in: $installRoot"
-        Show-UpdateMessage 'No changes are needed.'
-        Read-Host 'Press Enter to close'
-        exit 0
-    }
-    if ($currentExeHash -ne $baseExeHash) {
-        throw "Installed CN PlayHub build does not match this update base. Expected EXE SHA256 $baseExeHash but found $currentExeHash. No files were changed."
+    if ($currentExeHash -ne $baseExeHash -and $currentExeHash -ne $targetExeHash) {
+        throw "Installed CN PlayHub build does not match this update's base or target. Expected EXE SHA256 $baseExeHash or $targetExeHash but found $currentExeHash. No files were changed."
     }
 
     $running = @(Get-Process -Name 'CN_PLAYHUB' -ErrorAction SilentlyContinue)
@@ -249,6 +264,26 @@ try {
         })
     }
 
+    # An unchanged executable does not mean a file-only update is already installed.
+    # Compare every manifest payload file and apply only files that are actually outdated.
+    $filesToApply = [System.Collections.Generic.List[object]]::new()
+    foreach ($item in $filesToApply) {
+        if (-not (Test-Path -LiteralPath $item.DestinationPath -PathType Leaf)) {
+            [void]$filesToApply.Add($item)
+            continue
+        }
+        $installedFileHash = (Get-FileHash -LiteralPath $item.DestinationPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($installedFileHash -ne $item.ExpectedHash) {
+            [void]$filesToApply.Add($item)
+        }
+    }
+    if ($filesToApply.Count -eq 0) {
+        Show-UpdateMessage "CN PlayHub already has all files from this update in: $installRoot"
+        Show-UpdateMessage 'No changes are needed.'
+        Read-Host 'Press Enter to close'
+        exit 0
+    }
+
     $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
     $attrib = Join-Path $env:SystemRoot 'System32\attrib.exe'
     if (-not (Test-Path -LiteralPath $icacls -PathType Leaf) -or
@@ -266,7 +301,7 @@ try {
         & $attrib '-h' '-s' $installRoot
         if ($LASTEXITCODE -ne 0) { throw 'Could not temporarily reveal the CN PlayHub install folder.' }
 
-        foreach ($item in $validatedFiles) {
+        foreach ($item in $filesToApply) {
             $destinationParent = Split-Path -Parent $item.DestinationPath
             New-Item -ItemType Directory -Force -Path $destinationParent | Out-Null
             $existed = Test-Path -LiteralPath $item.DestinationPath -PathType Leaf
@@ -284,7 +319,7 @@ try {
             Copy-Item -LiteralPath $item.SourcePath -Destination $item.DestinationPath -Force
         }
 
-        foreach ($item in $validatedFiles) {
+        foreach ($item in $filesToApply) {
             $actualHash = (Get-FileHash -LiteralPath $item.DestinationPath -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($actualHash -ne $item.ExpectedHash) {
                 throw "Installed file verification failed after copy: $($item.RelativePath)"
@@ -333,7 +368,7 @@ try {
     }
 
     Show-UpdateMessage "CN PlayHub updated successfully to commit $($manifest.target_commit)."
-    Show-UpdateMessage "Changed files applied: $($validatedFiles.Count)"
+    Show-UpdateMessage "Changed files applied: $($filesToApply.Count)"
     if (Test-Path -LiteralPath $backupRoot) {
         Show-UpdateMessage "Previous changed files were backed up to: $backupRoot"
     }
