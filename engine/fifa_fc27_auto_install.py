@@ -600,7 +600,7 @@ def _fifa_fc27_private_root_redirects_are_patched(decoded_dir: Path) -> bool:
 
 
 def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
-    """Reject private filesDir overrides; preserve the game's original shared root."""
+    """Preserve the game private APIs and verify Fastman92 storage-mode-specific routing."""
     altered = _find_fifa_smali_file(decoded_dir, "AlteredContext.smali")
     settings = _find_fifa_smali_file(decoded_dir, "SettingsLoader.smali")
     functions = _find_fifa_smali_file(decoded_dir, "Functions.smali")
@@ -716,7 +716,7 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
         "if-eqz v0, :cond_0",
         "new-instance v0, Ljava/io/File;",
         "sget-object v1, Lcom/fastman92/main_activity_launcher/Settings;->ExternalStorageDirectory:Ljava/lang/String;",
-        "invoke-direct {v0, v1}, Ljava/io/File;-><init>(Ljava/lang/String;)",
+        "invoke-direct {v0, v1}, Ljava/io/File;-><init>(Ljava/lang/String;)V",
         "return-object v0",
         ":cond_0",
         "const/4 v0, 0x0",

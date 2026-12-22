@@ -402,8 +402,6 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
 
 
     def test_fifa_engine_has_no_classes3_rejection_or_backup_promotion(self):
-
-    def test_fifa_engine_has_no_classes3_rejection_or_backup_promotion(self):
         engine_source = (
             ROOT / "engine" / "fifa_fc27_auto_install.py"
         ).read_text(encoding="utf-8")

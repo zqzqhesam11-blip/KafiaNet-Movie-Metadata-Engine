@@ -141,8 +141,6 @@ class PrivateGameTransferSimulation(unittest.TestCase):
 
 
     def test_batch_upload_uses_one_connection_for_multiple_files(self):
-
-    def test_batch_upload_uses_one_connection_for_multiple_files(self):
         session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
         session.host_port = 45678
 
