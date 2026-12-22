@@ -65,6 +65,9 @@ try {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $payloadFile) | Out-Null
         Copy-Item -LiteralPath $file.FullName -Destination $payloadFile -Force
 
+        $baseDigest = if ($baseMap.ContainsKey($relative)) { $baseMap[$relative] } else { '<missing>' }
+        Write-Host "DIFF FILE: $relative | BASE SHA256: $baseDigest | TARGET SHA256: $digest | SIZE: $($file.Length)"
+
         [void]$changes.Add([ordered]@{
             path = $relative
             sha256 = $digest
