@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.Environment;
+import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -37,6 +38,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class PrivateGameReceiverService extends Service {
+    private static final String TAG = "CNPHPrivateGame";
     public static final String ACTION_START = "com.kafianet.privategame.START";
     public static final String ACTION_STOP = "com.kafianet.privategame.STOP";
     public static final int PORT = 43862;
@@ -145,6 +147,7 @@ public final class PrivateGameReceiverService extends Service {
                 }
             }
         } catch (IOException error) {
+            Log.e(TAG, "Receiver server socket failed: " + safeMessage(error), error);
             if (running) updateNotification("تعذر فتح قناة النقل: " + safeMessage(error));
         } finally {
             synchronized (this) {
@@ -336,6 +339,8 @@ public final class PrivateGameReceiverService extends Service {
             respond(output, 201, accepted.toString());
             updateNotification("اكتمل استقبال " + destination.getName());
         } catch (Exception error) {
+            Log.e(TAG, "Receiver request failed: " + error.getClass().getSimpleName()
+                    + ": " + safeMessage(error), error);
             if (partial != null && partial.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 partial.delete();
@@ -563,6 +568,17 @@ public final class PrivateGameReceiverService extends Service {
             accepted.put("path", root.getAbsolutePath());
             respond(output, 201, accepted.toString());
             updateNotification("اكتمل استقبال FIFA: " + processedFiles + " ملف");
+            Log.i(TAG, "Streaming batch accepted transfer=" + transferId
+                    + " files=" + processedFiles + " bytes=" + copiedBytes
+                    + " lastIndex=" + lastCompletedIndex);
+        } catch (Exception error) {
+            Log.e(TAG, "Streaming batch failed transfer=" + transferId
+                    + " completedFiles=" + processedFiles
+                    + " lastCompletedIndex=" + lastCompletedIndex
+                    + " copiedBytes=" + copiedBytes
+                    + " error=" + error.getClass().getSimpleName()
+                    + ": " + safeMessage(error), error);
+            throw error;
         } finally {
             if (createdMediaGuard) {
                 //noinspection ResultOfMethodCallIgnored
