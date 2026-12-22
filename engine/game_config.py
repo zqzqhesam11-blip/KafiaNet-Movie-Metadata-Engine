@@ -437,3 +437,19 @@ def discover_dashboard_games(source_root, flash_source_root=None):
         reverse=True,
     )
     return cards
+
+def resolve_dashboard_game_child(source_root, source_path):
+    """Resolve a selected child card only when it is a real folder inside the game library."""
+    root = Path(source_root).expanduser().resolve(strict=True)
+    supplied = Path(source_path).expanduser()
+    if supplied.is_symlink():
+        raise ValueError("مجلد اللعبة المحدد لا يقبل رابطًا رمزيًا.")
+    selected = supplied.resolve(strict=True)
+    try:
+        selected.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("مجلد اللعبة المحدد خارج مصدر الألعاب الحالي.") from exc
+    if selected == root or not selected.is_dir():
+        raise ValueError("المسار المحدد ليس مجلد لعبة فرعيًا صالحًا.")
+    return selected
+

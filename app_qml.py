@@ -366,6 +366,7 @@ from engine.game_config import (
     get_game,
     find_game_folder,
     discover_dashboard_games,
+    resolve_dashboard_game_child,
 )
 from engine.windows_fullscreen import WindowsFullscreenProtection
 from engine.windows_elevated_drop import (
@@ -1346,21 +1347,24 @@ class AppController(QObject):
             )
         return layout
 
-    def _discovered_folder_package_id(self, game_name):
+    def _discovered_folder_package_id(self, game_name, source_path=None):
         """Resolve an unconfigured card's app ID from APK metadata in its own folder."""
         try:
-            source_root = Path(self.source_root).resolve()
-            game_root = find_game_folder(source_root, str(game_name))
-            if game_root is None:
-                self.messageChanged.emit("لم يتم العثور على مجلد اللعبة: " + str(game_name))
-                return ""
-            game_root = Path(game_root).resolve(strict=True)
-            game_root.relative_to(source_root)
-            if game_root == source_root or not game_root.is_dir():
-                raise ValueError("Invalid discovered game folder.")
+            if source_path:
+                game_root = resolve_dashboard_game_child(self.source_root, source_path)
+            else:
+                source_root = Path(self.source_root).resolve()
+                game_root = find_game_folder(source_root, str(game_name))
+                if game_root is None:
+                    self.messageChanged.emit("لم يتم العثور على مجلد اللعبة: " + str(game_name))
+                    return ""
+                game_root = Path(game_root).resolve(strict=True)
+                game_root.relative_to(source_root)
+                if game_root == source_root or not game_root.is_dir():
+                    raise ValueError("Invalid discovered game folder.")
         except (OSError, RuntimeError, ValueError, TypeError):
             self.messageChanged.emit(
-                "مجلد اللعبة غير صالح أو خارج مصدر الألعاب الحالي: " + str(game_name)
+                "مجلد اللعبة المحدد غير صالح أو خارج مصدر الألعاب الحالي: " + str(game_name)
             )
             return ""
 
@@ -1403,7 +1407,9 @@ class AppController(QObject):
         )
         return ""
 
-    def _selected_game_package_id(self, game_name):
+    def _selected_game_package_id(self, game_name, source_path=None):
+        if source_path:
+            return self._discovered_folder_package_id(game_name, source_path)
         if game_name not in VERSIONED_GAME_NAMES:
             configured_package_id = ADB_PACKAGE_IDS.get(game_name, "")
             if configured_package_id:
@@ -4237,11 +4243,13 @@ class AppController(QObject):
         compact = re.sub(r"[\W_]+", "", name)
         return compact in {"fifa16modfc27v22", "fifafcmobile"}
 
-    def _install_fifa_fc27_from_pc_source(self, game_name, target_devices):
+    def _install_fifa_fc27_from_pc_source(self, game_name, target_devices, source_root=None):
         """Queue one source-validated private-storage FIFA install per selected phone."""
         try:
-            config = get_game(FIFA_FC27_GAME_NAME) or {}
-            configured_source = str(config.get("source") or "").strip()
+            configured_source = str(source_root or "").strip()
+            if not configured_source:
+                config = get_game(FIFA_FC27_GAME_NAME) or {}
+                configured_source = str(config.get("source") or "").strip()
             if not configured_source:
                 raise ValueError("مسار مصدر FIFA FC 27 غير مضبوط في games.json.")
             source_root = Path(configured_source).expanduser()
@@ -7356,7 +7364,8 @@ class AppController(QObject):
         self.copyGame(game_name)
 
     @Slot(str)
-    def launchGame(self, game_name):
+    @Slot(str, str)
+    def launchGame(self, game_name, source_path=None):
         print()
         print("==============================")
         print("ADB LAUNCH REQUEST:", game_name)
@@ -7379,7 +7388,7 @@ class AppController(QObject):
         # use the first selected serial consistently with selected_device.
         self.selected_device = target_devices[0]
         device = self.selected_device
-        package_id = self._selected_game_package_id(game_name)
+        package_id = self._selected_game_package_id(game_name, source_path)
 
         if not package_id:
             self.messageChanged.emit(
@@ -7496,7 +7505,8 @@ class AppController(QObject):
             )
 
     @Slot(str)
-    def closeGame(self, game_name):
+    @Slot(str, str)
+    def closeGame(self, game_name, source_path=None):
         if self._reject_usb_for_android_only_action("closeGame"):
             return
 
@@ -7509,7 +7519,7 @@ class AppController(QObject):
             )
             return
 
-        package_id = self._selected_game_package_id(game_name)
+        package_id = self._selected_game_package_id(game_name, source_path)
         if not package_id:
             self.messageChanged.emit(
                 f"لا يوجد Package ID للعبة {game_name}"
@@ -7542,7 +7552,8 @@ class AppController(QObject):
 
 
     @Slot(str)
-    def uninstallGame(self, game_name):
+    @Slot(str, str)
+    def uninstallGame(self, game_name, source_path=None):
         if self._reject_usb_for_android_only_action("uninstallGame"):
             return
 
@@ -7555,7 +7566,7 @@ class AppController(QObject):
             )
             return
 
-        package_id = self._selected_game_package_id(game_name)
+        package_id = self._selected_game_package_id(game_name, source_path)
         if not package_id:
             self.messageChanged.emit(
                 f"لا يوجد Package ID للعبة {game_name}"
@@ -7914,7 +7925,8 @@ class AppController(QObject):
         return started > 0
 
     @Slot(str)
-    def installGame(self, game_name):
+    @Slot(str, str)
+    def installGame(self, game_name, source_path=None):
 
         print()
         print("==============================")
@@ -7931,12 +7943,36 @@ class AppController(QObject):
             )
             return
 
-        if self._is_gta_iv_install({"game": game_name}):
+        selected_dashboard_source = None
+        if source_path:
+            try:
+                selected_dashboard_source = resolve_dashboard_game_child(
+                    self.source_root, source_path
+                )
+            except (OSError, RuntimeError, ValueError, TypeError) as exc:
+                self.messageChanged.emit(
+                    "مجلد اللعبة المحدد غير صالح: " + str(exc)
+                )
+                return
+
+        if selected_dashboard_source is None and self._is_gta_iv_install({"game": game_name}):
             self._install_gta_iv_from_pc_source(game_name, target_devices)
             return
+        if selected_dashboard_source is not None and self._is_gta_iv_install({"game": game_name}):
+            self._install_gta_iv_from_pc_source(
+                game_name, target_devices,
+                source_root=selected_dashboard_source,
+                version_label=selected_dashboard_source.name,
+            )
+            return
 
-        if self._is_fifa_fc27_install({"game": game_name}):
+        if selected_dashboard_source is None and self._is_fifa_fc27_install({"game": game_name}):
             self._install_fifa_fc27_from_pc_source(game_name, target_devices)
+            return
+        if selected_dashboard_source is not None and self._is_fifa_fc27_install({"game": game_name}):
+            self._install_fifa_fc27_from_pc_source(
+                game_name, target_devices, source_root=selected_dashboard_source
+            )
             return
 
         protected_targets = [
@@ -7958,9 +7994,13 @@ class AppController(QObject):
                 return
 
         selected_source_root = (
-            build_usb_source_root()
-            if game_name == "PUBG Mobile Flash"
-            else self.source_root
+            selected_dashboard_source
+            if selected_dashboard_source is not None
+            else (
+                build_usb_source_root()
+                if game_name == "PUBG Mobile Flash"
+                else self.source_root
+            )
         )
         if not selected_source_root.exists():
 
@@ -7979,9 +8019,10 @@ class AppController(QObject):
 
             return
 
-        source = find_game_folder(
-            selected_source_root,
-            game_name
+        source = (
+            selected_dashboard_source
+            if selected_dashboard_source is not None
+            else find_game_folder(selected_source_root, game_name)
         )
 
         if source is None:
@@ -8002,14 +8043,18 @@ class AppController(QObject):
             return
 
         selected_version_root = None
-        if game_name in VERSIONED_GAME_NAMES:
+        if selected_dashboard_source is None and game_name in VERSIONED_GAME_NAMES:
             selected_version_root = self._resolve_selected_game_version(
                 game_name, source
             )
             if selected_version_root is None:
                 return
             source = selected_version_root
-        selected_game_version = selected_version_root.name if selected_version_root else ""
+        selected_game_version = (
+            selected_dashboard_source.name
+            if selected_dashboard_source is not None
+            else (selected_version_root.name if selected_version_root else "")
+        )
 
         if game_name == "Grand Theft Auto" and self._gta_iv_source_info(source):
             self._install_gta_iv_from_pc_source(

@@ -392,7 +392,9 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
         direct_install = source.split("def run_fifa_fc27_private_install(", 1)[1]
         self.assertIn("PrivateGameTransferSession(", source)
         self.assertIn("shared_root=FIFA_FC27_FINAL_ROOT", source)
-        self.assertIn("transfer.upload_trees_streaming(", source)
+        self.assertIn("transfer.upload_trees(", source)
+        self.assertNotIn("upload_trees_streaming(", source)
+        self.assertNotIn('"/batch-stream"', source)
         self.assertIn('(sources.data1.path, "data/" + FIFA_FC27_DATA1_NAME)', source)
         self.assertIn('(sources.data2.path, "data/" + FIFA_FC27_DATA2_NAME)', source)
         self.assertIn('(sources.obb.path, "obb/" + FIFA_FC27_OBB_NAME)', source)

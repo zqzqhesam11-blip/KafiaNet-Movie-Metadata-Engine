@@ -6,7 +6,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from engine.game_config import DASHBOARD_GAME_ORDER, discover_dashboard_games
+from engine.game_config import (
+    DASHBOARD_GAME_ORDER,
+    discover_dashboard_games,
+    resolve_dashboard_game_child,
+)
 
 
 def _make_file(path):
@@ -105,7 +109,45 @@ def main():
             cards = discover_dashboard_games(source_root)
         assert all(item["name"] != "FIFA 16 MOD FC 27 V2.2" for item in cards)
 
-    print("DASHBOARD ARTWORK DISCOVERY SIMULATION: OK")
+    with TemporaryDirectory(prefix="kafianet-dashboard-child-actions-") as temporary:
+        root = Path(temporary) / "games"
+        child = root / "Custom Collection" / "Selected Game"
+        child.mkdir(parents=True)
+        assert resolve_dashboard_game_child(root, child) == child.resolve()
+
+        outside = Path(temporary) / "outside"
+        outside.mkdir()
+        try:
+            resolve_dashboard_game_child(root, outside)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("A selected custom game outside the source root was accepted.")
+
+        try:
+            resolve_dashboard_game_child(root, root)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("The library root itself was accepted as a selected child.")
+
+    card_source = (ROOT / "qml" / "components" / "GameCard.qml").read_text(encoding="utf-8")
+    action_start = card_source.index("spacing: 7 * root.cardScale", card_source.index("Column {\\n                    width: parent.width"))
+    action_block = card_source[card_source.rfind("Column {", 0, action_start):card_source.index(
+        "id: uninstallConfirmDialog", action_start
+    )]
+    assert "visible: !root.selectedChildGame" not in action_block
+    controller_source = (ROOT / "app_qml.py").read_text(encoding="utf-8")
+    for method_name in ("installGame", "launchGame", "closeGame", "uninstallGame"):
+        method_start = controller_source.index("def " + method_name + "(")
+        method_header = controller_source[max(0, method_start - 100):method_start]
+        assert "@Slot(str, str)" in method_header, (
+            method_name + " must expose a path-aware QML overload."
+        )
+        assert "root.activeSourcePath()" in card_source
+    assert "resolve_dashboard_game_child(self.source_root, source_path)" in controller_source
+
+    print("DASHBOARD ARTWORK AND CUSTOM GAME ACTIONS SIMULATION: OK")
 
 
 if __name__ == "__main__":

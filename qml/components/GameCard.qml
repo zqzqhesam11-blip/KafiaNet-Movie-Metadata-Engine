@@ -281,14 +281,18 @@ Item {
                     Row {
                         width: parent.width
                         spacing: 7 * root.cardScale
-                        visible: !root.selectedChildGame
-
                         Button {
                             width: (parent.width - 7 * root.cardScale) / 2
                             height: 36 * root.cardScale
 
 
                             onClicked: {
+                                if (root.selectedChildGame) {
+                                    appController.installGame(
+                                        root.activeGameName(), root.activeSourcePath()
+                                    )
+                                    return
+                                }
                                 if (root.hasVersions && !root.selectedVersion) {
                                     root.showVersionPicker()
                                     return
@@ -319,6 +323,12 @@ Item {
 
 
                             onClicked: {
+                                if (root.selectedChildGame) {
+                                    appController.launchGame(
+                                        root.activeGameName(), root.activeSourcePath()
+                                    )
+                                    return
+                                }
                                 if (root.hasVersions && !root.selectedVersion) {
                                     root.showVersionPicker()
                                     return
@@ -352,9 +362,7 @@ Item {
                         visible: !root.isPrivateInstaller || Boolean(root.selectedChildGame)
 
                         Button {
-                            width: root.selectedChildGame
-                                   ? parent.width
-                                   : (parent.width - 7 * root.cardScale) / 2
+                            width: (parent.width - 7 * root.cardScale) / 2
                             height: 36 * root.cardScale
                             onClicked: {
                                 if (root.selectedChildGame) {
@@ -398,11 +406,11 @@ Item {
                         }
 
                         Button {
-                            visible: !root.selectedChildGame
                             width: (parent.width - 7 * root.cardScale) / 2
                             height: 36 * root.cardScale
                             onClicked: {
-                                if (root.hasVersions && !root.selectedVersion) {
+                                if (root.hasVersions && !root.selectedVersion
+                                        && !root.selectedChildGame) {
                                     root.showVersionPicker()
                                     return
                                 }
@@ -428,10 +436,15 @@ Item {
                     }
 
                     Button {
-                        visible: !root.selectedChildGame
                         width: parent.width
                         height: 36 * root.cardScale
                         onClicked: {
+                            if (root.selectedChildGame) {
+                                appController.closeGame(
+                                    root.activeGameName(), root.activeSourcePath()
+                                )
+                                return
+                            }
                             if (root.hasVersions && !root.selectedVersion) {
                                 root.showVersionPicker()
                                 return
@@ -501,7 +514,13 @@ Item {
                         height: 38
                         onClicked: {
                             uninstallConfirmDialog.close()
-                            appController.uninstallGame(root.gameName)
+                            if (root.selectedChildGame) {
+                                appController.uninstallGame(
+                                    root.activeGameName(), root.activeSourcePath()
+                                )
+                            } else {
+                                appController.uninstallGame(root.gameName)
+                            }
                         }
                         background: Rectangle {
                             radius: 9
