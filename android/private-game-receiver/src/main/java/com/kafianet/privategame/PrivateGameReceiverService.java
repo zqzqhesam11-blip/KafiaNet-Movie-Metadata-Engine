@@ -16,6 +16,7 @@ import android.util.Log;
 
 import org.json.JSONObject;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -51,7 +52,7 @@ public final class PrivateGameReceiverService extends Service {
     private static final long MAX_BATCH_BYTES = 1024L * 1024L * 1024L * 1024L;
     private static final int MAX_BATCH_FILES = 250000;
     private static final int MAX_METADATA_BYTES = 65536;
-    private static final int BATCH_BUFFER_BYTES = 4 * 1024 * 1024;
+    private static final int BATCH_BUFFER_BYTES = 8 * 1024 * 1024;
 
     private final ExecutorService clients = Executors.newFixedThreadPool(2);
     private final Map<String, Integer> batchProgress = new ConcurrentHashMap<>();
@@ -134,6 +135,13 @@ public final class PrivateGameReceiverService extends Service {
             updateNotification("قناة النقل الخاصة جاهزة");
             while (running && serverThread == Thread.currentThread()) {
                 Socket socket = local.accept();
+                try {
+                    socket.setReceiveBufferSize(BATCH_BUFFER_BYTES);
+                    socket.setTcpNoDelay(true);
+                } catch (IOException tuningError) {
+                    Log.w(TAG, "Could not tune receiver socket buffers: "
+                            + safeMessage(tuningError));
+                }
                 socket.setSoTimeout(4 * 60 * 60 * 1000);
                 try {
                     clients.execute(new Runnable() {
@@ -380,6 +388,7 @@ public final class PrivateGameReceiverService extends Service {
         long consumed = 0L;
         long copiedBytes = 0L;
         int replacedFiles = 0;
+        long batchStartedAtNanos = System.nanoTime();
 
         for (int index = 1; index <= fileCount; index++) {
             int pathLength = readInt32(input);
@@ -434,8 +443,9 @@ public final class PrivateGameReceiverService extends Service {
             boolean completed = false;
             try {
                 long copied;
-                try (FileOutputStream file = new FileOutputStream(partial, false)) {
-                    copied = copyExactly(input, file, fileLength, copyBuffer);
+                try (OutputStream bufferedFile = new BufferedOutputStream(
+                        new FileOutputStream(partial, false), BATCH_BUFFER_BYTES)) {
+                    copied = copyExactly(input, bufferedFile, fileLength, copyBuffer);
                 }
                 consumed += copied;
                 copiedBytes += copied;
@@ -468,9 +478,14 @@ public final class PrivateGameReceiverService extends Service {
         accepted.put("path", root.getAbsolutePath());
         respond(output, 201, accepted.toString());
         updateNotification("اكتمل استقبال " + fileCount + " ملف");
+        long elapsedNanos = Math.max(1L, System.nanoTime() - batchStartedAtNanos);
+        long elapsedMillis = elapsedNanos / 1_000_000L;
+        double averageMiBPerSecond = copiedBytes * 1_000_000_000.0
+                / elapsedNanos / (1024.0 * 1024.0);
         Log.i(TAG, "Batch accepted transfer=" + transferId + " files=" + fileCount
-                + " bytes=" + copiedBytes + " replaced=" + replacedFiles
-                + " root=" + root.getAbsolutePath());
+                + " bytes=" + copiedBytes + " elapsed_ms=" + elapsedMillis
+                + " avg_MiB_s=" + String.format(Locale.ROOT, "%.2f", averageMiBPerSecond)
+                + " replaced=" + replacedFiles + " root=" + root.getAbsolutePath());
     }
 
 
