@@ -710,5 +710,39 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 _verify_fifa_fc27_receiver_manifest(root)
 
 
+
+    def test_fifa_private_root_branch_survives_apktool_label_regeneration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_original_root_smali_fixture(Path(temporary))
+            _patch_fifa_fc27_smali(root)
+            functions_path = (
+                root / "smali" / "com" / "fastman92"
+                / "main_activity_launcher" / "Functions.smali"
+            )
+            original = functions_path.read_text(encoding="utf-8")
+            redecoded = original.replace(
+                ":cond_cnph_external_root", ":cond_0"
+            ).replace(
+                ":cond_cnph_private_context_missing", ":cond_1"
+            )
+            self.assertNotEqual(original, redecoded)
+            functions_path.write_text(redecoded, encoding="utf-8")
+
+            fifa_path = root / "smali" / "com" / "ea" / "gp" / "fifaworld" / "fifa.smali"
+            fifa_original = fifa_path.read_text(encoding="utf-8")
+            fifa_redecoded = fifa_original.replace(
+                ":cond_cnph_external_root", ":cond_0"
+            )
+            self.assertNotEqual(fifa_original, fifa_redecoded)
+            fifa_path.write_text(fifa_redecoded, encoding="utf-8")
+
+            self.assertTrue(_verify_fifa_fc27_smali_patch(root))
+            functions_snapshot = functions_path.read_bytes()
+            fifa_snapshot = fifa_path.read_bytes()
+
+            _patch_fifa_fc27_smali(root)
+            self.assertEqual(functions_snapshot, functions_path.read_bytes())
+            self.assertEqual(fifa_snapshot, fifa_path.read_bytes())
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
