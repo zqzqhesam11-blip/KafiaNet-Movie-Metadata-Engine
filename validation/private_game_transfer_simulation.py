@@ -449,6 +449,10 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertNotIn("replaceFile(", handler)
         self.assertIn("resolvedParents", handler)
         self.assertIn("ChunkedInputStream", receiver)
+        self.assertIn('Log.e(TAG, "Streaming batch failed transfer="', handler)
+        self.assertIn('"completedFiles=" + processedFiles', handler)
+        self.assertIn('"lastCompletedIndex=" + lastCompletedIndex', handler)
+        self.assertIn('Log.e(TAG, "Receiver request failed:', receiver)
 
     def test_single_file_upload_uses_batch_and_never_skips_same_name(self):
         session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
