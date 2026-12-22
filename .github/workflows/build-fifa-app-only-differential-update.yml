@@ -210,7 +210,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           & .\scripts\create_cn_playhub_update.ps1 -BaseZip $env:CN_PLAYHUB_FIFA_DIFF_BASE_ZIP -CurrentBundleDir (Join-Path $PWD 'dist\CN_PLAYHUB') -ApplyScript (Join-Path $PWD 'scripts\apply_cn_playhub_update.ps1') -BaseTag $env:CN_PLAYHUB_FIFA_DIFF_BASE_TAG -TargetCommit $env:GITHUB_SHA -OutputZip (Join-Path $PWD 'CN_PLAYHUB_Update.zip') -ChecksumPath (Join-Path $PWD 'CN_PLAYHUB_Update_SHA256.txt')
-          if ($LASTEXITCODE -ne 0) { throw 'Differential update package creation failed.' }
+          $packageScriptSucceeded = $?
+          if (-not $packageScriptSucceeded) { throw 'Differential update package creation failed.' }
           $packageRoot = Join-Path $env:RUNNER_TEMP 'cn-playhub-fifa-update-package'
           New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
           Expand-Archive -LiteralPath 'CN_PLAYHUB_Update.zip' -DestinationPath $packageRoot -Force
