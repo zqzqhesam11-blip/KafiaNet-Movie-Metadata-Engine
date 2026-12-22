@@ -3502,6 +3502,8 @@ def test_paths_and_ui():
     assert "function autoScrollAtEnd()" in dashboard_qml
     assert "loops: 1" in dashboard_qml
     assert "autoScrollAtEnd()" in dashboard_qml
+    assert "scrollToTopAnimation.restart()" in dashboard_qml
+    assert "root.autoScrollArmed = true" in dashboard_qml
     assert "Animation.Infinite" not in dashboard_qml
     dashboard_compact = " ".join(dashboard_qml.split())
     assert "dashboardFlickable.contentHeight - dashboardFlickable.height - dashboardFlickable.contentY" in dashboard_compact

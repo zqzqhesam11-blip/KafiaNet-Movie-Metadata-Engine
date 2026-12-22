@@ -59,6 +59,7 @@ Item {
     function pauseAutoScrollForManualInput() {
         root.autoScrollArmed = false
         autoScrollAnimation.stop()
+        scrollToTopAnimation.stop()
 
         if (root.autoScrollEnabled && !root.cardHovered
                 && root.searchText.trim().length === 0 && !root.autoScrollAtEnd()) {
@@ -74,6 +75,7 @@ Item {
             root.autoScrollArmed = false
             autoScrollResumeTimer.stop()
             autoScrollAnimation.stop()
+            scrollToTopAnimation.stop()
         } else {
             root.cardHovered = false
             if (root.autoScrollEnabled && root.searchText.trim().length === 0)
@@ -217,6 +219,11 @@ Item {
             onFinished: {
                 root.autoScrollArmed = false
                 autoScrollResumeTimer.stop()
+                if (root.autoScrollEnabled && !root.cardHovered
+                        && root.searchText.trim().length === 0
+                        && dashboardFlickable.contentHeight > dashboardFlickable.height + 8) {
+                    scrollToTopAnimation.restart()
+                }
             }
             running: root.autoScrollEnabled
                      && root.autoScrollArmed
@@ -232,6 +239,15 @@ Item {
             to: 0
             duration: 480
             easing.type: Easing.OutCubic
+            onFinished: {
+                if (root.autoScrollEnabled && !root.cardHovered
+                        && root.searchText.trim().length === 0
+                        && dashboardFlickable.contentHeight > dashboardFlickable.height + 8) {
+                    root.autoScrollArmed = true
+                } else {
+                    root.autoScrollArmed = false
+                }
+            }
         }
 
         Timer {
@@ -242,8 +258,12 @@ Item {
                 if (root.autoScrollEnabled && !root.cardHovered
                         && !dashboardFlickable.moving
                         && root.searchText.trim().length === 0
-                        && !root.autoScrollAtEnd()) {
-                    root.autoScrollArmed = true
+                        && dashboardFlickable.contentHeight > dashboardFlickable.height + 8) {
+                    if (root.autoScrollAtEnd()) {
+                        scrollToTopAnimation.restart()
+                    } else {
+                        root.autoScrollArmed = true
+                    }
                 }
             }
         }
@@ -263,6 +283,7 @@ Item {
             root.autoScrollEnabled = Boolean(enabled)
             root.autoScrollArmed = false
             autoScrollAnimation.stop()
+            scrollToTopAnimation.stop()
             if (enabled && !root.cardHovered)
                 autoScrollResumeTimer.restart()
         }
@@ -271,6 +292,7 @@ Item {
     onAutoScrollEnabledChanged: {
         autoScrollArmed = false
         autoScrollAnimation.stop()
+        scrollToTopAnimation.stop()
         if (autoScrollEnabled && !cardHovered && searchText.trim().length === 0)
             autoScrollResumeTimer.restart()
     }
