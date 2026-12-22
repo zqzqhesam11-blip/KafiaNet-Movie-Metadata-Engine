@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -116,6 +117,84 @@ class PrivateGameTransferSimulation(unittest.TestCase):
             result["root"],
             "/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr",
         )
+
+    def test_receiver_start_does_not_wait_for_translucent_activity_draw(self):
+        session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
+
+        class FakeAdb:
+            device = "test-device"
+
+            def __init__(self):
+                self.long_calls = []
+                self.calls = []
+
+            def run_long(self, args, timeout=30):
+                self.long_calls.append((list(args), timeout))
+                return subprocess.CompletedProcess(
+                    ["adb", *args],
+                    0,
+                    "Starting: Intent { cmp=com.ea.gp.fifaworld1/"
+                    "com.kafianet.privategame.PrivateGameControlActivity }\\n",
+                    "",
+                )
+
+            def run(self, args, timeout=30):
+                self.calls.append((list(args), timeout))
+                return subprocess.CompletedProcess(
+                    ["adb", *args], 0, "45678\\n", ""
+                )
+
+        fake_adb = FakeAdb()
+        session.adb = fake_adb
+        session._http_json = lambda *args, **kwargs: (
+            200,
+            {
+                "ok": True,
+                "service": "CN PlayHub Private Game Receiver",
+                "protocol": 1,
+                "package": "com.ea.gp.fifaworld1",
+                "root": "/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr",
+                "storage_ready": True,
+            },
+        )
+
+        health = session.start()
+
+        self.assertNotIn("-W", fake_adb.long_calls[0][0])
+        self.assertEqual(fake_adb.long_calls[0][0][:4], [
+            "shell", "am", "start", "-n"
+        ])
+        self.assertIn(
+            "com.ea.gp.fifaworld1/com.kafianet.privategame.PrivateGameControlActivity",
+            fake_adb.long_calls[0][0],
+        )
+        self.assertIn("--es", fake_adb.long_calls[0][0])
+        self.assertIn("token", fake_adb.long_calls[0][0])
+        self.assertEqual(session.host_port, 45678)
+        self.assertTrue(session.started)
+        self.assertEqual(
+            health["root"],
+            "/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr",
+        )
+
+    def test_receiver_start_rejects_real_android_launch_errors(self):
+        session = self.make_session("com.ea.gp.fifaworld1", "AndUnpr")
+
+        class FailedAdb:
+            @staticmethod
+            def run_long(args, timeout=30):
+                return subprocess.CompletedProcess(
+                    ["adb", *args],
+                    0,
+                    "Starting: Intent { cmp=com.ea.gp.fifaworld1/"
+                    "com.kafianet.privategame.PrivateGameControlActivity }\\n"
+                    "Error: Activity class does not exist.",
+                    "",
+                )
+
+        session.adb = FailedAdb()
+        with self.assertRaisesRegex(PrivateGameTransferError, "Activity class does not exist"):
+            session._control_activity("start")
 
     def test_private_fifa_health_rejects_the_old_public_and_android_data_roots(self):
         for old_root in (
