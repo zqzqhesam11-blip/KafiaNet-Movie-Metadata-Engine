@@ -618,6 +618,12 @@ class PrivateGameTransferSession:
             file_index = 0
             sent_bytes = 0
             last_progress_at = 0.0
+            pending_payload = bytearray()
+
+            def flush_pending() -> None:
+                if pending_payload:
+                    send_chunk(bytes(pending_payload))
+                    pending_payload.clear()
 
             def send_chunk(payload: bytes) -> None:
                 if not payload:
@@ -692,35 +698,49 @@ class PrivateGameTransferSession:
                                 ">IQI", len(path_bytes), file_length, file_index
                             ) + path_bytes
 
-                            with source_file.open("rb", buffering=0) as stream:
-                                remaining = file_length
-                                first_size = min(8 * 1024 * 1024, remaining)
-                                first = stream.read(first_size)
-                                if len(first) != first_size:
-                                    raise PrivateGameTransferError(
-                                        "تغير حجم ملف FIFA أثناء الإرسال: " + str(source_file)
-                                    )
-                                send_chunk(frame_header + first)
-                                remaining -= len(first)
-                                while remaining:
-                                    self._check_cancelled()
-                                    chunk = stream.read(min(8 * 1024 * 1024, remaining))
-                                    if not chunk:
+                            if file_length <= 8 * 1024 * 1024:
+                                if len(pending_payload) + len(frame_header) + file_length > 8 * 1024 * 1024:
+                                    flush_pending()
+                                with source_file.open("rb", buffering=0) as stream:
+                                    data = stream.read(file_length)
+                                    if len(data) != file_length or stream.read(1):
                                         raise PrivateGameTransferError(
-                                            "انتهى ملف FIFA قبل اكتمال إرساله: " + str(source_file)
+                                            "تغير حجم ملف FIFA أثناء الإرسال: " + str(source_file)
                                         )
-                                    send_chunk(chunk)
-                                    remaining -= len(chunk)
-                                if stream.read(1):
-                                    raise PrivateGameTransferError(
-                                        "زاد حجم ملف FIFA أثناء الإرسال: " + str(source_file)
-                                    )
+                                pending_payload.extend(frame_header)
+                                pending_payload.extend(data)
+                            else:
+                                flush_pending()
+                                with source_file.open("rb", buffering=0) as stream:
+                                    remaining = file_length
+                                    first_size = 8 * 1024 * 1024
+                                    first = stream.read(first_size)
+                                    if len(first) != first_size:
+                                        raise PrivateGameTransferError(
+                                            "تغير حجم ملف FIFA أثناء الإرسال: " + str(source_file)
+                                        )
+                                    send_chunk(frame_header + first)
+                                    remaining -= len(first)
+                                    while remaining:
+                                        self._check_cancelled()
+                                        chunk = stream.read(min(8 * 1024 * 1024, remaining))
+                                        if not chunk:
+                                            raise PrivateGameTransferError(
+                                                "انتهى ملف FIFA قبل اكتمال إرساله: " + str(source_file)
+                                            )
+                                        send_chunk(chunk)
+                                        remaining -= len(chunk)
+                                    if stream.read(1):
+                                        raise PrivateGameTransferError(
+                                            "زاد حجم ملف FIFA أثناء الإرسال: " + str(source_file)
+                                        )
 
                             sent_bytes += file_length
                             emit_progress(source_file.name)
 
                 if file_index == 0 and resume_after == 0:
                     raise PrivateGameTransferError("مجلدات FIFA المحددة لا تحتوي ملفات.")
+                flush_pending()
                 connection.send(b"0\r\n\r\n")
                 response = connection.getresponse()
                 raw = response.read(1024 * 1024)

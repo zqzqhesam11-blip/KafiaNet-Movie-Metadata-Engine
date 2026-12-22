@@ -406,12 +406,14 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         body = bytes(connection.body)
         decoded = bytearray()
         cursor = 0
+        chunk_count = 0
         while True:
             end = body.index(b"\r\n", cursor)
             size = int(body[cursor:end], 16)
             cursor = end + 2
             if size == 0:
                 break
+            chunk_count += 1
             decoded.extend(body[cursor:cursor + size])
             cursor += size
             self.assertEqual(body[cursor:cursor + 2], b"\r\n")
@@ -430,6 +432,7 @@ class PrivateGameTransferSimulation(unittest.TestCase):
             ("data/com.ea.gp.fifaworld1/one.bin", b"A"),
             ("data/com.ea.gp.fifaworld1/two.bin", b"BC"),
         ])
+        self.assertEqual(chunk_count, 1, "small files share one wire chunk")
         self.assertEqual(result, (2, 3))
 
     def test_stream_receiver_overwrites_directly_and_caches_destination_directories(self):
