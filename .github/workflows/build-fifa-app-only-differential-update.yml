@@ -1,0 +1,266 @@
+name: CN PlayHub - FIFA App-Only Differential Update
+
+on:
+  push:
+    branches:
+      - feature/ui-requested-updates-20261221
+    paths:
+      - 'engine/**'
+      - 'app_qml.py'
+      - 'build_full.spec'
+      - 'qml/**'
+      - 'assets/**'
+      - 'games.json'
+      - 'requirements.txt'
+      - 'scripts/create_cn_playhub_update.ps1'
+      - 'scripts/apply_cn_playhub_update.ps1'
+      - 'validation/fifa_fc27_auto_install_simulation.py'
+      - 'validation/private_game_transfer_simulation.py'
+      - '.github/workflows/build-fifa-app-only-differential-update.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cn-playhub-fifa-app-only-differential-update
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    name: Build only the updated app and publish its differential payload
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install the exact #689 app build toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --upgrade 'pip==26.3.1'
+          python -m pip install 'PySide6==6.11.2' 'psutil==7.2.2' 'qrcode==8.3.1' 'pywinpty==3.1.2' 'cryptography==47.0.0' 'zeroconf==0.154.1' 'pyinstaller==6.22.3' 'pyinstaller-hooks-contrib==2026.11' 'altgraph==0.17.5' 'cffi==2.1.1' 'colorama==0.4.6' 'ifaddr==0.2.0' 'packaging==26.4' 'pefile==2024.8.26' 'pycparser==3.12' 'pywin32-ctypes==0.2.3' 'setuptools==84.2.1'
+          if ($LASTEXITCODE -ne 0) { throw 'App-only differential build dependencies could not be installed.' }
+          python -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'App-only differential build environment has broken dependencies.' }
+
+      - name: Compile sources and run FIFA/private-batch regressions
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m compileall -q app_qml.py engine validation
+          if ($LASTEXITCODE -ne 0) { throw 'Python source compilation failed.' }
+          python validation\fifa_fc27_auto_install_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'FIFA private-storage / receiver DEX regression simulation failed.' }
+          python validation\private_game_transfer_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw '#578 direct single-batch private transfer regression simulation failed.' }
+          @'
+          import PySide6, psutil, qrcode, zeroconf
+          from engine.adb_engine import ADBEngine
+          from engine.fifa_fc27_auto_install import patch_fifa_fc27_apk, run_fifa_fc27_private_install
+          from engine.private_game_transfer import PrivateGameTransferSession
+          print("PySide6:", PySide6.__version__)
+          print("psutil:", psutil.__version__)
+          print("qrcode:", getattr(qrcode, "__version__", "installed"))
+          print("zeroconf:", getattr(zeroconf, "__version__", "installed"))
+          print("Frozen app imports: PASS")
+          '@ | Set-Content -LiteralPath "$env:RUNNER_TEMP\validate_fifa_app_imports.py" -Encoding utf8
+          python "$env:RUNNER_TEMP\validate_fifa_app_imports.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen app module import validation failed.' }
+
+      - name: Download and verify the exact installed #689 base package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseTag = 'cn-playhub-windows-8de17acfa4d5-51115197471-1'
+          $expectedBaseExeHash = '744827AE559848A0BB26976467151D4BE6B4B893F6E428C2476B61E0BE3B2E23'
+          $releaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$baseTag"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read the installed base release: $baseTag" }
+          $release = $releaseRaw | ConvertFrom-Json
+          if ([bool]$release.draft -or [bool]$release.prerelease) { throw 'The selected #689 base release must be published and stable.' }
+          $portableAssets = @($release.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Portable.zip' })
+          $checksumAssets = @($release.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Portable_SHA256.txt' })
+          if ($portableAssets.Count -ne 1 -or $checksumAssets.Count -ne 1) { throw 'The #689 base release must contain one portable ZIP and one checksum file.' }
+
+          $workRoot = Join-Path $env:RUNNER_TEMP ('cn-playhub-fifa-diff-' + [Guid]::NewGuid().ToString('N'))
+          $downloadRoot = Join-Path $workRoot 'download'
+          $baseBundleDir = Join-Path $workRoot 'base-bundle'
+          New-Item -ItemType Directory -Force -Path $downloadRoot, $baseBundleDir | Out-Null
+          "CN_PLAYHUB_FIFA_DIFF_WORK_ROOT=$workRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CN_PLAYHUB_FIFA_DIFF_BASE_TAG=$baseTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CN_PLAYHUB_FIFA_DIFF_BASE_ZIP=$downloadRoot\CN_PLAYHUB_Portable.zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CN_PLAYHUB_FIFA_DIFF_BASE_DIR=$baseBundleDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          gh release download $baseTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Portable.zip' --pattern 'CN_PLAYHUB_Portable_SHA256.txt' --dir $downloadRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the #689 base portable package and checksum.' }
+          $baseZip = Join-Path $downloadRoot 'CN_PLAYHUB_Portable.zip'
+          $checksumPath = Join-Path $downloadRoot 'CN_PLAYHUB_Portable_SHA256.txt'
+          if (-not (Test-Path -LiteralPath $baseZip -PathType Leaf) -or (Get-Item -LiteralPath $baseZip).Length -ne [int64]$portableAssets[0].size) { throw 'Downloaded #689 portable ZIP size does not match the published asset.' }
+          if (-not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) { throw 'The #689 portable checksum sidecar is missing.' }
+          $sidecar = Get-Content -LiteralPath $checksumPath -Raw
+          if ($sidecar -notmatch '(?i)\b([0-9a-f]{64})\b') { throw 'The #689 portable checksum sidecar is invalid.' }
+          $expectedZipHash = $Matches[1].ToLowerInvariant()
+          $actualZipHash = (Get-FileHash -LiteralPath $baseZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualZipHash -ne $expectedZipHash) { throw 'The #689 portable ZIP SHA256 does not match its sidecar.' }
+
+          Expand-Archive -LiteralPath $baseZip -DestinationPath $baseBundleDir -Force
+          $baseExe = Join-Path $baseBundleDir 'CN_PLAYHUB.exe'
+          $baseSupport = Join-Path $baseBundleDir '_internal\android_support'
+          $basePlatformTools = Join-Path $baseBundleDir '_internal\platform-tools'
+          foreach ($required in @($baseExe,(Join-Path $baseSupport 'private_game_receiver\classes.dex'),(Join-Path $basePlatformTools 'adb.exe'))) {
+            if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "The #689 base portable package is missing a required app file: $required" }
+          }
+          $baseExeHash = (Get-FileHash -LiteralPath $baseExe -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($baseExeHash -ne $expectedBaseExeHash) { throw "Installed CN PlayHub base mismatch. Expected #689 EXE $expectedBaseExeHash but downloaded $baseExeHash." }
+          Write-Host "VERIFIED INSTALLED BASE RELEASE: $baseTag" -ForegroundColor Green
+          Write-Host "BASE EXE SHA256: $baseExeHash"
+          Write-Host "BASE PORTABLE SHA256: $actualZipHash"
+          Write-Host 'No Android SDK, Gradle, receiver compilation, or installer tools are required for this differential build.'
+
+      - name: Reuse the verified base Android support and platform tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseSupport = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\android_support'
+          $basePlatformTools = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\platform-tools'
+          New-Item -ItemType Directory -Force -Path 'build' | Out-Null
+          if (Test-Path -LiteralPath 'platform-tools') { Remove-Item -LiteralPath 'platform-tools' -Recurse -Force }
+          Copy-Item -LiteralPath $baseSupport -Destination 'build\android_support' -Recurse -Force
+          Copy-Item -LiteralPath $basePlatformTools -Destination 'platform-tools' -Recurse -Force
+          $sourceDex = Join-Path $baseSupport 'private_game_receiver\classes.dex'
+          $stagedDex = 'build\android_support\private_game_receiver\classes.dex'
+          if ((Get-FileHash -LiteralPath $sourceDex -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $stagedDex -Algorithm SHA256).Hash) { throw 'Staged private receiver DEX changed from the verified #689 base.' }
+          $sourceAdb = Join-Path $basePlatformTools 'adb.exe'
+          $stagedAdb = 'platform-tools\adb.exe'
+          if ((Get-FileHash -LiteralPath $sourceAdb -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $stagedAdb -Algorithm SHA256).Hash) { throw 'Staged ADB executable changed from the verified #689 base.' }
+          Write-Host 'ANDROID SUPPORT AND PLATFORM-TOOLS REUSED BYTE-FOR-BYTE FROM #689' -ForegroundColor Green
+
+      - name: Embed current QML, images and game metadata into Qt resources
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repoRoot = (Get-Location).Path.TrimEnd('\')
+          $resourceFiles = @()
+          $resourceFiles += Get-Item -LiteralPath 'games.json'
+          $resourceFiles += Get-ChildItem -LiteralPath 'qml' -Recurse -File -Filter '*.qml' | Where-Object { $_.Name -ne 'main_login_test.qml' }
+          $resourceFiles += Get-ChildItem -LiteralPath 'assets' -Recurse -File
+          $qrcLines = [System.Collections.Generic.List[string]]::new()
+          $qrcLines.Add('<RCC>')
+          $qrcLines.Add('  <qresource prefix="/">')
+          foreach ($file in $resourceFiles) {
+            $relative = $file.FullName.Substring($repoRoot.Length).TrimStart('\', '/').Replace('\', '/')
+            $safeAlias = [System.Security.SecurityElement]::Escape($relative)
+            $safePath = [System.Security.SecurityElement]::Escape($file.FullName.Replace('\', '/'))
+            $qrcLines.Add(('    <file alias="{0}">{1}</file>' -f $safeAlias, $safePath))
+          }
+          $qrcLines.Add('  </qresource>')
+          $qrcLines.Add('</RCC>')
+          Set-Content -LiteralPath 'build\kafianet_resources.qrc' -Value $qrcLines -Encoding utf8
+          $rcc = (Get-Command 'pyside6-rcc' -ErrorAction Stop).Source
+          & $rcc 'build\kafianet_resources.qrc' -o 'build\ui_resources_rc.py'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath 'build\ui_resources_rc.py' -PathType Leaf)) { throw 'Failed to compile current QML/assets/games.json into Qt resources.' }
+          Write-Host ("Embedded Qt resource files: {0}" -f $resourceFiles.Count)
+
+      - name: Build only the CN PlayHub onedir application bundle
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m PyInstaller --clean --noconfirm build_full.spec
+          if ($LASTEXITCODE -ne 0) { throw 'Targeted PyInstaller app bundle build failed.' }
+          $bundleDir = Join-Path $PWD 'dist\CN_PLAYHUB'
+          $exe = Join-Path $bundleDir 'CN_PLAYHUB.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Targeted CN PlayHub executable was not produced.' }
+          if ((Get-Item -LiteralPath $exe).Length -lt 5000000) { throw 'Targeted CN PlayHub executable is unexpectedly small.' }
+          $supportDex = Join-Path $bundleDir '_internal\android_support\private_game_receiver\classes.dex'
+          $adb = Join-Path $bundleDir '_internal\platform-tools\adb.exe'
+          foreach ($required in @($supportDex,$adb)) { if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Targeted bundle omitted a reused support file: $required" } }
+          $baseDex = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\android_support\private_game_receiver\classes.dex'
+          $baseAdb = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\platform-tools\adb.exe'
+          if ((Get-FileHash -LiteralPath $supportDex -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $baseDex -Algorithm SHA256).Hash) { throw 'Targeted app build changed the bundled Android receiver DEX unexpectedly.' }
+          if ((Get-FileHash -LiteralPath $adb -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $baseAdb -Algorithm SHA256).Hash) { throw 'Targeted app build changed bundled ADB unexpectedly.' }
+          Write-Host "TARGET APP EXE SHA256: $((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
+          Write-Host 'TARGET APP BUNDLE: PASS' -ForegroundColor Green
+
+      - name: Create and audit the one-file differential update
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\scripts\create_cn_playhub_update.ps1 -BaseZip $env:CN_PLAYHUB_FIFA_DIFF_BASE_ZIP -CurrentBundleDir (Join-Path $PWD 'dist\CN_PLAYHUB') -ApplyScript (Join-Path $PWD 'scripts\apply_cn_playhub_update.ps1') -BaseTag $env:CN_PLAYHUB_FIFA_DIFF_BASE_TAG -TargetCommit $env:GITHUB_SHA -OutputZip (Join-Path $PWD 'CN_PLAYHUB_Update.zip') -ChecksumPath (Join-Path $PWD 'CN_PLAYHUB_Update_SHA256.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Differential update package creation failed.' }
+          $packageRoot = Join-Path $env:RUNNER_TEMP 'cn-playhub-fifa-update-package'
+          New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
+          Expand-Archive -LiteralPath 'CN_PLAYHUB_Update.zip' -DestinationPath $packageRoot -Force
+          $manifest = Get-Content -LiteralPath (Join-Path $packageRoot 'manifest.json') -Raw | ConvertFrom-Json
+          if ([int]$manifest.changed_file_count -ne 1 -or @($manifest.files).Count -ne 1) { throw "The FIFA app-only update must contain exactly one changed app file; found $($manifest.changed_file_count)." }
+          if ([string]$manifest.files[0].path -ne 'CN_PLAYHUB.exe') { throw "Unexpected differential payload path: $($manifest.files[0].path)" }
+          if ([string]$manifest.base_exe_sha256 -ne '744827ae559848a0bb26976467151d4be6b4b893f6e428c2476b61e0be3b2e23') { throw 'Differential update base executable hash does not match the current installed #689 app.' }
+          $targetExe = Join-Path $PWD 'dist\CN_PLAYHUB\CN_PLAYHUB.exe'
+          $targetHash = (Get-FileHash -LiteralPath $targetExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ([string]$manifest.target_exe_sha256 -ne $targetHash -or [string]$manifest.files[0].sha256 -ne $targetHash) { throw 'Differential manifest target EXE hash does not match the newly built executable.' }
+          Write-Host 'DIFFERENTIAL PAYLOAD FILES: CN_PLAYHUB.exe (1 file)' -ForegroundColor Green
+          Write-Host "BASE EXE SHA256: $($manifest.base_exe_sha256)"
+          Write-Host "TARGET EXE SHA256: $targetHash"
+
+      - name: Publish and verify the differential GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $shortSha = $env:GITHUB_SHA.Substring(0, 12)
+          $tag = "cn-playhub-fifa-app-update-$shortSha-$env:GITHUB_RUN_ID"
+          $title = "CN PlayHub - FIFA Private files/AndUnpr App-Only Update $shortSha"
+          $notes = @"
+          One-file differential CN PlayHub app update for the exact installed #689 base.
+          Payload: CN_PLAYHUB.exe only.
+          Base EXE SHA256: 744827ae559848a0bb26976467151d4be6b4b893f6e428c2476b61e0be3b2e23
+          Android support and Platform-Tools were reused byte-for-byte from the base package.
+          No Android SDK/Gradle build, Setup installer, or Portable ZIP was produced.
+          The update script checks the installed EXE hash, backs up the replaced executable, and preserves user data.
+          "@
+          gh release create $tag 'CN_PLAYHUB_Update.zip' 'CN_PLAYHUB_Update_SHA256.txt' --repo $env:GITHUB_REPOSITORY --title $title --notes $notes --prerelease --target $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Could not publish the FIFA app-only differential release.' }
+          $releaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify the published differential release.' }
+          $published = $releaseRaw | ConvertFrom-Json
+          if ([bool]$published.draft -or -not [bool]$published.prerelease) { throw 'The differential app update must be a published pre-release.' }
+          $expectedNames = @('CN_PLAYHUB_Update.zip', 'CN_PLAYHUB_Update_SHA256.txt')
+          $actualNames = @($published.assets | ForEach-Object { $_.name })
+          if ($actualNames.Count -ne 2) { throw "Unexpected differential release asset count: $($actualNames.Count)" }
+          foreach ($name in $expectedNames) { if ($actualNames -notcontains $name) { throw "Published release is missing: $name" } }
+          foreach ($localPath in @('CN_PLAYHUB_Update.zip', 'CN_PLAYHUB_Update_SHA256.txt')) {
+            $name = [IO.Path]::GetFileName($localPath)
+            $local = Get-Item -LiteralPath $localPath
+            $localDigest = 'sha256:' + (Get-FileHash -LiteralPath $localPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $remote = @($published.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1)
+            if ($remote.Count -ne 1 -or [int64]$remote[0].size -ne [int64]$local.Length -or [string]$remote[0].digest -ne $localDigest) { throw "Published differential release asset integrity failed: $name" }
+          }
+          Write-Host "FIFA APP-ONLY DIFFERENTIAL RELEASE: $($published.html_url)" -ForegroundColor Green
+          Write-Host 'FIFA APP-ONLY DIFFERENTIAL RELEASE: PASS' -ForegroundColor Green
+
+      - name: Remove temporary base bundle
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:CN_PLAYHUB_FIFA_DIFF_WORK_ROOT -and (Test-Path -LiteralPath $env:CN_PLAYHUB_FIFA_DIFF_WORK_ROOT)) {
+            Remove-Item -LiteralPath $env:CN_PLAYHUB_FIFA_DIFF_WORK_ROOT -Recurse -Force -ErrorAction SilentlyContinue
+          }
