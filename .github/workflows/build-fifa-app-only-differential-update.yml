@@ -121,9 +121,10 @@ jobs:
 
           Expand-Archive -LiteralPath $baseZip -DestinationPath $baseBundleDir -Force
           $baseExe = Join-Path $baseBundleDir 'CN_PLAYHUB.exe'
+          $baseRuntimeLibrary = Join-Path $baseBundleDir '_internal\base_library.zip'
           $baseSupport = Join-Path $baseBundleDir '_internal\android_support'
           $basePlatformTools = Join-Path $baseBundleDir '_internal\platform-tools'
-          foreach ($required in @($baseExe,(Join-Path $baseSupport 'private_game_receiver\classes.dex'),(Join-Path $basePlatformTools 'adb.exe'))) {
+          foreach ($required in @($baseExe,$baseRuntimeLibrary,(Join-Path $baseSupport 'private_game_receiver\classes.dex'),(Join-Path $basePlatformTools 'adb.exe'))) {
             if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "The #689 base portable package is missing a required app file: $required" }
           }
           $baseExeHash = (Get-FileHash -LiteralPath $baseExe -Algorithm SHA256).Hash.ToUpperInvariant()
@@ -191,9 +192,10 @@ jobs:
           $exe = Join-Path $bundleDir 'CN_PLAYHUB.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Targeted CN PlayHub executable was not produced.' }
           if ((Get-Item -LiteralPath $exe).Length -lt 5000000) { throw 'Targeted CN PlayHub executable is unexpectedly small.' }
+          $runtimeLibrary = Join-Path $bundleDir '_internal\base_library.zip'
           $supportDex = Join-Path $bundleDir '_internal\android_support\private_game_receiver\classes.dex'
           $adb = Join-Path $bundleDir '_internal\platform-tools\adb.exe'
-          foreach ($required in @($supportDex,$adb)) { if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Targeted bundle omitted a reused support file: $required" } }
+          foreach ($required in @($runtimeLibrary,$supportDex,$adb)) { if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Targeted bundle omitted a reused support file: $required" } }
           $baseDex = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\android_support\private_game_receiver\classes.dex'
           $baseAdb = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\platform-tools\adb.exe'
           if ((Get-FileHash -LiteralPath $supportDex -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $baseDex -Algorithm SHA256).Hash) { throw 'Targeted app build changed the bundled Android receiver DEX unexpectedly.' }
@@ -201,7 +203,7 @@ jobs:
           Write-Host "TARGET APP EXE SHA256: $((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
           Write-Host 'TARGET APP BUNDLE: PASS' -ForegroundColor Green
 
-      - name: Create and audit the one-file differential update
+      - name: Create and audit the app plus Python runtime differential update
         shell: pwsh
         env:
           PYTHONUTF8: '1'
@@ -213,15 +215,24 @@ jobs:
           New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
           Expand-Archive -LiteralPath 'CN_PLAYHUB_Update.zip' -DestinationPath $packageRoot -Force
           $manifest = Get-Content -LiteralPath (Join-Path $packageRoot 'manifest.json') -Raw | ConvertFrom-Json
-          if ([int]$manifest.changed_file_count -ne 1 -or @($manifest.files).Count -ne 1) { throw "The FIFA app-only update must contain exactly one changed app file; found $($manifest.changed_file_count)." }
-          if ([string]$manifest.files[0].path -ne 'CN_PLAYHUB.exe') { throw "Unexpected differential payload path: $($manifest.files[0].path)" }
+          $expectedPayloadPaths = @('CN_PLAYHUB.exe', '_internal/base_library.zip')
+          if ([int]$manifest.changed_file_count -ne 2 -or @($manifest.files).Count -ne 2) { throw "The FIFA app-only update must contain exactly the executable and its paired Python runtime library; found $($manifest.changed_file_count) files." }
+          $actualPayloadPaths = @($manifest.files | ForEach-Object { [string]$_.path })
+          foreach ($expectedPath in $expectedPayloadPaths) { if ($actualPayloadPaths -notcontains $expectedPath) { throw "Required app/runtime payload file is missing: $expectedPath" } }
+          foreach ($actualPath in $actualPayloadPaths) { if ($expectedPayloadPaths -notcontains $actualPath) { throw "Unexpected non-app payload file: $actualPath" } }
           if ([string]$manifest.base_exe_sha256 -ne '744827ae559848a0bb26976467151d4be6b4b893f6e428c2476b61e0be3b2e23') { throw 'Differential update base executable hash does not match the current installed #689 app.' }
           $targetExe = Join-Path $PWD 'dist\CN_PLAYHUB\CN_PLAYHUB.exe'
           $targetHash = (Get-FileHash -LiteralPath $targetExe -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ([string]$manifest.target_exe_sha256 -ne $targetHash -or [string]$manifest.files[0].sha256 -ne $targetHash) { throw 'Differential manifest target EXE hash does not match the newly built executable.' }
-          Write-Host 'DIFFERENTIAL PAYLOAD FILES: CN_PLAYHUB.exe (1 file)' -ForegroundColor Green
+          $exeRecord = @($manifest.files | Where-Object { [string]$_.path -eq 'CN_PLAYHUB.exe' })
+          if ($exeRecord.Count -ne 1 -or [string]$manifest.target_exe_sha256 -ne $targetHash -or [string]$exeRecord[0].sha256 -ne $targetHash) { throw 'Differential manifest target EXE hash does not match the newly built executable.' }
+          $targetRuntime = Join-Path $PWD 'dist\CN_PLAYHUB\_internal\base_library.zip'
+          $runtimeHash = (Get-FileHash -LiteralPath $targetRuntime -Algorithm SHA256).Hash.ToLowerInvariant()
+          $runtimeRecord = @($manifest.files | Where-Object { [string]$_.path -eq '_internal/base_library.zip' })
+          if ($runtimeRecord.Count -ne 1 -or [string]$runtimeRecord[0].sha256 -ne $runtimeHash) { throw 'Differential manifest Python runtime library hash does not match the newly built runtime.' }
+          Write-Host 'DIFFERENTIAL APP/RUNTIME PAYLOAD: CN_PLAYHUB.exe + _internal/base_library.zip (2 files)' -ForegroundColor Green
           Write-Host "BASE EXE SHA256: $($manifest.base_exe_sha256)"
           Write-Host "TARGET EXE SHA256: $targetHash"
+          Write-Host "TARGET PYTHON RUNTIME SHA256: $runtimeHash"
 
       - name: Publish and verify the differential GitHub release
         shell: pwsh
@@ -231,10 +242,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $shortSha = $env:GITHUB_SHA.Substring(0, 12)
           $tag = "cn-playhub-fifa-app-update-$shortSha-$env:GITHUB_RUN_ID"
-          $title = "CN PlayHub - FIFA Private files/AndUnpr App-Only Update $shortSha"
+          $title = "CN PlayHub - FIFA Private files/AndUnpr App/Runtime-Only Update $shortSha"
           $notes = @"
-          One-file differential CN PlayHub app update for the exact installed #689 base.
-          Payload: CN_PLAYHUB.exe only.
+          Two-file app/runtime differential CN PlayHub update for the exact installed #689 base.
+          Payload: CN_PLAYHUB.exe and _internal/base_library.zip (the Python runtime library paired with the newly built executable).
+          pip-generated .dist-info/RECORD and .dist-info/REQUESTED bookkeeping files are intentionally excluded.
           Base EXE SHA256: 744827ae559848a0bb26976467151d4be6b4b893f6e428c2476b61e0be3b2e23
           Android support and Platform-Tools were reused byte-for-byte from the base package.
           No Android SDK/Gradle build, Setup installer, or Portable ZIP was produced.
