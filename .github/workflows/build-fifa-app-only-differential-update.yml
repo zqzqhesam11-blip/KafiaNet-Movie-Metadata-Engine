@@ -192,7 +192,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $reconstructedBaseZip -PathType Leaf)) { throw 'Could not package the reconstructed installed #7 base bundle.' }
           $archive = [System.IO.Compression.ZipFile]::OpenRead($reconstructedBaseZip)
           try {
-            $archiveNames = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\\', '/') })
+            $archiveNames = @($archive.Entries | ForEach-Object { $_.FullName })
             foreach ($requiredEntry in @('CN_PLAYHUB.exe', '_internal/base_library.zip', '_internal/android_support/private_game_receiver/classes.dex', '_internal/platform-tools/adb.exe')) {
               if ($archiveNames -notcontains $requiredEntry) { throw "Reconstructed #7 ZIP is missing required root entry: $requiredEntry" }
             }
