@@ -1,4 +1,4 @@
-"""FIFA FC 27 patcher with the original shared AndUnpr destination and #578 batch transport."""
+"""FIFA FC 27 patcher using app-private files/AndUnpr and the #578 batch transport."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -57,10 +57,8 @@ FIFA_FC27_TEST_CERT_URL = (
     "target/product/security/testkey.x509.pem?format=TEXT"
 )
 
-FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"
-FIFA_FC27_FINAL_DATA = FIFA_FC27_FINAL_ROOT + "/data"
-FIFA_FC27_FINAL_OBB = FIFA_FC27_FINAL_ROOT + "/obb"
-FIFA_FC27_RECEIVER_ROOT = "shared:AndUnpr"
+FIFA_FC27_PRIVATE_ROOT = "AndUnpr"
+FIFA_FC27_RECEIVER_ROOT = FIFA_FC27_PRIVATE_ROOT
 
 _APK_PACKAGE_RE = re.compile(
     r"package:\s+name='([^']+)'\s+versionCode='(\d+)'(?:\s+versionName='([^']*)')?",
@@ -463,10 +461,150 @@ def _rewrite_fifa_fc27_nomedia_guard(path: Path, *, apply: bool) -> bool:
 
 
 
+
+_FIFA_FC27_PRIVATE_FUNCTION_BRANCH = (
+    'const-string v0, "AndUnpr"',
+    "sget-object v1, Lcom/fastman92/main_activity_launcher/Settings;->AndroidDirectory:Ljava/lang/String;",
+    "invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
+    "move-result v0",
+    "if-eqz v0, :cond_cnph_external_root",
+    "sget-object v0, Lcom/fastman92/main_activity_launcher/SettingsLoader;->context:Landroid/content/Context;",
+    "if-eqz v0, :cond_cnph_private_context_missing",
+    "invoke-virtual {v0}, Landroid/content/Context;->getApplicationContext()Landroid/content/Context;",
+    "move-result-object v0",
+    "if-eqz v0, :cond_cnph_private_context_missing",
+    "invoke-virtual {v0}, Landroid/content/Context;->getFilesDir()Ljava/io/File;",
+    "move-result-object v0",
+    "if-eqz v0, :cond_cnph_private_context_missing",
+    "new-instance v1, Ljava/io/File;",
+    'const-string v2, "AndUnpr"',
+    "invoke-direct {v1, v0, v2}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V",
+    "invoke-virtual {v1}, Ljava/io/File;->mkdirs()Z",
+    "invoke-virtual {v1}, Ljava/io/File;->getAbsolutePath()Ljava/lang/String;",
+    "move-result-object v0",
+    "return-object v0",
+    ":cond_cnph_private_context_missing",
+    "const/4 v0, 0x0",
+    "return-object v0",
+    ":cond_cnph_external_root",
+)
+
+_FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH = (
+    "sget-object v0, Lcom/fastman92/main_activity_launcher/Settings;->AndroidDirectory:Ljava/lang/String;",
+    'const-string v1, "AndUnpr"',
+    "invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
+    "move-result v0",
+    "if-eqz v0, :cond_cnph_external_storage",
+    "sget-object v0, Lcom/fastman92/main_activity_launcher/SettingsLoader;->context:Landroid/content/Context;",
+    "if-eqz v0, :cond_cnph_private_context_missing",
+    "invoke-virtual {v0}, Landroid/content/Context;->getApplicationContext()Landroid/content/Context;",
+    "move-result-object v0",
+    "if-eqz v0, :cond_cnph_private_context_missing",
+    "invoke-virtual {v0}, Landroid/content/Context;->getFilesDir()Ljava/io/File;",
+    "move-result-object v0",
+    "return-object v0",
+    ":cond_cnph_private_context_missing",
+    "const/4 v0, 0x0",
+    "return-object v0",
+    ":cond_cnph_external_storage",
+)
+
+
+def _rewrite_fifa_private_root_method(
+    path: Path,
+    signature: str,
+    expected_locals: str,
+    branch: tuple[str, ...],
+    *,
+    apply: bool,
+) -> bool:
+    """Redirect only Fastman92's AndUnpr lookup; do not override Context.getFilesDir()."""
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    block, start, end = _extract_fifa_smali_method(text, signature)
+    if not any(line.strip() == expected_locals for line in block.splitlines()):
+        raise ValueError("FIFA private-root method register layout changed: " + signature)
+
+    instructions = _fifa_smali_instructions(block)
+    if tuple(instructions[:len(branch)]) == branch:
+        return True
+    if any(
+        marker in block
+        for marker in (
+            ":cond_cnph_external_root",
+            ":cond_cnph_external_storage",
+            ":cond_cnph_private_context_missing",
+        )
+    ):
+        raise ValueError("FIFA private-root branch is partial or misplaced: " + signature)
+    if not apply:
+        return False
+
+    method_lines = lines[start:end + 1]
+    line_index = next(
+        (index for index, line in enumerate(method_lines) if line.strip().startswith(".line ")),
+        None,
+    )
+    if line_index is None:
+        raise ValueError("FIFA private-root method has no source-line anchor: " + signature)
+    anchor = method_lines[line_index]
+    indent = anchor[:len(anchor) - len(anchor.lstrip())]
+    newline = "\r\n" if "\r\n" in text else "\n"
+    method_lines[line_index:line_index] = [
+        indent + instruction + newline for instruction in branch
+    ]
+    lines[start:end + 1] = method_lines
+    path.write_text("".join(lines), encoding="utf-8")
+    return True
+
+
+def _patch_fifa_fc27_private_root_redirects(decoded_dir: Path) -> None:
+    functions = _find_fifa_smali_file(decoded_dir, "Functions.smali")
+    environment = _find_fifa_smali_file(decoded_dir, "Environment.smali")
+    _rewrite_fifa_private_root_method(
+        functions,
+        ".method public static getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
+        ".locals 4",
+        _FIFA_FC27_PRIVATE_FUNCTION_BRANCH,
+        apply=True,
+    )
+    _rewrite_fifa_private_root_method(
+        environment,
+        ".method public static getExternalStorageDirectory()Ljava/io/File;",
+        ".locals 2",
+        _FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH,
+        apply=True,
+    )
+
+
+def _fifa_fc27_private_root_redirects_are_patched(decoded_dir: Path) -> bool:
+    try:
+        functions = _find_fifa_smali_file(decoded_dir, "Functions.smali")
+        environment = _find_fifa_smali_file(decoded_dir, "Environment.smali")
+        function_block, _, _ = _extract_fifa_smali_method(
+            functions.read_text(encoding="utf-8"),
+            ".method public static getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
+        )
+        environment_block, _, _ = _extract_fifa_smali_method(
+            environment.read_text(encoding="utf-8"),
+            ".method public static getExternalStorageDirectory()Ljava/io/File;",
+        )
+        return (
+            tuple(_fifa_smali_instructions(function_block)[:len(_FIFA_FC27_PRIVATE_FUNCTION_BRANCH)])
+            == _FIFA_FC27_PRIVATE_FUNCTION_BRANCH
+            and tuple(_fifa_smali_instructions(environment_block)[:len(_FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH)])
+            == _FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH
+        )
+    except (OSError, ValueError):
+        return False
+
+
 def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
     """Reject private filesDir overrides; preserve the game's original shared root."""
     altered = _find_fifa_smali_file(decoded_dir, "AlteredContext.smali")
     settings = _find_fifa_smali_file(decoded_dir, "SettingsLoader.smali")
+    functions = _find_fifa_smali_file(decoded_dir, "Functions.smali")
+    environment = _find_fifa_smali_file(decoded_dir, "Environment.smali")
     storage = _find_fifa_ea_smali_file(decoded_dir, "EAMIO", "StorageDirectory.smali")
     eaio = _find_fifa_ea_smali_file(decoded_dir, "EAIO", "EAIO.smali")
     rwfilesystem = _find_fifa_ea_smali_file(decoded_dir, "rwfilesystem", "rwfilesystem.smali")
@@ -518,6 +656,75 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
     ) != 1:
         raise ValueError("Fastman92 AndUnpr lookup is not the original shared-root path.")
 
+
+    functions_text = functions.read_text(encoding="utf-8")
+    functions_block, _, _ = _extract_fifa_smali_method(
+        functions_text,
+        ".method public static getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
+    )
+    function_instructions = _fifa_smali_instructions(functions_block)
+    function_branch_present = (
+        tuple(function_instructions[:len(_FIFA_FC27_PRIVATE_FUNCTION_BRANCH)])
+        == _FIFA_FC27_PRIVATE_FUNCTION_BRANCH
+    )
+    if not function_branch_present and any(
+        marker in functions_block
+        for marker in (
+            ":cond_cnph_external_root",
+            ":cond_cnph_external_storage",
+            ":cond_cnph_private_context_missing",
+        )
+    ):
+        raise ValueError("Fastman92 private-root redirect is partial or misplaced.")
+    function_fallback = (
+        function_instructions[len(_FIFA_FC27_PRIVATE_FUNCTION_BRANCH):]
+        if function_branch_present else function_instructions
+    )
+    if (
+        "sget-object v0, Lcom/fastman92/main_activity_launcher/Functions;->getPathToSDcardFromAndroidDir_pattern:Ljava/util/regex/Pattern;"
+        not in function_fallback
+        or "sget-object v3, Lcom/fastman92/main_activity_launcher/Settings;->AndroidDirectory:Ljava/lang/String;"
+        not in function_fallback
+    ):
+        raise ValueError("Fastman92's original non-private storage fallback changed.")
+
+    environment_text = environment.read_text(encoding="utf-8")
+    environment_block, _, _ = _extract_fifa_smali_method(
+        environment_text,
+        ".method public static getExternalStorageDirectory()Ljava/io/File;",
+    )
+    environment_instructions = _fifa_smali_instructions(environment_block)
+    environment_branch_present = (
+        tuple(environment_instructions[:len(_FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH)])
+        == _FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH
+    )
+    if not environment_branch_present and any(
+        marker in environment_block
+        for marker in (
+            ":cond_cnph_external_root",
+            ":cond_cnph_external_storage",
+            ":cond_cnph_private_context_missing",
+        )
+    ):
+        raise ValueError("Fastman92 external-root redirect is partial or misplaced.")
+    environment_fallback = (
+        environment_instructions[len(_FIFA_FC27_PRIVATE_ENVIRONMENT_BRANCH):]
+        if environment_branch_present else environment_instructions
+    )
+    expected_external_fallback = [
+        "sget-object v0, Lcom/fastman92/main_activity_launcher/Settings;->ExternalStorageDirectory:Ljava/lang/String;",
+        "if-eqz v0, :cond_0",
+        "new-instance v0, Ljava/io/File;",
+        "sget-object v1, Lcom/fastman92/main_activity_launcher/Settings;->ExternalStorageDirectory:Ljava/lang/String;",
+        "invoke-direct {v0, v1}, Ljava/io/File;-><init>(Ljava/lang/String;)",
+        "return-object v0",
+        ":cond_0",
+        "const/4 v0, 0x0",
+        "return-object v0",
+    ]
+    if environment_fallback != expected_external_fallback:
+        raise ValueError("Fastman92's original non-private external-storage fallback changed.")
+
     storage_text = storage.read_text(encoding="utf-8")
     if "GetPrivateStorageDirectory" in storage_text:
         raise ValueError("Unexpected EA private-root helper remains in StorageDirectory.")
@@ -553,6 +760,7 @@ def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
         return (
             _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=False)
             and _verify_fifa_fc27_original_roots(decoded_dir)
+            and _fifa_fc27_private_root_redirects_are_patched(decoded_dir)
         )
     except (OSError, ValueError):
         return False
@@ -561,10 +769,11 @@ def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
 def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
     settings_loader = _find_fifa_smali_file(decoded_dir, "SettingsLoader.smali")
     _verify_fifa_fc27_original_roots(decoded_dir)
+    _patch_fifa_fc27_private_root_redirects(decoded_dir)
     _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=True)
     if not _fifa_fc27_smali_is_patched(decoded_dir):
         raise ValueError(
-            "FIFA .nomedia guard verification failed or an original shared-storage path changed."
+            "FIFA private-root or .nomedia verification failed; original app-private contexts must remain unchanged."
         )
 
 
@@ -588,8 +797,6 @@ def _patch_fifa_fc27_receiver_manifest(decoded_dir: Path) -> None:
         "android.permission.WAKE_LOCK",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
     )
     present_permissions = {
         node.get(android_name, "") for node in manifest.findall("uses-permission")
@@ -600,7 +807,7 @@ def _patch_fifa_fc27_receiver_manifest(decoded_dir: Path) -> None:
             node.set(android_name, permission)
             manifest.insert(0, node)
 
-    application.set("{" + android_ns + "}requestLegacyExternalStorage", "true")
+    application.attrib.pop("{" + android_ns + "}requestLegacyExternalStorage", None)
     receiver_meta = next(
         (
             node for node in application.findall("meta-data")
@@ -670,7 +877,7 @@ def _fifa_fc27_receiver_manifest_is_patched(decoded_dir: Path) -> bool:
         return (
             "com.kafianet.privategame.PrivateGameControlActivity" in activities
             and "com.kafianet.privategame.PrivateGameReceiverService" in services
-            and "android.permission.WRITE_EXTERNAL_STORAGE" in permissions
+            and app.get(android_ns + "requestLegacyExternalStorage") is None
         )
     except (OSError, ET.ParseError, ValueError):
         return False
@@ -708,27 +915,29 @@ def _next_fifa_receiver_dex_name(existing_names: set[str]) -> str:
     raise ValueError("لا توجد خانة DEX متاحة لإضافة مستقبل نقل FIFA.")
 
 
-def _apk_has_fifa_receiver_dex(archive: zipfile.ZipFile) -> bool:
+def _apk_has_fifa_receiver_dex(archive: zipfile.ZipFile, expected_dex: bytes) -> bool:
+    """Accept only an APK containing exactly the currently shipped receiver DEX bytes."""
+    matches = 0
     for name in archive.namelist():
         if not re.fullmatch(r"classes(?:[3-9]|[1-9][0-9]+)\.dex", name):
             continue
-        payload = archive.read(name)
-        if b"PrivateGameReceiverService" in payload and b"PrivateGameControlActivity" in payload:
-            return True
-    return False
+        if archive.read(name) == expected_dex:
+            matches += 1
+    return matches == 1
 
 
 def _is_dex_root_patched(
     apk_path: Path,
     tools: FifaFc27SdkTools,
 ) -> bool:
-    """Verify only the AndUnpr .nomedia guard and unchanged original shared roots in the APK."""
+    """Verify private files/AndUnpr routing, the .nomedia bypass, and an exact receiver DEX."""
     try:
+        _receiver_dex_path, expected_receiver_dex = _find_fifa_fc27_receiver_dex()
         with zipfile.ZipFile(apk_path, "r") as archive:
             names = set(archive.namelist())
             if "classes.dex" not in names or "classes2.dex" not in names:
                 return False
-            if not _apk_has_fifa_receiver_dex(archive):
+            if not _apk_has_fifa_receiver_dex(archive, expected_receiver_dex):
                 return False
         with tempfile.TemporaryDirectory(
             prefix="cnplayhub_fc27_verify_"
@@ -1301,8 +1510,8 @@ def _read_fifa_device_profile(
         free_bytes = 0
         required_bytes = 0
     else:
-        storage_df = _shell_text(adb, "df", "-k", "/storage/emulated/0")
-        free_bytes = parse_df_available_bytes(storage_df, "/storage/emulated")
+        storage_df = _shell_text(adb, "df", "-k", "/data")
+        free_bytes = parse_df_available_bytes(storage_df, "/data")
         required_bytes = sources.total_bytes + int(apk_path.stat().st_size) + FIFA_FC27_REQUIRED_FREE_MARGIN
     return classify_fifa_fc27_device(
         serial=adb.device,
@@ -1449,27 +1658,30 @@ def _ensure_fifa_apk_installed(
 
 
 
-def _stream_fifa_fc27_to_andunpr(
+def _stream_fifa_fc27_to_private_storage(
     adb: _SafeGtaIvAdb,
     engine: Any,
     sources: FifaFc27Sources,
 ) -> None:
     engine.progressChanged.emit(3, "--", "--")
-    engine.statusChanged.emit("FIFA إلى AndUnpr")
+    engine.statusChanged.emit("FIFA إلى التخزين الخاص files/AndUnpr")
     transfer = PrivateGameTransferSession(
         engine=engine,
         adb=adb,
         device=str(adb.device),
         package_id=FIFA_FC27_PACKAGE,
-        private_root="AndUnpr",
-        shared_root=FIFA_FC27_FINAL_ROOT,
+        private_root=FIFA_FC27_PRIVATE_ROOT,
     )
     try:
         health = transfer.start()
         actual_root = str(health.get("root") or "").replace("\\", "/")
-        if actual_root != FIFA_FC27_FINAL_ROOT:
+        expected_roots = {
+            "/data/user/0/" + FIFA_FC27_PACKAGE + "/files/" + FIFA_FC27_PRIVATE_ROOT,
+            "/data/data/" + FIFA_FC27_PACKAGE + "/files/" + FIFA_FC27_PRIVATE_ROOT,
+        }
+        if actual_root not in expected_roots:
             raise PrivateGameTransferError(
-                "مستقبل FIFA أكد وجهة غير صحيحة: " + actual_root
+                "مستقبل FIFA أكد مسارًا غير محمي أو غير مطابق: " + actual_root
             )
 
         last_progress_at = 0.0
@@ -1509,32 +1721,13 @@ def _stream_fifa_fc27_to_andunpr(
                 f"دفعة FIFA لم تتضمن جميع الملفات المطلوبة: {uploaded_files}/{planned_files}."
             )
         engine.progressChanged.emit(100, "--", "--")
-        engine.statusChanged.emit("اكتمل نقل FIFA إلى " + FIFA_FC27_FINAL_ROOT)
+        engine.statusChanged.emit(
+            "اكتمل نقل FIFA مباشرة إلى files/" + FIFA_FC27_PRIVATE_ROOT
+        )
     except PrivateGameInsufficientStorageError as exc:
-        raise RuntimeError("مساحة AndUnpr غير كافية لاستقبال ملفات FIFA: " + str(exc)) from exc
+        raise RuntimeError("مساحة التخزين الخاص غير كافية لاستقبال ملفات FIFA: " + str(exc)) from exc
     finally:
         transfer.close()
-
-
-def _grant_fifa_andunpr_permissions(adb: _SafeGtaIvAdb) -> None:
-    permissions = (
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
-    )
-    for permission in permissions:
-        result = adb.run(
-            ["shell", "pm", "grant", FIFA_FC27_PACKAGE, permission],
-            timeout=30,
-        )
-        _require_ok(result, "تعذر منح صلاحية الوصول إلى AndUnpr: " + permission)
-
-    status = adb.run(["shell", "dumpsys", "package", FIFA_FC27_PACKAGE], timeout=30)
-    output = _result_text(status)
-    if status.returncode != 0:
-        raise RuntimeError("تعذر التحقق من صلاحيات تخزين FIFA.")
-    for permission in permissions:
-        if not re.search(re.escape(permission) + r":\s*granted=true", output, re.IGNORECASE):
-            raise RuntimeError("صلاحية FIFA غير مفعّلة للوصول إلى AndUnpr: " + permission)
 
 
 def run_fifa_fc27_private_install(
@@ -1580,7 +1773,6 @@ def run_fifa_fc27_private_install(
             raise RuntimeError("تم إلغاء تثبيت FIFA قبل تحديث APK.")
 
         _ensure_fifa_apk_installed(adb, engine, patched_apk, tools)
-        _grant_fifa_andunpr_permissions(adb)
         _require_ok(
             adb.run(["shell", "am", "force-stop", FIFA_FC27_PACKAGE], timeout=30),
             "تعذر إيقاف FIFA قبل استعادة ملفات DATA وOBB",
@@ -1588,22 +1780,14 @@ def run_fifa_fc27_private_install(
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء FIFA بعد تحديث APK وقبل نقل الملفات.")
 
-        _require_ok(
-            adb.run(
-                ["shell", "mkdir", "-p", FIFA_FC27_FINAL_DATA, FIFA_FC27_FINAL_OBB],
-                timeout=30,
-            ),
-            "تعذر تجهيز مجلد AndUnpr النهائي",
-        )
-
-        _stream_fifa_fc27_to_andunpr(adb, engine, current_sources)
+        _stream_fifa_fc27_to_private_storage(adb, engine, current_sources)
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تدفق FIFA إلى AndUnpr.")
 
         success = True
         message = (
             "اكتمل إرسال FIFA عبر دفعة واحدة مباشرة إلى "
-            + FIFA_FC27_FINAL_ROOT
+            + FIFA_FC27_PRIVATE_ROOT
             + "؛ دون مجلد استقبال مؤقت أو Sync أو نقل منفصل لكل ملف."
         )
         engine.progressChanged.emit(100, "--", "--")

@@ -1,0 +1,68 @@
+name: Validate FIFA private AndUnpr storage
+
+on:
+  push:
+    branches:
+      - feature/ui-requested-updates-20261221
+    paths:
+      - 'engine/fifa_fc27_auto_install.py'
+      - 'validation/fifa_fc27_auto_install_simulation.py'
+      - 'validation/private_game_transfer_simulation.py'
+      - '.github/workflows/validate-fifa-private-storage.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: FIFA private-storage and #578 batch regressions
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install application test dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt 'PySide6==6.11.2'
+          if ($LASTEXITCODE -ne 0) { throw 'FIFA regression test dependencies could not be installed.' }
+          python -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'FIFA regression test environment has broken dependencies.' }
+
+      - name: Compile Python sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m compileall -q engine validation
+          if ($LASTEXITCODE -ne 0) { throw 'Python source compilation failed.' }
+
+      - name: Validate FIFA APK paths, permissions and stale receiver detection
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python validation\fifa_fc27_auto_install_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'FIFA private-storage simulation failed.' }
+
+      - name: Validate direct one-batch transport remains unchanged
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python validation\private_game_transfer_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw '#578 private batch transport simulation failed.' }
