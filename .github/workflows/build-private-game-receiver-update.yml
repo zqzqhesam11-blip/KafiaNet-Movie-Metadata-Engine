@@ -55,6 +55,18 @@ jobs:
               throw "Differential updater is missing required file-only update handling: $requiredText"
             }
           }
+          $selectionStart = $updaterSource.IndexOf('# An unchanged executable does not mean a file-only update is already installed.')
+          $selectionEnd = $updaterSource.IndexOf('if ($filesToApply.Count -eq 0)', $selectionStart)
+          if ($selectionStart -lt 0 -or $selectionEnd -le $selectionStart) {
+            throw 'Differential updater is missing the manifest-file comparison block.'
+          }
+          $selectionBlock = $updaterSource.Substring($selectionStart, $selectionEnd - $selectionStart)
+          if (-not $selectionBlock.Contains('foreach ($item in $validatedFiles)')) {
+            throw 'Differential updater must compare every validated manifest payload file.'
+          }
+          if ($selectionBlock.Contains('foreach ($item in $filesToApply)')) {
+            throw 'Differential updater must not iterate the initially empty filesToApply list.'
+          }
           if ($updaterSource.Contains('if ($currentExeHash -eq $targetExeHash)')) {
             throw 'Differential updater still exits early when only the EXE matches the target hash.'
           }
