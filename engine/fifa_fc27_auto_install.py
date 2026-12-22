@@ -986,7 +986,7 @@ def _fifa_fc27_receiver_manifest_is_patched(decoded_dir: Path) -> bool:
             and "android.permission.READ_EXTERNAL_STORAGE" in permissions
             and "android.permission.WRITE_EXTERNAL_STORAGE" in permissions
         )
-    except (OSError, ET.ParseError, ValueError):    except (OSError, ET.ParseError, ValueError):
+    except (OSError, ET.ParseError, ValueError):
         return False
 
 
