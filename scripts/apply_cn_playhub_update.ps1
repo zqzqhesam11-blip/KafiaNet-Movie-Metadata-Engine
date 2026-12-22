@@ -267,7 +267,7 @@ try {
     # An unchanged executable does not mean a file-only update is already installed.
     # Compare every manifest payload file and apply only files that are actually outdated.
     $filesToApply = [System.Collections.Generic.List[object]]::new()
-    foreach ($item in $filesToApply) {
+    foreach ($item in $validatedFiles) {
         if (-not (Test-Path -LiteralPath $item.DestinationPath -PathType Leaf)) {
             [void]$filesToApply.Add($item)
             continue
