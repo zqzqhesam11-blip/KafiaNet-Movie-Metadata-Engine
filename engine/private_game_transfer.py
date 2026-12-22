@@ -72,19 +72,37 @@ class PrivateGameTransferSession:
             raise PrivateGameTransferError("تم إلغاء نقل الملفات إلى التخزين الخاص.")
 
     def _control_activity(self, command: str) -> None:
+        # This is a transparent, no-UI trampoline whose onCreate() starts the
+        # foreground receiver service and immediately calls finish().  Do not
+        # use am start -W here: -W waits for the activity window to be drawn,
+        # which never happens for Theme.Translucent.NoTitleBar and reports a
+        # false "Status: timeout" even when Android accepted the launch.
         args = [
-            "shell", "am", "start", "-W", "-n",
+            "shell", "am", "start", "-n",
             self.package_id + "/" + PRIVATE_GAME_RECEIVER_ACTIVITY,
             "--es", "command", command,
         ]
         if command == "start":
             args.extend(["--es", "token", self.token])
-        result = self.adb.run_long(args, timeout=90)
+        result = self.adb.run_long(args, timeout=30)
         output = _result_text(result)
-        if result.returncode != 0 or "Status: ok" not in output:
+        launch_error = re.search(
+            r"(?im)^\\s*(?:Error:|Error type \\d+|Exception|"
+            r"Activity class .* does not exist|Permission Denial|SecurityException)\\b",
+            output,
+        )
+        launch_acknowledged = re.search(
+            r"(?im)^\\s*Starting:\\s+Intent\\b",
+            output,
+        )
+        if result.returncode != 0 or launch_error or not launch_acknowledged:
+            detail = output or (
+                f"adb shell am start returned exit code {result.returncode} "
+                "without Android acknowledging the activity launch."
+            )
             raise PrivateGameTransferError(
-                "تعذر تشغيل مستقبل النقل المدمج في "
-                + self.package_id + ": " + (output or "Android لم يؤكد فتح مكوّن الاستقبال.")
+                "تعذر إرسال أمر تشغيل مستقبل النقل المدمج في "
+                + self.package_id + ": " + detail
             )
         self.control_started = command == "start"
 
@@ -175,7 +193,10 @@ class PrivateGameTransferSession:
 
     def _wait_for_health(self) -> dict[str, Any]:
         last_error: Exception | None = None
-        for _ in range(30):
+        # The activity is only a trampoline; readiness belongs to the service.
+        # Give Android time to create the app process and bind the loopback port
+        # instead of treating activity-window timing as receiver readiness.
+        for _ in range(60):
             self._check_cancelled()
             try:
                 result = self._health()
@@ -185,7 +206,7 @@ class PrivateGameTransferSession:
                 last_error = exc
                 time.sleep(0.5)
         raise PrivateGameTransferError(
-            "لم يصبح مستقبل اللعبة جاهزًا على منفذ ADB Forward: "
+            "لم يصبح مستقبل اللعبة جاهزًا على منفذ ADB Forward خلال 30 ثانية: "
             + str(last_error or "timeout")
         )
 
