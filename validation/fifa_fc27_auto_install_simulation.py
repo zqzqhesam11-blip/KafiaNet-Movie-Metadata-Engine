@@ -26,6 +26,8 @@ from engine.fifa_fc27_auto_install import (
     _patch_fifa_fc27_smali,
     _fifa_fc27_receiver_manifest_is_patched,
     _patch_fifa_fc27_receiver_manifest,
+    _verify_fifa_fc27_smali_patch,
+    _verify_fifa_fc27_receiver_manifest,
     classify_fifa_fc27_device,
     resolve_fifa_fc27_sources,
 )
@@ -680,6 +682,32 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 free_bytes=3 * 1024**3,
                 required_bytes=4 * 1024**3,
             )
+
+
+    def test_fifa_smali_verifier_reports_the_exact_missing_private_root_branch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_original_root_smali_fixture(Path(temporary))
+            functions = root / "smali" / "com" / "fastman92" / "main_activity_launcher" / "Functions.smali"
+            original_functions = functions.read_text(encoding="utf-8")
+            _patch_fifa_fc27_smali(root)
+            functions.write_text(original_functions, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"Functions\.smali.*AndUnpr private-storage branch"):
+                _verify_fifa_fc27_smali_patch(root)
+
+    def test_fifa_manifest_verifier_reports_the_actual_wrong_root_value(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            android_ns = "{http://schemas.android.com/apk/res/android}"
+            manifest = ET.Element("manifest")
+            application = ET.SubElement(manifest, "application")
+            meta = ET.SubElement(application, "meta-data")
+            meta.set(android_ns + "name", "com.kafianet.privategame.ROOT")
+            meta.set(android_ns + "value", "shared:AndUnpr")
+            ET.ElementTree(manifest).write(
+                root / "AndroidManifest.xml", encoding="utf-8", xml_declaration=True
+            )
+            with self.assertRaisesRegex(ValueError, r"expected='AndUnpr', actual='shared:AndUnpr'"):
+                _verify_fifa_fc27_receiver_manifest(root)
 
 
 if __name__ == "__main__":

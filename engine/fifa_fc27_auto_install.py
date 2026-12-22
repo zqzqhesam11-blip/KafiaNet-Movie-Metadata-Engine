@@ -860,15 +860,72 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
     return True
 
 
+def _verify_fifa_fc27_private_root_redirects(decoded_dir: Path) -> bool:
+    """Raise the precise failing Fastman92/FIFA root check instead of hiding it."""
+    functions = _find_fifa_smali_file(decoded_dir, "Functions.smali")
+    function_block, _, _ = _extract_fifa_smali_method(
+        functions.read_text(encoding="utf-8"),
+        ".method public static getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
+    )
+    if tuple(_fifa_smali_instructions(function_block)[:len(_FIFA_FC27_PRIVATE_FUNCTION_BRANCH)]) != _FIFA_FC27_PRIVATE_FUNCTION_BRANCH:
+        raise ValueError(
+            "Functions.smali: getPathToAndroidUnprotectedDir is missing the expected "
+            "AndUnpr private-storage branch at the start of the method."
+        )
+
+    fifa = _find_fifa_class_smali_file(decoded_dir, "com/ea/gp/fifaworld/fifa.smali")
+    if not _ensure_fifa_primary_root_method(fifa, apply=False):
+        raise ValueError(
+            "fifa.smali: GetPrimaryExternalStorageDirectoryFile() helper is missing."
+        )
+
+    def verify_calls(path: Path, replacements: tuple[tuple[str, int], ...], label: str) -> None:
+        text = path.read_text(encoding="utf-8")
+        for signature, expected_count in replacements:
+            block, _, _ = _extract_fifa_smali_method(text, signature)
+            instructions = _fifa_smali_instructions(block)
+            actual_count = instructions.count(_FIFA_FC27_EFFECTIVE_ROOT_CALL)
+            original_count = instructions.count(_FIFA_FC27_EXTERNAL_ROOT_CALL)
+            if actual_count != expected_count or original_count:
+                raise ValueError(
+                    f"{label}: {signature}: expected {expected_count} private-root calls "
+                    f"and zero old external-root calls; found private={actual_count}, "
+                    f"old_external={original_count}."
+                )
+
+    verify_calls(fifa, _FIFA_FC27_FIFA_ROOT_REPLACEMENTS, "fifa.smali")
+    helpers = _find_fifa_class_smali_file(
+        decoded_dir, "com/google/android/vending/expansion/downloader/Helpers.smali"
+    )
+    verify_calls(helpers, _FIFA_FC27_HELPER_ROOT_REPLACEMENTS, "Helpers.smali")
+    return True
+
+
+def _verify_fifa_fc27_smali_patch(decoded_dir: Path) -> bool:
+    """Verify each independent Smali requirement and preserve its failure reason."""
+    settings_loader = _find_fifa_smali_file(decoded_dir, "SettingsLoader.smali")
+    try:
+        if not _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=False):
+            raise ValueError("the AndUnpr guard was not found immediately after the original .nomedia gate.")
+    except Exception as exc:
+        raise ValueError(f".nomedia bypass check failed: {type(exc).__name__}: {exc}") from exc
+
+    try:
+        _verify_fifa_fc27_original_roots(decoded_dir)
+    except Exception as exc:
+        raise ValueError(f"original FIFA/Fastman92 storage-path preservation check failed: {type(exc).__name__}: {exc}") from exc
+
+    try:
+        _verify_fifa_fc27_private_root_redirects(decoded_dir)
+    except Exception as exc:
+        raise ValueError(f"private files/AndUnpr redirect check failed: {type(exc).__name__}: {exc}") from exc
+    return True
+
+
 def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
     try:
-        settings_loader = _find_fifa_smali_file(decoded_dir, "SettingsLoader.smali")
-        return (
-            _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=False)
-            and _verify_fifa_fc27_original_roots(decoded_dir)
-            and _fifa_fc27_private_root_redirects_are_patched(decoded_dir)
-        )
-    except (OSError, ValueError):
+        return _verify_fifa_fc27_smali_patch(decoded_dir)
+    except Exception:
         return False
 
 
@@ -877,10 +934,7 @@ def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
     _verify_fifa_fc27_original_roots(decoded_dir)
     _patch_fifa_fc27_private_root_redirects(decoded_dir)
     _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=True)
-    if not _fifa_fc27_smali_is_patched(decoded_dir):
-        raise ValueError(
-            "FIFA private-root or .nomedia verification failed; original app-private contexts must remain unchanged."
-        )
+    _verify_fifa_fc27_smali_patch(decoded_dir)
 
 
 def _patch_fifa_fc27_receiver_manifest(decoded_dir: Path) -> None:
@@ -956,40 +1010,68 @@ def _patch_fifa_fc27_receiver_manifest(decoded_dir: Path) -> None:
     tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
 
 
+def _verify_fifa_fc27_receiver_manifest(decoded_dir: Path) -> bool:
+    """Raise a field-specific error for a missing or incorrect receiver manifest entry."""
+    manifest_path = Path(decoded_dir) / "AndroidManifest.xml"
+    if not manifest_path.is_file():
+        raise FileNotFoundError("AndroidManifest.xml is missing after Apktool decode.")
+    try:
+        root = ET.parse(manifest_path).getroot()
+    except ET.ParseError as exc:
+        raise ValueError(f"AndroidManifest.xml is not valid XML: {exc}") from exc
+
+    app = root.find("application")
+    if app is None:
+        raise ValueError("AndroidManifest.xml has no application element.")
+
+    android_ns = "{" + "http://schemas.android.com/apk/res/android" + "}"
+    meta = next(
+        (
+            node for node in app.findall("meta-data")
+            if node.get(android_ns + "name") == "com.kafianet.privategame.ROOT"
+        ),
+        None,
+    )
+    if meta is None:
+        raise ValueError("Manifest meta-data com.kafianet.privategame.ROOT is missing.")
+    actual_root = meta.get(android_ns + "value")
+    if actual_root != FIFA_FC27_RECEIVER_ROOT:
+        raise ValueError(
+            "Manifest root meta-data value mismatch: "
+            f"expected={FIFA_FC27_RECEIVER_ROOT!r}, actual={actual_root!r}."
+        )
+
+    activities = {
+        node.get(android_ns + "name", "") for node in app.findall("activity")
+    }
+    services = {
+        node.get(android_ns + "name", "") for node in app.findall("service")
+    }
+    permissions = {
+        node.get(android_ns + "name", "") for node in root.findall("uses-permission")
+    }
+    missing_components = []
+    if "com.kafianet.privategame.PrivateGameControlActivity" not in activities:
+        missing_components.append("PrivateGameControlActivity")
+    if "com.kafianet.privategame.PrivateGameReceiverService" not in services:
+        missing_components.append("PrivateGameReceiverService")
+    missing_permissions = sorted({
+        "android.permission.INTERNET",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+    } - permissions)
+    if missing_components or missing_permissions:
+        raise ValueError(
+            "Manifest receiver declarations incomplete: "
+            f"missing_components={missing_components}, missing_permissions={missing_permissions}."
+        )
+    return True
+
+
 def _fifa_fc27_receiver_manifest_is_patched(decoded_dir: Path) -> bool:
     try:
-        manifest_path = Path(decoded_dir) / "AndroidManifest.xml"
-        root = ET.parse(manifest_path).getroot()
-        app = root.find("application")
-        if app is None:
-            return False
-        android_ns = "{" + "http://schemas.android.com/apk/res/android" + "}"
-        meta = next(
-            (
-                node for node in app.findall("meta-data")
-                if node.get(android_ns + "name") == "com.kafianet.privategame.ROOT"
-            ),
-            None,
-        )
-        if meta is None or meta.get(android_ns + "value") != FIFA_FC27_RECEIVER_ROOT:
-            return False
-        activities = {
-            node.get(android_ns + "name", "") for node in app.findall("activity")
-        }
-        services = {
-            node.get(android_ns + "name", "") for node in app.findall("service")
-        }
-        permissions = {
-            node.get(android_ns + "name", "") for node in root.findall("uses-permission")
-        }
-        return (
-            "com.kafianet.privategame.PrivateGameControlActivity" in activities
-            and "com.kafianet.privategame.PrivateGameReceiverService" in services
-            and "android.permission.INTERNET" in permissions
-            and "android.permission.READ_EXTERNAL_STORAGE" in permissions
-            and "android.permission.WRITE_EXTERNAL_STORAGE" in permissions
-        )
-    except (OSError, ET.ParseError, ValueError):
+        return _verify_fifa_fc27_receiver_manifest(decoded_dir)
+    except Exception:
         return False
 
 
@@ -1044,26 +1126,52 @@ def _apk_has_fifa_receiver_dex(archive: zipfile.ZipFile, expected_dex: bytes) ->
     return matches == 1
 
 
-def _is_dex_root_patched(
+def _fifa_fc27_diagnostic(message: str) -> None:
+    """Write FIFA verifier diagnostics through the app's existing redirected stdout log."""
+    try:
+        print("FIFA APK VERIFY | " + str(message), flush=True)
+    except Exception:
+        pass
+
+
+def _verify_fifa_fc27_apk_root(
     apk_path: Path,
     tools: FifaFc27SdkTools,
+    *,
+    diagnostic: bool = False,
 ) -> bool:
-    """Verify private files/AndUnpr routing, the .nomedia bypass, and an exact receiver DEX."""
+    """Run the full APK verifier and preserve the exact failing stage and exception."""
+    stage = "receiver DEX asset"
+    def report(message: str) -> None:
+        if diagnostic:
+            _fifa_fc27_diagnostic(message)
+
     try:
+        apk_path = Path(apk_path)
+        report("START | unsigned APK | " + str(apk_path))
         _receiver_dex_path, expected_receiver_dex = _find_fifa_fc27_receiver_dex()
+        report("PASS | bundled receiver DEX located")
+
+        stage = "APK ZIP DEX layout and receiver DEX identity"
         with zipfile.ZipFile(apk_path, "r") as archive:
             names = set(archive.namelist())
-            if "classes.dex" not in names or "classes2.dex" not in names:
-                return False
+            missing = sorted({"classes.dex", "classes2.dex"} - names)
+            if missing:
+                raise ValueError("APK is missing required original DEX files: " + ", ".join(missing))
             if not _apk_has_fifa_receiver_dex(archive, expected_receiver_dex):
-                return False
-        with tempfile.TemporaryDirectory(
-            prefix="cnplayhub_fc27_verify_"
-        ) as temporary:
+                raise ValueError(
+                    "Receiver DEX does not match the currently bundled classes.dex exactly, "
+                    "or a stale/duplicate receiver DEX is present."
+                )
+        report("PASS | APK ZIP DEX layout and exact receiver DEX")
+
+        with tempfile.TemporaryDirectory(prefix="cnplayhub_fc27_verify_") as temporary:
             root = Path(temporary)
             ascii_apk = root / "fifa_verify.apk"
             decoded_dir = root / "decoded"
             shutil.copy2(apk_path, ascii_apk)
+
+            stage = "Apktool decode"
             java = Path(tools.java_home) / "bin" / "java.exe"
             _run_checked_tool(
                 tools,
@@ -1076,10 +1184,34 @@ def _is_dex_root_patched(
                 ],
                 timeout=600,
             )
-            return (
-                _fifa_fc27_smali_is_patched(decoded_dir)
-                and _fifa_fc27_receiver_manifest_is_patched(decoded_dir)
-            )
+            report("PASS | Apktool decode")
+
+            stage = "Smali .nomedia and storage-path checks"
+            _verify_fifa_fc27_smali_patch(decoded_dir)
+            report("PASS | .nomedia bypass, original paths, and private AndUnpr redirects")
+
+            stage = "AndroidManifest receiver and private-root checks"
+            _verify_fifa_fc27_receiver_manifest(decoded_dir)
+            report("PASS | manifest root, receiver activity/service, and permissions")
+
+        report("PASS | final unsigned APK verification")
+        return True
+    except Exception as exc:
+        report(
+            "FAIL | stage=" + stage
+            + " | exception=" + type(exc).__name__
+            + " | reason=" + str(exc)
+        )
+        raise
+
+
+def _is_dex_root_patched(
+    apk_path: Path,
+    tools: FifaFc27SdkTools,
+) -> bool:
+    """Boolean compatibility wrapper; strict verification keeps the actual cause."""
+    try:
+        return _verify_fifa_fc27_apk_root(apk_path, tools)
     except Exception:
         return False
 
@@ -1487,8 +1619,10 @@ def patch_fifa_fc27_apk(
         with zipfile.ZipFile(unsigned_apk, "r") as rebuilt:
             if rebuilt.testzip():
                 raise ValueError("فشل فحص ZIP بعد تعديل .nomedia.")
-        if not _is_dex_root_patched(unsigned_apk, tools):
-            raise ValueError("APK FIFA لم يجتز تحقق .nomedia والمسار الأصلي.")
+        try:
+            _verify_fifa_fc27_apk_root(unsigned_apk, tools, diagnostic=True)
+        except Exception as exc:
+            raise ValueError("فشل التحقق النهائي من APK FIFA: " + str(exc)) from exc
 
         _run_checked_tool(
             tools, tools.zipalign,
