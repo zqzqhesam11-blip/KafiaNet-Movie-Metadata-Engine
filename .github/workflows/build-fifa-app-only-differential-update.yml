@@ -156,7 +156,7 @@ jobs:
           $priorZipHash = (Get-FileHash -LiteralPath $priorZip -Algorithm SHA256).Hash.ToLowerInvariant()
           if ([string]$priorZipAssets[0].digest -ne "sha256:$priorZipHash") { throw 'Previous #7 update ZIP does not match its GitHub-published SHA256 digest.' }
           $priorSidecar = Get-Content -LiteralPath $priorSidecarPath -Raw
-          if ($priorSidecar -notmatch '(?i)\\b([0-9a-f]{64})\\b' -or $Matches[1].ToLowerInvariant() -ne $priorZipHash) { throw 'Previous #7 update ZIP does not match its checksum sidecar.' }
+          if ($priorSidecar -notmatch '(?i)\b([0-9a-f]{64})\b' -or $Matches[1].ToLowerInvariant() -ne $priorZipHash) { throw 'Previous #7 update ZIP does not match its checksum sidecar.' }
 
           Expand-Archive -LiteralPath $priorZip -DestinationPath $priorPackageDir -Force
           $priorManifestPath = Join-Path $priorPackageDir 'manifest.json'
@@ -183,12 +183,20 @@ jobs:
           }
 
           $reconstructedExeHash = (Get-FileHash -LiteralPath (Join-Path $baseBundleDir 'CN_PLAYHUB.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-          $reconstructedRuntimeHash = (Get-FileHash -LiteralPath (Join-Path $baseBundleDir '_internal\\base_library.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $reconstructedRuntimeHash = (Get-FileHash -LiteralPath (Join-Path $baseBundleDir '_internal\base_library.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($reconstructedExeHash -ne $priorExpectedExeHash -or $reconstructedRuntimeHash -ne $priorExpectedRuntimeHash) { throw 'Reconstructed #7 executable/runtime hashes do not match the exact build previously installed on the target PC.' }
 
           $reconstructedBaseZip = Join-Path $downloadRoot 'CN_PLAYHUB_Base_After_Update7.zip'
-          Compress-Archive -Path (Join-Path $baseBundleDir '*') -DestinationPath $reconstructedBaseZip -CompressionLevel Fastest
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($baseBundleDir, $reconstructedBaseZip, [System.IO.Compression.CompressionLevel]::Fastest, $false)
           if (-not (Test-Path -LiteralPath $reconstructedBaseZip -PathType Leaf)) { throw 'Could not package the reconstructed installed #7 base bundle.' }
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($reconstructedBaseZip)
+          try {
+            $archiveNames = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\\', '/') })
+            foreach ($requiredEntry in @('CN_PLAYHUB.exe', '_internal/base_library.zip', '_internal/android_support/private_game_receiver/classes.dex', '_internal/platform-tools/adb.exe')) {
+              if ($archiveNames -notcontains $requiredEntry) { throw "Reconstructed #7 ZIP is missing required root entry: $requiredEntry" }
+            }
+          } finally { $archive.Dispose() }
           "CN_PLAYHUB_FIFA_DIFF_BASE_TAG=$priorUpdateTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CN_PLAYHUB_FIFA_DIFF_BASE_ZIP=$reconstructedBaseZip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "VERIFIED STABLE SEED: $baseTag" -ForegroundColor Green
