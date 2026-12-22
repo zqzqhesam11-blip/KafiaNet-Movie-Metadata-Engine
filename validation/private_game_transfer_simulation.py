@@ -134,14 +134,14 @@ class PrivateGameTransferSimulation(unittest.TestCase):
                     ["adb", *args],
                     0,
                     "Starting: Intent { cmp=com.ea.gp.fifaworld1/"
-                    "com.kafianet.privategame.PrivateGameControlActivity }\\n",
+                    "com.kafianet.privategame.PrivateGameControlActivity }\n",
                     "",
                 )
 
             def run(self, args, timeout=30):
                 self.calls.append((list(args), timeout))
                 return subprocess.CompletedProcess(
-                    ["adb", *args], 0, "45678\\n", ""
+                    ["adb", *args], 0, "45678\n", ""
                 )
 
         fake_adb = FakeAdb()
@@ -187,7 +187,7 @@ class PrivateGameTransferSimulation(unittest.TestCase):
                     ["adb", *args],
                     0,
                     "Starting: Intent { cmp=com.ea.gp.fifaworld1/"
-                    "com.kafianet.privategame.PrivateGameControlActivity }\\n"
+                    "com.kafianet.privategame.PrivateGameControlActivity }\n"
                     "Error: Activity class does not exist.",
                     "",
                 )
