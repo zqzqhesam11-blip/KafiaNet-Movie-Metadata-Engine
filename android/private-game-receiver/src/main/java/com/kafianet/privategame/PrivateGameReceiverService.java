@@ -544,8 +544,12 @@ public final class PrivateGameReceiverService extends Service {
 
     private static File[] listPendingArchives(File folder) throws IOException {
         if (!folder.isDirectory()) return new File[0];
-        File[] archives = folder.listFiles((directory, name) ->
-                name.matches("archive-[0-9]{6}\\.zip"));
+        File[] archives = folder.listFiles(new java.io.FilenameFilter() {
+            @Override
+            public boolean accept(File directory, String name) {
+                return name.matches("archive-[0-9]{6}\\\\.zip");
+            }
+        });
         if (archives == null) throw new IOException("Cannot enumerate FIFA archive inbox");
         Arrays.sort(archives, new Comparator<File>() {
             @Override
