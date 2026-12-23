@@ -514,12 +514,19 @@ _FIFA_FC27_PRIVATE_FUNCTION_BRANCH = (
     "invoke-virtual {v0}, Landroid/content/Context;->getApplicationContext()Landroid/content/Context;",
     "move-result-object v0",
     "if-eqz v0, :cond_cnph_private_context_missing",
-    "instance-of v2, v0, Landroid/content/ContextWrapper;",
-    "if-eqz v2, :cond_cnph_private_context_missing",
+    "const/4 v2, 0x0",
+    ":cond_cnph_unwrap_private_context",
+    "instance-of v1, v0, Landroid/content/ContextWrapper;",
+    "if-eqz v1, :cond_cnph_private_context_base",
+    "add-int/lit8 v2, v2, 0x1",
+    "const/16 v1, 0x8",
+    "if-gt v2, v1, :cond_cnph_private_context_missing",
     "check-cast v0, Landroid/content/ContextWrapper;",
     "invoke-virtual {v0}, Landroid/content/ContextWrapper;->getBaseContext()Landroid/content/Context;",
     "move-result-object v0",
     "if-eqz v0, :cond_cnph_private_context_missing",
+    "goto :cond_cnph_unwrap_private_context",
+    ":cond_cnph_private_context_base",
     "invoke-virtual {v0}, Landroid/content/Context;->getFilesDir()Ljava/io/File;",
     "move-result-object v0",
     "if-eqz v0, :cond_cnph_private_context_missing",
@@ -548,6 +555,19 @@ _FIFA_FC27_PRIMARY_ROOT_METHOD_INSTRUCTIONS = (
     "if-eqz v0, :cond_cnph_external_root",
     "sget-object v0, Lcom/ea/gp/fifaworld/fifa;->myContext:Landroid/content/Context;",
     "if-eqz v0, :cond_cnph_external_root",
+    "const/4 v2, 0x0",
+    ":cond_cnph_primary_unwrap_context",
+    "instance-of v1, v0, Landroid/content/ContextWrapper;",
+    "if-eqz v1, :cond_cnph_primary_context_base",
+    "add-int/lit8 v2, v2, 0x1",
+    "const/16 v1, 0x8",
+    "if-gt v2, v1, :cond_cnph_external_root",
+    "check-cast v0, Landroid/content/ContextWrapper;",
+    "invoke-virtual {v0}, Landroid/content/ContextWrapper;->getBaseContext()Landroid/content/Context;",
+    "move-result-object v0",
+    "if-eqz v0, :cond_cnph_external_root",
+    "goto :cond_cnph_primary_unwrap_context",
+    ":cond_cnph_primary_context_base",
     "invoke-virtual {v0}, Landroid/content/Context;->getFilesDir()Ljava/io/File;",
     "move-result-object v0",
     "if-eqz v0, :cond_cnph_external_root",
@@ -591,7 +611,7 @@ def _ensure_fifa_primary_root_method(path: Path, *, apply: bool) -> bool:
         return False
     method = (
         "\n.method public static GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;\n"
-        "    .locals 2\n"
+        "    .locals 3\n"
         "    .line 371\n"
         + "".join("    " + instruction + "\n" for instruction in _FIFA_FC27_PRIMARY_ROOT_METHOD_INSTRUCTIONS)
         + ".end method\n"

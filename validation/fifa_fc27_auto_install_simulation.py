@@ -357,15 +357,23 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
 
             functions = paths["functions"].read_text(encoding="utf-8")
             self.assertIn("getApplicationContext()Landroid/content/Context;", functions)
-            self.assertIn("instance-of v2, v0, Landroid/content/ContextWrapper;", functions)
+            function_start = functions.index(
+                ".method public static getPathToAndroidUnprotectedDir("
+            )
+            function_end = functions.index(".end method", function_start)
+            function_method = functions[function_start:function_end]
             base_context_call = "ContextWrapper;->getBaseContext()Landroid/content/Context;"
             files_dir_call = "Landroid/content/Context;->getFilesDir()Ljava/io/File;"
-            self.assertIn(base_context_call, functions)
-            self.assertIn(files_dir_call, functions)
-            self.assertLess(functions.index(base_context_call), functions.index(files_dir_call))
-            self.assertIn('const-string v2, "AndUnpr"', functions)
-            self.assertIn(":cond_cnph_external_root", functions)
-            self.assertIn("getPathToSDcardFromAndroidDir_pattern", functions)
+            self.assertIn("instance-of v1, v0, Landroid/content/ContextWrapper;", function_method)
+            self.assertIn(base_context_call, function_method)
+            self.assertIn("goto :cond_cnph_unwrap_private_context", function_method)
+            self.assertIn("const/16 v1, 0x8", function_method)
+            self.assertIn(":cond_cnph_private_context_base", function_method)
+            self.assertIn(files_dir_call, function_method)
+            self.assertLess(function_method.index(":cond_cnph_private_context_base"), function_method.index(files_dir_call))
+            self.assertIn('const-string v2, "AndUnpr"', function_method)
+            self.assertIn(":cond_cnph_external_root", function_method)
+            self.assertIn("getPathToSDcardFromAndroidDir_pattern", function_method)
 
             environment = paths["environment"].read_text(encoding="utf-8")
             self.assertIn("Settings;->ExternalStorageDirectory", environment)
@@ -374,7 +382,18 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             fifa = paths["fifa"].read_text(encoding="utf-8")
             self.assertIn("GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;", fifa)
             self.assertIn("myContext:Landroid/content/Context;", fifa)
-            self.assertIn("getFilesDir()Ljava/io/File;", fifa)
+            primary_start = fifa.index(
+                ".method public static GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;"
+            )
+            primary_end = fifa.index(".end method", primary_start)
+            primary_method = fifa[primary_start:primary_end]
+            self.assertIn("instance-of v1, v0, Landroid/content/ContextWrapper;", primary_method)
+            self.assertIn("ContextWrapper;->getBaseContext()Landroid/content/Context;", primary_method)
+            self.assertIn("goto :cond_cnph_primary_unwrap_context", primary_method)
+            self.assertIn("const/16 v1, 0x8", primary_method)
+            self.assertIn(":cond_cnph_primary_context_base", primary_method)
+            self.assertIn("getFilesDir()Ljava/io/File;", primary_method)
+            self.assertLess(primary_method.index(":cond_cnph_primary_context_base"), primary_method.index("getFilesDir()Ljava/io/File;"))
             self.assertEqual(
                 fifa.count("->GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;"),
                 4,
