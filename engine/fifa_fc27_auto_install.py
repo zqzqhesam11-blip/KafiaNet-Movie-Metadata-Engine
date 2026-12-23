@@ -705,6 +705,14 @@ _FIFA_FC27_HELPER_ROOT_REPLACEMENTS = (
     (".method public static getSaveFilePath(Landroid/content/Context;)Ljava/lang/String;", 1),
     (".method public static isFilenameValid(Ljava/lang/String;)Z", 1),
 )
+# The Fastman92 expansion-file scanner is an AndUnpr path consumer too.
+# Its direct Android Environment call bypasses our storage-mode-aware wrapper.
+_FIFA_FC27_ANDROID_EXTERNAL_ROOT_CALL = (
+    "invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;"
+)
+_FIFA_FC27_FUNCTION_EXTERNAL_ROOT_REPLACEMENTS = (
+    (".method static getAPKExpansionFiles(Landroid/content/Context;II)[Ljava/lang/String;", 1),
+)
 
 
 
@@ -760,6 +768,16 @@ def _patch_fifa_fc27_private_root_redirects(decoded_dir: Path) -> None:
         apply=True,
     )
 
+    for signature, expected_count in _FIFA_FC27_FUNCTION_EXTERNAL_ROOT_REPLACEMENTS:
+        _rewrite_fifa_smali_method_call(
+            functions,
+            signature,
+            _FIFA_FC27_ANDROID_EXTERNAL_ROOT_CALL,
+            _FIFA_FC27_EXTERNAL_ROOT_CALL,
+            expected_count,
+            apply=True,
+        )
+
     fifa = _find_fifa_class_smali_file(decoded_dir, "com/ea/gp/fifaworld/fifa.smali")
     _ensure_fifa_primary_root_method(fifa, apply=True)
 
@@ -800,6 +818,16 @@ def _fifa_fc27_private_root_redirects_are_patched(decoded_dir: Path) -> bool:
             _FIFA_FC27_PRIVATE_FUNCTION_BRANCH,
         ):
             return False
+
+        for signature, expected_count in _FIFA_FC27_FUNCTION_EXTERNAL_ROOT_REPLACEMENTS:
+            expansion_block, _, _ = _extract_fifa_smali_method(
+                functions.read_text(encoding="utf-8"), signature
+            )
+            expansion_instructions = _fifa_smali_instructions(expansion_block)
+            if expansion_instructions.count(_FIFA_FC27_EXTERNAL_ROOT_CALL) != expected_count:
+                return False
+            if _FIFA_FC27_ANDROID_EXTERNAL_ROOT_CALL in expansion_instructions:
+                return False
 
         fifa = _find_fifa_class_smali_file(decoded_dir, "com/ea/gp/fifaworld/fifa.smali")
         if not _ensure_fifa_primary_root_method(fifa, apply=False):
