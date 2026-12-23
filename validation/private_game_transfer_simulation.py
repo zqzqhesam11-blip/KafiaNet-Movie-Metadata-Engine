@@ -36,7 +36,9 @@ class PrivateGameTransferSimulation(unittest.TestCase):
     def test_transfer_keeps_578_sender_chunks_and_direct_android_batch_writes(self):
         transfer_source = (ROOT / "engine" / "private_game_transfer.py").read_text(encoding="utf-8")
         self.assertIn("chunk = stream.read(8 * 1024 * 1024)", transfer_source)
-        self.assertIn("connection.sock.sendall(chunk)", transfer_source)
+        self.assertIn("transport_socket.sendall(chunk)", transfer_source)
+        self.assertIn('getattr(connection, "sock", None)', transfer_source)
+        self.assertIn("connection.send(chunk)", transfer_source)
         receiver = (
             ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
             / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
