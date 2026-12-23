@@ -718,6 +718,7 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
     def test_fifa_verifier_rejects_a_partial_private_root_redirect(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = _make_original_root_smali_fixture(Path(temporary))
+            _patch_fifa_fc27_smali(root)
             functions = (
                 root / "smali" / "com" / "fastman92"
                 / "main_activity_launcher" / "Functions.smali"
