@@ -28,6 +28,7 @@ from engine.fifa_fc27_auto_install import (
     _patch_fifa_fc27_receiver_manifest,
     _verify_fifa_fc27_smali_patch,
     _verify_fifa_fc27_receiver_manifest,
+    _backup_stale_fifa_fc27_output,
     classify_fifa_fc27_device,
     resolve_fifa_fc27_sources,
 )
@@ -304,6 +305,27 @@ class _FakePromotionAdb:
 
 
 class FifaFc27AutoInstallSimulation(unittest.TestCase):
+    def test_stale_fifa_companion_is_preserved_before_rebuild(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "FC_27_MOBILE_ANDUNPR_BATCH_abcd1234.apk"
+            first_bytes = b"obsolete patched APK"
+            output.write_bytes(first_bytes)
+
+            first_backup = _backup_stale_fifa_fc27_output(output)
+            self.assertFalse(output.exists())
+            self.assertEqual(first_backup.read_bytes(), first_bytes)
+            self.assertIn("_PREVIOUS_", first_backup.name)
+
+            second_bytes = b"another obsolete patched APK"
+            output.write_bytes(second_bytes)
+            second_backup = _backup_stale_fifa_fc27_output(output)
+            self.assertFalse(output.exists())
+            self.assertEqual(second_backup.read_bytes(), second_bytes)
+            self.assertNotEqual(first_backup, second_backup)
+            self.assertEqual(first_backup.read_bytes(), first_bytes)
+
+
     def test_fifa_smali_patch_only_skips_nomedia_and_preserves_all_original_roots(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = _make_original_root_smali_fixture(Path(temporary))

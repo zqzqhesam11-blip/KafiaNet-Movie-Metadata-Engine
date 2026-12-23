@@ -1590,6 +1590,22 @@ def _ensure_aosp_test_key_serialized(tools: FifaFc27SdkTools) -> tuple[Path, Pat
     return private_key, certificate
 
 
+def _backup_stale_fifa_fc27_output(output_apk: Path) -> Path:
+    """Preserve an obsolete/invalid generated companion before rebuilding it."""
+    output_apk = Path(output_apk)
+    if not output_apk.is_file():
+        raise FileNotFoundError("Stale FIFA output APK is missing: " + str(output_apk))
+    stale_digest = hashlib.sha256(output_apk.read_bytes()).hexdigest()
+    stem = output_apk.stem + "_PREVIOUS_" + stale_digest[:12]
+    candidate = output_apk.with_name(stem + output_apk.suffix)
+    suffix = 2
+    while candidate.exists():
+        candidate = output_apk.with_name(stem + "_" + str(suffix) + output_apk.suffix)
+        suffix += 1
+    os.replace(output_apk, candidate)
+    return candidate
+
+
 def patch_fifa_fc27_apk(
     source_apk: str | Path,
     *,
@@ -1634,10 +1650,11 @@ def patch_fifa_fc27_apk(
             _verify_fifa_fc27_apk_identity_and_signature(output_apk, tools)
             return output_apk
         except Exception as exc:
-            raise ValueError(
-                "توجد نسخة FIFA معدّلة بجانب المصدر لكنها لم تجتز التحقق؛ "
-                "لم نكتب فوقها. السبب: " + str(exc)
-            ) from exc
+            stale_backup = _backup_stale_fifa_fc27_output(output_apk)
+            _fifa_fc27_diagnostic(
+                "STALE PATCHED APK PRESERVED | backup=" + str(stale_backup)
+                + " | verification_error=" + type(exc).__name__ + ": " + str(exc)
+            )
     private_key, certificate = _ensure_aosp_test_key(tools)
     environment = _tool_environment(tools)
     java = Path(tools.java_home) / "bin" / "java.exe"
