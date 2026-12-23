@@ -385,7 +385,7 @@ class PrivateGameTransferSession:
                             chunk = stream.read(8 * 1024 * 1024)
                             if not chunk:
                                 break
-                            connection.send(chunk)
+                            connection.sock.sendall(chunk)
                             sent_file += len(chunk)
                             sent_data += len(chunk)
                             emit_progress(sent_data, global_index, source.name)
