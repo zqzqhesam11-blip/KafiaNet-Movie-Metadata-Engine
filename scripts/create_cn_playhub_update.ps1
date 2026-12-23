@@ -151,7 +151,11 @@ exit /b %UPDATE_EXIT%
                 throw "Update archive is missing required entry: $requiredEntry"
             }
         }
-        $payloadEntries = @($names | Where-Object { $_.StartsWith('payload/') })
+        $payloadEntries = @($archive.Entries | Where-Object {
+            $entryPath = $_.FullName.Replace('\', '/')
+            $entryPath.StartsWith('payload/', [System.StringComparison]::OrdinalIgnoreCase) -and -not $entryPath.EndsWith('/')
+        })
+        Write-Host "UPDATE ARCHIVE PAYLOAD FILE ENTRIES: $($payloadEntries.Count)"
         if ($payloadEntries.Count -ne $changes.Count) {
             throw "Update archive payload count mismatch. Expected $($changes.Count), got $($payloadEntries.Count)."
         }
