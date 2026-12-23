@@ -818,7 +818,7 @@ jobs:
           $actualPayloadPaths = @($manifest.files | ForEach-Object { [string]$_.path })
           foreach ($expectedPath in $expectedPayloadPaths) { if ($actualPayloadPaths -notcontains $expectedPath) { throw "Required app/runtime payload file is missing: $expectedPath" } }
           foreach ($actualPath in $actualPayloadPaths) { if ($expectedPayloadPaths -notcontains $actualPath) { throw "Unexpected non-app payload file: $actualPath" } }
-          if ([string]$manifest.base_release_tag -ne 'cn-playhub-fifa-app-update-8561e9330a2c-51370057758' -or [string]$manifest.base_exe_sha256 -ne '9737ce4465932a469ebf2436e6ca5d241b7a32338f81cd6d925a61392ef5') { throw 'Differential update base executable hash does not match the exact active PC01 #31 app.' }
+          if ([string]$manifest.base_release_tag -ne 'cn-playhub-fifa-app-update-8561e9330a2c-51370057758' -or [string]$manifest.base_exe_sha256 -ne '9737ce4465932a469ebf2436e6ca5d241b7a32338f81cd6d236d925a61392ef5') { throw 'Differential update base executable hash does not match the exact active PC01 #31 app.' }
           $manifestBaseRuntimeHash = (Get-FileHash -LiteralPath (Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\base_library.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($manifestBaseRuntimeHash -ne '0da1c1aef1c2a00d53689839e4880d518536560000b268405e057fa6acc1d6ff') { throw 'Differential update base Python runtime hash does not match the exact active PC01 #31 runtime.' }
           $targetExe = Join-Path $PWD 'dist\CN_PLAYHUB\CN_PLAYHUB.exe'
@@ -849,7 +849,7 @@ jobs:
           Base reconstruction: verified stable #689 package plus published #7, #15, #17, #19, f65, #29, #30 and #31 differential payloads.
           Payload: CN_PLAYHUB.exe and _internal/base_library.zip. The updated FIFA engine module is embedded in the rebuilt executable's PyInstaller PYZ archive.
           pip-generated .dist-info/RECORD and .dist-info/REQUESTED bookkeeping files are intentionally excluded.
-          Base EXE SHA256: 9737ce4465932a469ebf2436e6ca5d241b7a32338f81cd6d925a61392ef5
+          Base EXE SHA256: 9737ce4465932a469ebf2436e6ca5d241b7a32338f81cd6d236d925a61392ef5
           Base Python runtime SHA256: 0da1c1aef1c2a00d53689839e4880d518536560000b268405e057fa6acc1d6ff
           Android support and Platform-Tools remain byte-for-byte from stable #689.
           No Android SDK/Gradle build, Setup installer, or Portable ZIP was produced.
