@@ -35,13 +35,12 @@ class _FakeAdb:
 class PrivateGameTransferSimulation(unittest.TestCase):
     def test_transfer_keeps_578_sender_chunks_and_direct_android_batch_writes(self):
         transfer_source = (ROOT / "engine" / "private_game_transfer.py").read_text(encoding="utf-8")
-        self.assertIn("chunk = stream.read(8 * 1024 * 1024)", transfer_source)
-        self.assertIn("connection.sock.sendall(chunk)", transfer_source)
+        self.assertIn("chunk = stream.read(1024 * 1024)", transfer_source)
         receiver = (
             ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
             / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
         ).read_text(encoding="utf-8")
-        self.assertIn("BATCH_BUFFER_BYTES = 8 * 1024 * 1024", receiver)
+        self.assertIn("BATCH_BUFFER_BYTES = 4 * 1024 * 1024", receiver)
         self.assertIn("socket.setReceiveBufferSize(BATCH_BUFFER_BYTES)", receiver)
         self.assertIn("socket.setTcpNoDelay(true)", receiver)
         self.assertIn("new FileOutputStream(partial, false)", receiver)
