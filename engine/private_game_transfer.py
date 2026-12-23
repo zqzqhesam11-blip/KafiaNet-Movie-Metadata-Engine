@@ -65,6 +65,7 @@ class PrivateGameTransferSession:
         self.host_port: int | None = None
         self.started = False
         self.control_started = False
+        self.keep_receiver_alive = False
 
     def _check_cancelled(self) -> None:
         event = getattr(self.engine, "_cancel_event", None)
@@ -646,6 +647,30 @@ class PrivateGameTransferSession:
                 str(payload.get("error") or f"تعذر حذف ملف إدخال اللعبة (HTTP {status}).")
             )
 
+
+    def begin_archive_extraction(self, transfer_id: str) -> dict[str, Any]:
+        """Start the game's archive worker only after every archive upload completed."""
+        archive_id = str(transfer_id or "")
+        if not re.fullmatch(r"[0-9a-f]{24}", archive_id):
+            raise PrivateGameTransferError("معرّف أرشيف FIFA غير صالح.")
+        status, payload = self._http_json(
+            "POST",
+            "/archives/unpack/start?" + urlencode({"id": archive_id}),
+            body=b"",
+            timeout=30,
+        )
+        if (
+            status != 202
+            or payload.get("ok") is not True
+            or payload.get("started") is not True
+        ):
+            raise PrivateGameTransferError(
+                str(payload.get("error") or f"تعذر بدء فك أرشيفات FIFA (HTTP {status}).")
+            )
+        # The in-game foreground service now owns extraction; keep it alive after USB disconnect.
+        self.keep_receiver_alive = True
+        return payload
+
     def close(self) -> None:
         if self.host_port is not None:
             try:
@@ -655,13 +680,14 @@ class PrivateGameTransferSession:
             except Exception:
                 pass
             self.host_port = None
-        if self.control_started:
+        if self.control_started and not self.keep_receiver_alive:
             try:
                 self._control_activity("stop")
             except Exception:
                 pass
         self.control_started = False
         self.started = False
+        self.keep_receiver_alive = False
 
     def __enter__(self) -> "PrivateGameTransferSession":
         self.start()

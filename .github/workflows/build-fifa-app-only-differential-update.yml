@@ -6,6 +6,8 @@ on:
       - feature/ui-requested-updates-20261221
     paths:
       - 'engine/**'
+      - 'android/private-game-receiver/src/main/java/com/kafianet/privategame/**'
+      - 'scripts/build_private_game_receiver.ps1'
       - 'app_qml.py'
       - 'build_full.spec'
       - 'qml/**'
@@ -62,9 +64,9 @@ jobs:
           python -m compileall -q app_qml.py engine validation
           if ($LASTEXITCODE -ne 0) { throw 'Python source compilation failed.' }
           python validation\fifa_fc27_auto_install_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'FIFA private-storage / receiver DEX regression simulation failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'FIFA shared-root archive / receiver regression simulation failed.' }
           python validation\private_game_transfer_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw '#578 direct single-batch private transfer regression simulation failed.' }
+          if ($LASTEXITCODE -ne 0) { throw '#578 batch sender and archive-trigger regression simulation failed.' }
           @'
           import sys
           from pathlib import Path
@@ -72,9 +74,10 @@ jobs:
           import PySide6, psutil, qrcode, zeroconf
           from engine.adb_engine import ADBEngine
           from engine.fifa_fc27_auto_install import patch_fifa_fc27_apk, run_fifa_fc27_private_install
-          from engine.fifa_fc27_auto_install import FIFA_FC27_FINAL_ROOT
-          assert FIFA_FC27_FINAL_ROOT == '/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr', FIFA_FC27_FINAL_ROOT
-          print('FIFA private root import contract: PASS')
+          from engine.fifa_fc27_auto_install import FIFA_FC27_FINAL_ROOT, FIFA_FC27_RECEIVER_ROOT
+          assert FIFA_FC27_FINAL_ROOT == '/storage/emulated/0/AndUnpr', FIFA_FC27_FINAL_ROOT
+          assert FIFA_FC27_RECEIVER_ROOT == 'shared:AndUnpr', FIFA_FC27_RECEIVER_ROOT
+          print('FIFA original shared AndUnpr root import contract: PASS')
           from engine.private_game_transfer import PrivateGameTransferSession
           print("PySide6:", PySide6.__version__)
           print("psutil:", psutil.__version__)
@@ -724,8 +727,8 @@ jobs:
           Write-Host "RECONSTRUCTED INSTALLED PC01 BASE #31: $activeUpdate31Tag" -ForegroundColor Green
           Write-Host "INSTALLED BASE EXE SHA256: $reconstructedActiveExeHash"
           Write-Host "INSTALLED BASE PYTHON RUNTIME SHA256: $reconstructedActiveRuntimeHash"
-          Write-Host 'Android receiver DEX, ADB, and all other unchanged base files remain byte-for-byte from stable #689.'
-          Write-Host 'No Android SDK, Gradle, receiver compilation, installer, or Portable app build is required for this differential update.'
+          Write-Host 'ADB and unchanged Android support files are reused from stable #689; only the in-game receiver DEX is rebuilt.'
+          Write-Host 'No Gradle project build, Setup installer, or Portable app build is performed.'
 
 
 
@@ -745,7 +748,32 @@ jobs:
           $sourceAdb = Join-Path $basePlatformTools 'adb.exe'
           $stagedAdb = 'platform-tools\adb.exe'
           if ((Get-FileHash -LiteralPath $sourceAdb -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $stagedAdb -Algorithm SHA256).Hash) { throw 'Staged ADB executable changed from the verified #689 base.' }
-          Write-Host 'ANDROID SUPPORT AND PLATFORM-TOOLS REUSED BYTE-FOR-BYTE FROM #689' -ForegroundColor Green
+          Write-Host 'ANDROID SUPPORT AND PLATFORM-TOOLS STAGED FROM THE VERIFIED #689 BASE' -ForegroundColor Green
+
+      - name: Set up Java 17 for the embedded FIFA receiver
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up only Android API 35 and D8 for the receiver
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+
+      - name: Compile only the updated in-game archive receiver DEX
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\scripts\build_private_game_receiver.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'FIFA in-game archive receiver DEX compilation failed.' }
+          $dex = Join-Path $PWD 'build\android_support\private_game_receiver\classes.dex'
+          if (-not (Test-Path -LiteralPath $dex -PathType Leaf)) { throw 'Updated in-game archive receiver classes.dex is missing.' }
+          $bytes = [System.IO.File]::ReadAllBytes($dex)
+          if ($bytes.Length -lt 4096 -or [System.Text.Encoding]::ASCII.GetString($bytes, 0, 4) -cne ('dex' + [char]10)) { throw 'Updated in-game archive receiver DEX is invalid.' }
+          Write-Host ("UPDATED IN-GAME RECEIVER DEX SIZE: {0}" -f $bytes.Length)
+          Write-Host ("UPDATED IN-GAME RECEIVER DEX SHA256: {0}" -f (Get-FileHash -LiteralPath $dex -Algorithm SHA256).Hash.ToLowerInvariant())
+          Write-Host 'IN-GAME ARCHIVE RECEIVER DEX: PASS' -ForegroundColor Green
 
       - name: Embed current QML, images and game metadata into Qt resources
         shell: pwsh
@@ -793,14 +821,16 @@ jobs:
           foreach ($required in @($runtimeLibrary,$supportDex,$adb)) { if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Targeted bundle omitted a reused support file: $required" } }
           # PyInstaller embeds engine.* Python modules inside the executable's PYZ archive; do not expect loose .py files in _internal.
           Write-Host 'FIFA ENGINE PYZ: source import contract passed before bundling' -ForegroundColor Green
+          $stagedDex = Join-Path $PWD 'build\android_support\private_game_receiver\classes.dex'
           $baseDex = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\android_support\private_game_receiver\classes.dex'
           $baseAdb = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\platform-tools\adb.exe'
-          if ((Get-FileHash -LiteralPath $supportDex -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $baseDex -Algorithm SHA256).Hash) { throw 'Targeted app build changed the bundled Android receiver DEX unexpectedly.' }
+          if ((Get-FileHash -LiteralPath $supportDex -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $stagedDex -Algorithm SHA256).Hash) { throw 'Targeted app bundle did not include the newly compiled in-game archive receiver DEX.' }
+          if ((Get-FileHash -LiteralPath $supportDex -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $baseDex -Algorithm SHA256).Hash) { throw 'The in-game archive receiver DEX unexpectedly matches the old #689 base.' }
           if ((Get-FileHash -LiteralPath $adb -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $baseAdb -Algorithm SHA256).Hash) { throw 'Targeted app build changed bundled ADB unexpectedly.' }
           Write-Host "TARGET APP EXE SHA256: $((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
           Write-Host 'TARGET APP BUNDLE: PASS' -ForegroundColor Green
 
-      - name: Create and audit the app plus Python runtime differential update
+      - name: Create and audit the app, Python runtime and in-game receiver differential update
         shell: pwsh
         env:
           PYTHONUTF8: '1'
@@ -813,8 +843,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
           Expand-Archive -LiteralPath 'CN_PLAYHUB_Update.zip' -DestinationPath $packageRoot -Force
           $manifest = Get-Content -LiteralPath (Join-Path $packageRoot 'manifest.json') -Raw | ConvertFrom-Json
-          $expectedPayloadPaths = @('CN_PLAYHUB.exe', '_internal/base_library.zip')
-          if ([int]$manifest.changed_file_count -ne 2 -or @($manifest.files).Count -ne 2) { throw "The FIFA app-only update must contain exactly the rebuilt executable and its paired Python runtime library; found $($manifest.changed_file_count) files." }
+          $expectedPayloadPaths = @('CN_PLAYHUB.exe', '_internal/base_library.zip', '_internal/android_support/private_game_receiver/classes.dex')
+          if ([int]$manifest.changed_file_count -ne 3 -or @($manifest.files).Count -ne 3) { throw "The FIFA differential update must contain exactly the EXE, Python runtime and updated in-game receiver DEX; found $($manifest.changed_file_count) files." }
           $actualPayloadPaths = @($manifest.files | ForEach-Object { [string]$_.path })
           foreach ($expectedPath in $expectedPayloadPaths) { if ($actualPayloadPaths -notcontains $expectedPath) { throw "Required app/runtime payload file is missing: $expectedPath" } }
           foreach ($actualPath in $actualPayloadPaths) { if ($expectedPayloadPaths -notcontains $actualPath) { throw "Unexpected non-app payload file: $actualPath" } }
@@ -829,11 +859,16 @@ jobs:
           $runtimeHash = (Get-FileHash -LiteralPath $targetRuntime -Algorithm SHA256).Hash.ToLowerInvariant()
           $runtimeRecord = @($manifest.files | Where-Object { [string]$_.path -eq '_internal/base_library.zip' })
           if ($runtimeRecord.Count -ne 1 -or [string]$runtimeRecord[0].sha256 -ne $runtimeHash) { throw 'Differential manifest Python runtime library hash does not match the newly built runtime.' }
-          Write-Host 'DIFFERENTIAL APP/RUNTIME PAYLOAD: CN_PLAYHUB.exe + _internal/base_library.zip (2 files)' -ForegroundColor Green
+          $receiverDex = Join-Path $PWD 'dist\CN_PLAYHUB\_internal\android_support\private_game_receiver\classes.dex'
+          $receiverDexHash = (Get-FileHash -LiteralPath $receiverDex -Algorithm SHA256).Hash.ToLowerInvariant()
+          $receiverDexRecord = @($manifest.files | Where-Object { [string]$_.path -eq '_internal/android_support/private_game_receiver/classes.dex' })
+          if ($receiverDexRecord.Count -ne 1 -or [string]$receiverDexRecord[0].sha256 -ne $receiverDexHash) { throw 'Differential manifest receiver DEX hash does not match the newly compiled DEX.' }
+          Write-Host 'DIFFERENTIAL PAYLOAD: CN_PLAYHUB.exe + _internal/base_library.zip + updated private_game_receiver/classes.dex (3 files)' -ForegroundColor Green
           Write-Host "BASE EXE SHA256: $($manifest.base_exe_sha256)"
           Write-Host "TARGET EXE SHA256: $targetHash"
           Write-Host "TARGET PYTHON RUNTIME SHA256: $runtimeHash"
-          Write-Host 'DIFFERENTIAL APP/RUNTIME PAYLOAD: PASS (FIFA engine is embedded in CN_PLAYHUB.exe)' -ForegroundColor Green
+          Write-Host "TARGET IN-GAME RECEIVER DEX SHA256: $receiverDexHash"
+          Write-Host 'FIFA APP/RUNTIME/RECEIVER DIFFERENTIAL PAYLOAD: PASS' -ForegroundColor Green
 
       - name: Publish and verify the differential GitHub release
         shell: pwsh
@@ -843,17 +878,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $shortSha = $env:GITHUB_SHA.Substring(0, 12)
           $tag = "cn-playhub-fifa-app-update-$shortSha-$env:GITHUB_RUN_ID"
-          $title = "CN PlayHub - FIFA Private files/AndUnpr App/Runtime-Only Update $shortSha"
+          $title = "CN PlayHub - FIFA Stored-Archive Root Transfer App/Runtime/Receiver Update $shortSha"
           $notes = @"
-          Two-file app/runtime differential CN PlayHub update for the exact installed #31 PC01 app-only base verified from its installed hashes.
-          Base reconstruction: verified stable #689 package plus published #7, #15, #17, #19, f65, #29, #30 and #31 differential payloads.
-          Payload: CN_PLAYHUB.exe and _internal/base_library.zip. The updated FIFA engine module is embedded in the rebuilt executable's PyInstaller PYZ archive.
-          pip-generated .dist-info/RECORD and .dist-info/REQUESTED bookkeeping files are intentionally excluded.
+          Three-file app-only differential CN PlayHub update for the exact installed #31 PC01 base reconstructed from verified published updates.
+          Payload: CN_PLAYHUB.exe, _internal/base_library.zip, and the newly compiled _internal/android_support/private_game_receiver/classes.dex.
+          FIFA uses the original shared /storage/emulated/0/AndUnpr game root. The PC builds approximately 1-GiB ZIP_STORED archives with no compression, keeps any oversized source file whole, sends every archive first, then starts the in-game foreground helper to extract in order, overwrite existing files directly, and delete each archive after extraction.
+          The helper continues on the phone after USB/ADB disconnect; no full installer, portable ZIP, or complete Windows app package is produced.
           Base EXE SHA256: 9737ce4465932a469ebf2436e6ca5d241b7a32338f81cd6d236d925a61392ef5
           Base Python runtime SHA256: 0da1c1aef1c2a00d53689839e4880d518536560000b268405e057fa6acc1d6ff
-          Android support and Platform-Tools remain byte-for-byte from stable #689.
-          No Android SDK/Gradle build, Setup installer, or Portable ZIP was produced.
-          The update script checks the installed EXE hash, backs up the replaced executable, and preserves user data.
+          ADB and other unchanged Android support files remain byte-for-byte from stable #689.
+          The updater checks the installed EXE hash, backs up replaced files, and preserves user data.
           "@
           gh release create $tag 'CN_PLAYHUB_Update.zip' 'CN_PLAYHUB_Update_SHA256.txt' --repo $env:GITHUB_REPOSITORY --title $title --notes $notes --prerelease --target $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Could not publish the FIFA app-only differential release.' }

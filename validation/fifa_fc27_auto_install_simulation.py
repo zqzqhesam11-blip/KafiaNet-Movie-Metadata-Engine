@@ -1,6 +1,7 @@
 """Regression tests for preserving FIFA FC 27 shared storage and skipping .nomedia."""
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 import zipfile
@@ -29,6 +30,7 @@ from engine.fifa_fc27_auto_install import (
     _verify_fifa_fc27_smali_patch,
     _verify_fifa_fc27_receiver_manifest,
     _backup_stale_fifa_fc27_output,
+    _create_fifa_transfer_archives,
     classify_fifa_fc27_device,
     resolve_fifa_fc27_sources,
 )
@@ -330,11 +332,10 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertEqual(first_backup.read_bytes(), first_bytes)
 
 
-    def test_fifa_smali_patch_only_skips_nomedia_and_preserves_all_original_roots(self):
+    def test_fifa_smali_patch_only_skips_nomedia_and_keeps_original_shared_roots(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = _make_original_root_smali_fixture(Path(temporary))
             package = root / "smali" / "com" / "fastman92" / "main_activity_launcher"
-            ea_root = root / "smali" / "com" / "ea"
             paths = {
                 "altered": package / "AlteredContext.smali",
                 "settings": package / "SettingsLoader.smali",
@@ -342,9 +343,6 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 "environment": package / "Environment.smali",
                 "fifa": root / "smali" / "com" / "ea" / "gp" / "fifaworld" / "fifa.smali",
                 "helpers": root / "smali" / "com" / "google" / "android" / "vending" / "expansion" / "downloader" / "Helpers.smali",
-                "storage": ea_root / "EAMIO" / "StorageDirectory.smali",
-                "eaio": ea_root / "EAIO" / "EAIO.smali",
-                "rwfilesystem": ea_root / "rwfilesystem" / "rwfilesystem.smali",
             }
             before = {key: path.read_bytes() for key, path in paths.items()}
 
@@ -354,102 +352,10 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertTrue(_fifa_fc27_smali_is_patched(root))
             self.assertEqual(
                 {key for key in after if after[key] != before[key]},
-                {"functions", "environment", "fifa", "helpers", "settings"},
+                {"settings"},
             )
-            for key in ("altered", "storage", "eaio", "rwfilesystem"):
-                self.assertEqual(after[key], before[key], f"{key} must remain byte-for-byte original")
-
-            functions = paths["functions"].read_text(encoding="utf-8")
-            self.assertIn("getApplicationContext()Landroid/content/Context;", functions)
-            function_start = functions.index(
-                ".method public static getPathToAndroidUnprotectedDir("
-            )
-            function_end = functions.index(".end method", function_start)
-            function_method = functions[function_start:function_end]
-            base_context_call = "ContextWrapper;->getBaseContext()Landroid/content/Context;"
-            files_dir_call = "Landroid/content/Context;->getFilesDir()Ljava/io/File;"
-            self.assertIn("instance-of v1, v0, Landroid/content/ContextWrapper;", function_method)
-            self.assertIn(base_context_call, function_method)
-            self.assertIn("goto :cond_cnph_unwrap_private_context", function_method)
-            self.assertIn("const/16 v1, 0x8", function_method)
-            self.assertIn(":cond_cnph_private_context_base", function_method)
-            self.assertIn(files_dir_call, function_method)
-            self.assertLess(function_method.index(":cond_cnph_private_context_base"), function_method.index(files_dir_call))
-            self.assertIn('const-string v2, "AndUnpr"', function_method)
-            self.assertIn(":cond_cnph_external_root", function_method)
-            self.assertIn("getPathToSDcardFromAndroidDir_pattern", function_method)
-
-            expansion_start = functions.index(
-                ".method static getAPKExpansionFiles(Landroid/content/Context;II)[Ljava/lang/String;"
-            )
-            expansion_end = functions.index(".end method", expansion_start)
-            expansion_method = functions[expansion_start:expansion_end]
-            self.assertIn(
-                "invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;"
-                "->getExternalStorageDirectory()Ljava/io/File;",
-                expansion_method,
-            )
-            self.assertNotIn(
-                "Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;",
-                expansion_method,
-            )
-            self.assertIn(
-                "Landroid/os/Environment;->getExternalStorageState()Ljava/lang/String;",
-                expansion_method,
-                "the mount-state check remains Android's original API",
-            )
-
-            environment = paths["environment"].read_text(encoding="utf-8")
-            environment_start = environment.index(
-                ".method public static getExternalStorageDirectory()Ljava/io/File;"
-            )
-            environment_end = environment.index(".end method", environment_start)
-            environment_method = environment[environment_start:environment_end]
-            self.assertIn('const-string v1, "AndUnpr"', environment_method)
-            self.assertIn(
-                "Functions;->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
-                environment_method,
-            )
-            self.assertIn("File;->getParentFile()Ljava/io/File;", environment_method)
-            self.assertIn(":cond_cnph_environment_shared_root", environment_method)
-            shared_fallback = "Settings;->ExternalStorageDirectory:Ljava/lang/String;"
-            self.assertIn(shared_fallback, environment_method)
-            self.assertLess(
-                environment_method.index(":cond_cnph_environment_shared_root"),
-                environment_method.index(shared_fallback),
-            )
-
-            fifa = paths["fifa"].read_text(encoding="utf-8")
-            self.assertIn("GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;", fifa)
-            self.assertIn("myContext:Landroid/content/Context;", fifa)
-            primary_start = fifa.index(
-                ".method public static GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;"
-            )
-            primary_end = fifa.index(".end method", primary_start)
-            primary_method = fifa[primary_start:primary_end]
-            self.assertIn(
-                "Functions;->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
-                primary_method,
-            )
-            self.assertIn("File;->getParentFile()Ljava/io/File;", primary_method)
-            self.assertNotIn("Environment;->getExternalStorageDirectory()", primary_method)
-            self.assertIn("Settings;->ExternalStorageDirectory:Ljava/lang/String;", primary_method)
-            self.assertEqual(
-                fifa.count("->GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;"),
-                4,
-            )
-            self.assertEqual(
-                fifa.count("Environment;->getExternalStorageDirectory()Ljava/io/File;"),
-                0,
-                "The primary helper must use the canonical AndUnpr resolver and avoid Environment recursion.",
-            )
-
-            helpers = paths["helpers"].read_text(encoding="utf-8")
-            self.assertEqual(
-                helpers.count("GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;"),
-                3,
-            )
-            self.assertNotIn("Environment;->getExternalStorageDirectory()", helpers)
+            for key in ("altered", "functions", "environment", "fifa", "helpers"):
+                self.assertEqual(after[key], before[key], f"{key} must retain the original shared AndUnpr behavior")
 
             settings = paths["settings"].read_text(encoding="utf-8")
             self.assertIn('const-string v0, "AndUnpr"', settings)
@@ -478,6 +384,15 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 r"const/4 v2, 0x1\s+invoke-static \{v1, v2\}, "
                 r"Lcom/fastman92/main_activity_launcher/Functions;->getPathToAndroidUnprotectedDir",
             )
+
+            functions = paths["functions"].read_text(encoding="utf-8")
+            self.assertNotIn(":cond_cnph_private_context_base", functions)
+            self.assertNotIn("ContextWrapper;->getBaseContext()", functions)
+            self.assertIn("getPathToSDcardFromAndroidDir_pattern", functions)
+            environment = paths["environment"].read_text(encoding="utf-8")
+            self.assertNotIn(":cond_cnph_environment_shared_root", environment)
+            self.assertNotIn("getPathToAndroidUnprotectedDir", environment)
+            self.assertIn("Settings;->ExternalStorageDirectory:Ljava/lang/String;", environment)
 
             patched_snapshot = {key: path.read_bytes() for key, path in paths.items()}
             _patch_fifa_fc27_smali(root)
@@ -551,34 +466,31 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 _patch_fifa_fc27_smali(root)
 
 
-    def test_fifa_andunpr_resolves_inside_the_package_private_files_directory(self):
+    def test_fifa_andunpr_keeps_the_original_shared_root(self):
         self.assertEqual(FIFA_FC27_PRIVATE_ROOT, "AndUnpr")
-        self.assertEqual(
-            FIFA_FC27_FINAL_ROOT,
-            "/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr",
-        )
-        self.assertTrue(FIFA_FC27_FINAL_ROOT.endswith("/files/" + FIFA_FC27_PRIVATE_ROOT))
+        self.assertEqual(FIFA_FC27_RECEIVER_ROOT, "shared:AndUnpr")
+        self.assertEqual(FIFA_FC27_FINAL_ROOT, "/storage/emulated/0/AndUnpr")
         self.assertEqual(FIFA_FC27_GAME_NAME, "FIFA (FC Mobile)")
-        self.assertNotIn("/storage/emulated", FIFA_FC27_PRIVATE_ROOT)
-        self.assertNotIn("/Android/data/", FIFA_FC27_PRIVATE_ROOT)
         source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
-        self.assertNotIn("/storage/emulated/0/AndUnpr", source)
-        self.assertNotIn("shared:AndUnpr", source)
+        self.assertIn('FIFA_FC27_RECEIVER_ROOT = "shared:AndUnpr"', source)
+        self.assertIn('FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"', source)
+        self.assertNotIn("/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr", source)
 
 
-    def test_fifa_private_layout_is_direct_and_staging_is_not_configured(self):
-        self.assertEqual(FIFA_FC27_PRIVATE_ROOT, "AndUnpr")
+    def test_fifa_uses_stored_archives_then_starts_the_phone_unpacker(self):
         source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
-        direct_install = source.split("def run_fifa_fc27_private_install(", 1)[1]
-        self.assertIn('FIFA_FC27_RECEIVER_ROOT = FIFA_FC27_PRIVATE_ROOT', source)
-        self.assertIn("private_root=FIFA_FC27_PRIVATE_ROOT", source)
-        self.assertIn("transfer.upload_trees(", source)
-        self.assertNotIn("shared_root=", source)
-        self.assertNotIn("/storage/emulated/0/AndUnpr", source)
-        self.assertNotIn("stage_root", direct_install)
-        self.assertNotIn("_remote_tree_summary(", direct_install)
-        self.assertNotIn("_verify_remote_obb(", direct_install)
-        self.assertNotIn("_promote_staged_fifa_root(", direct_install)
+        sender = source.split("def _send_fifa_fc27_archives_to_shared_root(", 1)[1].split(
+            "def run_fifa_fc27_private_install(", 1
+        )[0]
+        self.assertIn('FIFA_FC27_RECEIVER_ROOT = "shared:AndUnpr"', source)
+        self.assertIn("shared_root=FIFA_FC27_FINAL_ROOT", sender)
+        self.assertIn("transfer.upload_files(", sender)
+        self.assertIn("transfer.begin_archive_extraction(archive_id)", sender)
+        self.assertLess(sender.index("transfer.upload_files("), sender.index("transfer.begin_archive_extraction(archive_id)"))
+        self.assertIn("compression=zipfile.ZIP_STORED", source)
+        self.assertIn("FIFA_FC27_ARCHIVE_MAX_BYTES = 1024 * 1024 * 1024", source)
+        self.assertNotIn("transfer.upload_trees(", sender)
+        self.assertNotIn("private_root=FIFA_FC27_PRIVATE_ROOT", sender)
 
 
     def test_fifa_engine_has_no_classes3_rejection_or_backup_promotion(self):
@@ -608,7 +520,7 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                 node for node in app.findall("meta-data")
                 if node.get(android_ns + "name") == "com.kafianet.privategame.ROOT"
             )
-            self.assertEqual(root_meta.get(android_ns + "value"), "AndUnpr")
+            self.assertEqual(root_meta.get(android_ns + "value"), "shared:AndUnpr")
             self.assertEqual(app.get(android_ns + "requestLegacyExternalStorage"), "true")
             self.assertTrue(app.find("activity") is not None)
             self.assertTrue(app.find("service") is not None)
@@ -621,28 +533,22 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertEqual(parsed.find("uses-sdk").get(android_ns + "targetSdkVersion"), "27")
 
 
-    def test_fifa_uses_the_578_batch_transport_without_shared_storage(self):
-        self.assertEqual(FIFA_FC27_PRIVATE_ROOT, "AndUnpr")
-        self.assertEqual(FIFA_FC27_RECEIVER_ROOT, "AndUnpr")
+    def test_fifa_archive_transfer_replaces_files_without_prechecking_targets(self):
         source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
-        direct_install = source.split("def run_fifa_fc27_private_install(", 1)[1]
-        self.assertIn("PrivateGameTransferSession(", source)
-        self.assertIn("private_root=FIFA_FC27_PRIVATE_ROOT", source)
-        self.assertNotIn("shared_root=", source)
-        self.assertNotIn("/storage/emulated/0/AndUnpr", source)
-        self.assertIn("transfer.upload_trees(", source)
-        self.assertNotIn("upload_trees_streaming(", source)
-        self.assertNotIn('"/batch-stream"', source)
-        self.assertIn('(sources.data1.path, "data/" + FIFA_FC27_DATA1_NAME)', source)
-        self.assertIn('(sources.data2.path, "data/" + FIFA_FC27_DATA2_NAME)', source)
-        self.assertIn('(sources.obb.path, "obb/" + FIFA_FC27_OBB_NAME)', source)
-        self.assertNotIn("_grant_fifa_andunpr_permissions(adb)", direct_install)
+        receiver = (
+            ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
+            / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(FIFA_FC27_RECEIVER_ROOT, "shared:AndUnpr")
+        self.assertEqual(FIFA_FC27_FINAL_ROOT, "/storage/emulated/0/AndUnpr")
+        self.assertIn("transfer.upload_files(", source)
+        self.assertIn("transfer.begin_archive_extraction(archive_id)", source)
+        self.assertIn("new FileOutputStream(destination, false)", receiver)
+        self.assertIn("if (!archive.delete())", receiver)
+        self.assertIn('"/archives/unpack/start"', receiver)
+        self.assertNotIn("getFD().sync()", receiver)
         self.assertNotIn("tarfile", source)
         self.assertNotIn("toybox", source)
-        self.assertNotIn("_write_fifa_fc27_tar_stream", source)
-        self.assertNotIn("stage_root", direct_install)
-        self.assertNotIn("_remote_tree_summary(", direct_install)
-        self.assertNotIn("_promote_staged_fifa_root(", direct_install)
 
 
     def test_fifa_receiver_dex_is_embedded_and_checked(self):
@@ -690,6 +596,45 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertEqual(Path(sources.data2.path).name, FIFA_FC27_DATA2_NAME)
             self.assertEqual(Path(sources.obb.path).name, FIFA_FC27_OBB_NAME)
 
+
+    def test_stored_archives_keep_each_large_file_whole_without_compression(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _make_fc27_source(root)
+            large_payload = b"one-large-file-that-is-never-split"
+            large_source = root / FIFA_FC27_DATA1_NAME / "files" / "large-original.bin"
+            large_source.write_bytes(large_payload)
+            sources = resolve_fifa_fc27_sources(root)
+            archive_dir = root / "archive-output"
+
+            archives = _create_fifa_transfer_archives(
+                sources,
+                archive_dir,
+                archive_max_bytes=8,
+            )
+            self.assertGreater(len(archives), 1)
+
+            found_large_file = False
+            for archive_path in archives:
+                with zipfile.ZipFile(archive_path, "r") as archive:
+                    self.assertTrue(all(
+                        item.compress_type == zipfile.ZIP_STORED
+                        for item in archive.infolist()
+                    ))
+                    manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                    self.assertEqual(manifest["format"], "CNPH_FC27_STORED_ARCHIVE_V1")
+                    for entry in manifest["entries"]:
+                        if entry["path"].endswith("/large-original.bin"):
+                            found_large_file = True
+                            payload_entry = archive.getinfo(entry["payload"])
+                            self.assertEqual(payload_entry.file_size, len(large_payload))
+                            self.assertEqual(archive.read(entry["payload"]), large_payload)
+                            self.assertEqual(
+                                len(manifest["entries"]),
+                                1,
+                                "an oversized source file remains whole in its own archive",
+                            )
+            self.assertTrue(found_large_file)
 
     def test_source_discovery_matches_data1_data2_and_obb_layout(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -770,65 +715,41 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             )
 
 
-    def test_fifa_smali_verifier_reports_the_exact_missing_private_root_branch(self):
+    def test_fifa_verifier_rejects_a_partial_private_root_redirect(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = _make_original_root_smali_fixture(Path(temporary))
-            functions = root / "smali" / "com" / "fastman92" / "main_activity_launcher" / "Functions.smali"
-            original_functions = functions.read_text(encoding="utf-8")
-            _patch_fifa_fc27_smali(root)
-            functions.write_text(original_functions, encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, r"Functions\.smali.*AndUnpr private-storage branch"):
-                _verify_fifa_fc27_smali_patch(root)
-
-    def test_fifa_manifest_verifier_reports_the_actual_wrong_root_value(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            android_ns = "{http://schemas.android.com/apk/res/android}"
-            manifest = ET.Element("manifest")
-            application = ET.SubElement(manifest, "application")
-            meta = ET.SubElement(application, "meta-data")
-            meta.set(android_ns + "name", "com.kafianet.privategame.ROOT")
-            meta.set(android_ns + "value", "shared:AndUnpr")
-            ET.ElementTree(manifest).write(
-                root / "AndroidManifest.xml", encoding="utf-8", xml_declaration=True
-            )
-            with self.assertRaisesRegex(ValueError, r"expected='AndUnpr', actual='shared:AndUnpr'"):
-                _verify_fifa_fc27_receiver_manifest(root)
-
-
-
-    def test_fifa_private_root_branch_survives_apktool_label_regeneration(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _make_original_root_smali_fixture(Path(temporary))
-            _patch_fifa_fc27_smali(root)
-            functions_path = (
+            functions = (
                 root / "smali" / "com" / "fastman92"
                 / "main_activity_launcher" / "Functions.smali"
             )
-            original = functions_path.read_text(encoding="utf-8")
-            redecoded = original.replace(
-                ":cond_cnph_external_root", ":cond_0"
-            ).replace(
-                ":cond_cnph_private_context_missing", ":cond_1"
+            original = functions.read_text(encoding="utf-8")
+            anchor = "    .line 125\n"
+            injected = (
+                "    .line 125\n"
+                '    const-string v0, "AndUnpr"\n'
+                "    sget-object v1, Lcom/fastman92/main_activity_launcher/Settings;->AndroidDirectory:Ljava/lang/String;\n"
             )
-            self.assertNotEqual(original, redecoded)
-            functions_path.write_text(redecoded, encoding="utf-8")
+            self.assertEqual(original.count(anchor), 1)
+            functions.write_text(original.replace(anchor, injected, 1), encoding="utf-8")
+            with self.assertRaisesRegex(
+                ValueError, "FIFA must retain the original shared external AndUnpr root"
+            ):
+                _verify_fifa_fc27_smali_patch(root)
 
-            fifa_path = root / "smali" / "com" / "ea" / "gp" / "fifaworld" / "fifa.smali"
-            fifa_original = fifa_path.read_text(encoding="utf-8")
-            fifa_redecoded = fifa_original.replace(
-                ":cond_cnph_external_root", ":cond_0"
-            )
-            self.assertNotEqual(fifa_original, fifa_redecoded)
-            fifa_path.write_text(fifa_redecoded, encoding="utf-8")
-
-            self.assertTrue(_verify_fifa_fc27_smali_patch(root))
-            functions_snapshot = functions_path.read_bytes()
-            fifa_snapshot = fifa_path.read_bytes()
-
+    def test_fifa_shared_roots_remain_unchanged_after_repeated_nomedia_patching(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _make_original_root_smali_fixture(Path(temporary))
+            paths = [
+                root / "smali" / "com" / "fastman92" / "main_activity_launcher" / name
+                for name in ("Functions.smali", "Environment.smali")
+            ]
             _patch_fifa_fc27_smali(root)
-            self.assertEqual(functions_snapshot, functions_path.read_bytes())
-            self.assertEqual(fifa_snapshot, fifa_path.read_bytes())
+            first = [path.read_bytes() for path in paths]
+            _patch_fifa_fc27_smali(root)
+            self.assertEqual(first, [path.read_bytes() for path in paths])
+            self.assertNotIn(":cond_cnph_private_context_base", paths[0].read_text(encoding="utf-8"))
+            self.assertNotIn(":cond_cnph_environment_shared_root", paths[1].read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

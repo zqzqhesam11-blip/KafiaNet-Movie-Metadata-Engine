@@ -196,6 +196,48 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         with self.assertRaisesRegex(PrivateGameTransferError, "Activity class does not exist"):
             session._control_activity("start")
 
+
+    def test_health_accepts_fifa_shared_andunpr_root(self):
+        session = self.make_session(
+            "com.ea.gp.fifaworld1",
+            "",
+            "/storage/emulated/0/AndUnpr",
+        )
+        session.host_port = 43862
+        session._http_json = lambda *args, **kwargs: (
+            200,
+            {
+                "ok": True,
+                "service": "CN PlayHub Private Game Receiver",
+                "protocol": 1,
+                "package": "com.ea.gp.fifaworld1",
+                "root": "/storage/emulated/0/AndUnpr",
+                "storage_ready": True,
+            },
+        )
+        result = session._health()
+        self.assertEqual(result["root"], "/storage/emulated/0/AndUnpr")
+
+    def test_archive_trigger_keeps_in_game_receiver_alive_after_usb_disconnect(self):
+        session = self.make_session(
+            "com.ea.gp.fifaworld1",
+            "",
+            "/storage/emulated/0/AndUnpr",
+        )
+        session.host_port = 45678
+        session.control_started = True
+        session._http_json = lambda *args, **kwargs: (
+            202,
+            {"ok": True, "started": True, "archives": 2},
+        )
+        stop_commands = []
+        session._control_activity = lambda command: stop_commands.append(command)
+        result = session.begin_archive_extraction("0123456789abcdef01234567")
+        self.assertTrue(result["started"])
+        self.assertTrue(session.keep_receiver_alive)
+        session.close()
+        self.assertEqual(stop_commands, [])
+
     def test_private_fifa_health_rejects_the_old_public_and_android_data_roots(self):
         for old_root in (
             "/storage/emulated/0/AndUnpr",
@@ -515,32 +557,38 @@ class PrivateGameTransferSimulation(unittest.TestCase):
             self.assertEqual((root / "disc" / "game.iso").read_bytes(), b"iso")
             self.assertEqual((root / "title-update.bin").read_bytes(), b"tu8")
 
-    def test_game_transfer_keeps_578_batch_and_fifa_uses_only_private_root(self):
+    def test_game_transfer_keeps_578_batch_and_fifa_uses_stored_archives(self):
         source = (ROOT / "engine" / "private_game_transfer.py").read_text(encoding="utf-8")
         self.assertIn("PRIVATE_GAME_RECEIVER_ACTIVITY", source)
         self.assertIn('["forward", "tcp:0"', source)
         self.assertIn('connection.putrequest("POST", "/batch")', source)
         self.assertIn('"X-CNPH-Batch-File-Count"', source)
+        self.assertIn('"/archives/unpack/start?"', source)
         receiver = (
             ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
             / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
         ).read_text(encoding="utf-8")
         self.assertIn('"/batch"', receiver)
         self.assertIn('"/batch/status"', receiver)
+        self.assertIn('"/archives/unpack/start"', receiver)
         self.assertIn("batchProgress.put(transferId, displayIndex)", receiver)
-        # The generic receiver may retain its legacy shared-root branch,
-        # but FIFA's manifest and sender must never select it.
         self.assertIn('"shared:AndUnpr"', receiver)
         self.assertIn('"/storage/emulated/0/AndUnpr"', receiver)
+        self.assertIn("extractOneFifaArchive(archive, root)", receiver)
+        self.assertIn("if (!archive.delete())", receiver)
+        self.assertIn("new FileOutputStream(destination, false)", receiver)
         self.assertNotIn("getFD().sync()", receiver)
         self.assertNotIn("getOrDefault(", receiver)
         fifa_source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
         self.assertIn('FIFA_FC27_PRIVATE_ROOT = "AndUnpr"', fifa_source)
-        self.assertIn("FIFA_FC27_RECEIVER_ROOT = FIFA_FC27_PRIVATE_ROOT", fifa_source)
-        self.assertIn("private_root=FIFA_FC27_PRIVATE_ROOT", fifa_source)
-        self.assertNotIn("shared_root=", fifa_source)
-        self.assertNotIn('"/storage/emulated/0/AndUnpr"', fifa_source)
-        self.assertIn("transfer.upload_trees(", fifa_source)
+        self.assertIn('FIFA_FC27_RECEIVER_ROOT = "shared:AndUnpr"', fifa_source)
+        self.assertIn('FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"', fifa_source)
+        self.assertIn("shared_root=FIFA_FC27_FINAL_ROOT", fifa_source)
+        self.assertIn("transfer.upload_files(", fifa_source)
+        self.assertIn("transfer.begin_archive_extraction(archive_id)", fifa_source)
+        self.assertIn("compression=zipfile.ZIP_STORED", fifa_source)
+        self.assertIn("files are never split into chunks.", fifa_source)
+        self.assertNotIn("transfer.upload_trees(", fifa_source)
         self.assertNotIn("upload_trees_streaming(", fifa_source)
         self.assertNotIn('"/batch-stream"', receiver)
         self.assertNotIn("ChunkedInputStream", receiver)

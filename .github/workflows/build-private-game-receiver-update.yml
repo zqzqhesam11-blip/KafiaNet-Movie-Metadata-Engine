@@ -1,14 +1,6 @@
 name: CN PlayHub - FIFA Private Receiver Update Only
 
 on:
-  push:
-    branches:
-      - feature/ui-requested-updates-20261221
-    paths:
-      - '.github/workflows/build-private-game-receiver-update.yml'
-      - 'android/private-game-receiver/src/main/java/com/kafianet/privategame/**'
-      - 'scripts/build_private_game_receiver.ps1'
-      - 'scripts/apply_cn_playhub_update.ps1'
   workflow_dispatch:
 
 concurrency:

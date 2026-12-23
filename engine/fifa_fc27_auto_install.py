@@ -1,9 +1,10 @@
-"""FIFA FC 27 patcher using app-private files/AndUnpr and the #578 batch transport."""
+"""FIFA FC 27 root-storage installer with stored archives and deferred on-device extraction."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 import base64
 import hashlib
+import json
 import os
 import stat
 from pathlib import Path
@@ -58,10 +59,11 @@ FIFA_FC27_TEST_CERT_URL = (
 )
 
 FIFA_FC27_PRIVATE_ROOT = "AndUnpr"
-FIFA_FC27_RECEIVER_ROOT = FIFA_FC27_PRIVATE_ROOT
-FIFA_FC27_FINAL_ROOT = (
-    f"/data/user/0/{FIFA_FC27_PACKAGE}/files/{FIFA_FC27_PRIVATE_ROOT}"
-)
+FIFA_FC27_RECEIVER_ROOT = "shared:AndUnpr"
+FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"
+FIFA_FC27_ARCHIVE_STAGING_DIRECTORY = "._cnph_fc27_archives"
+FIFA_FC27_ARCHIVE_MAX_BYTES = 1024 * 1024 * 1024
+FIFA_FC27_ARCHIVE_FORMAT = "CNPH_FC27_STORED_ARCHIVE_V1"
 
 _APK_PACKAGE_RE = re.compile(
     r"package:\s+name='([^']+)'\s+versionCode='(\d+)'(?:\s+versionName='([^']*)')?",
@@ -243,6 +245,122 @@ def resolve_fifa_fc27_sources(
         obb=stats(obb, root),
         fast_transfer=bool(fast_transfer),
     )
+
+def _create_fifa_transfer_archives(
+    sources: FifaFc27Sources,
+    destination_dir: str | Path,
+    *,
+    archive_max_bytes: int = FIFA_FC27_ARCHIVE_MAX_BYTES,
+) -> list[Path]:
+    """Make approximately 1-GiB ZIP_STORED archives without splitting source files.
+
+    Stored entries are byte-for-byte copies: no Deflate compression. If one
+    source file is larger than the target archive size, it stays whole in one
+    larger archive rather than being divided into pieces.
+    """
+    limit = int(archive_max_bytes)
+    if limit < 1:
+        raise ValueError("حجم أرشيف FIFA يجب أن يكون أكبر من صفر.")
+    output_dir = Path(destination_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    source_trees = (
+        (Path(sources.data1.path), "data/" + FIFA_FC27_DATA1_NAME),
+        (Path(sources.data2.path), "data/" + FIFA_FC27_DATA2_NAME),
+        (Path(sources.obb.path), "obb/" + FIFA_FC27_OBB_NAME),
+    )
+    file_sources: list[tuple[Path, str, int]] = []
+    for tree_root, remote_root in source_trees:
+        if not tree_root.is_dir():
+            raise FileNotFoundError("مجلد FIFA غير موجود لإنشاء الأرشيف: " + str(tree_root))
+        for current, directory_names, file_names in os.walk(
+            tree_root, topdown=True, followlinks=False
+        ):
+            current_path = Path(current)
+            directory_names.sort(key=str.casefold)
+            file_names.sort(key=str.casefold)
+            for name in directory_names:
+                child = current_path / name
+                if child.is_symlink():
+                    raise ValueError("مصدر FIFA يحتوي رابطًا رمزيًا: " + str(child))
+            for name in file_names:
+                source = current_path / name
+                if source.is_symlink() or not source.is_file():
+                    raise ValueError("عنصر FIFA ليس ملفًا عاديًا: " + str(source))
+                relative = source.relative_to(tree_root).as_posix()
+                file_sources.append((
+                    source,
+                    remote_root + "/" + relative,
+                    int(source.stat().st_size),
+                ))
+
+    if not file_sources:
+        raise ValueError("لا توجد ملفات FIFA لإنشاء الأرشيفات.")
+
+    plans: list[list[tuple[Path, str, int]]] = []
+    current_plan: list[tuple[Path, str, int]] = []
+    current_bytes = 0
+
+    def flush_plan() -> None:
+        nonlocal current_plan, current_bytes
+        if current_plan:
+            plans.append(current_plan)
+        current_plan = []
+        current_bytes = 0
+
+    for item in file_sources:
+        _source, _relative, size = item
+        if current_plan and current_bytes + size > limit:
+            flush_plan()
+        current_plan.append(item)
+        current_bytes += size
+        # Oversized single files are written intact into their own archive.
+        if size > limit or current_bytes >= limit:
+            flush_plan()
+    flush_plan()
+
+    archives: list[Path] = []
+    for archive_index, plan in enumerate(plans, 1):
+        archive_path = output_dir / ("archive-{0:06d}.zip".format(archive_index))
+        manifest_entries: list[dict[str, Any]] = []
+        for entry_index, (_source, relative_path, size) in enumerate(plan, 1):
+            manifest_entries.append({
+                "path": relative_path,
+                "payload": "payload/{0:06d}.bin".format(entry_index),
+                "size": size,
+            })
+        manifest = {
+            "format": FIFA_FC27_ARCHIVE_FORMAT,
+            "index": archive_index,
+            "entries": manifest_entries,
+        }
+
+        with zipfile.ZipFile(
+            archive_path,
+            mode="w",
+            compression=zipfile.ZIP_STORED,
+            allowZip64=True,
+        ) as archive:
+            archive.writestr(
+                "manifest.json",
+                json.dumps(
+                    manifest, ensure_ascii=False, separators=(",", ":")
+                ).encode("utf-8"),
+                compress_type=zipfile.ZIP_STORED,
+            )
+            for entry_index, (source, _relative_path, size) in enumerate(plan, 1):
+                payload_name = "payload/{0:06d}.bin".format(entry_index)
+                info = zipfile.ZipInfo(payload_name)
+                info.compress_type = zipfile.ZIP_STORED
+                info.file_size = size
+                with source.open("rb") as input_stream:
+                    with archive.open(info, mode="w", force_zip64=True) as output_stream:
+                        shutil.copyfileobj(input_stream, output_stream, length=4 * 1024 * 1024)
+
+        archives.append(archive_path)
+
+    return archives
+
 
 
 _FIFA_FC27_SETTINGS_LOADER_SIGNATURE = (
@@ -921,14 +1039,11 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
     function_branch_present = _fifa_smali_branch_matches(
         function_instructions, _FIFA_FC27_PRIVATE_FUNCTION_BRANCH
     )
-    if not function_branch_present and _fifa_smali_private_branch_markers_present(
+    if function_branch_present or _fifa_smali_private_branch_markers_present(
         function_instructions, _FIFA_FC27_PRIVATE_FUNCTION_BRANCH
     ):
-        raise ValueError("Fastman92 private-root redirect is partial or misplaced.")
-    function_fallback = (
-        function_instructions[len(_FIFA_FC27_PRIVATE_FUNCTION_BRANCH):]
-        if function_branch_present else function_instructions
-    )
+        raise ValueError("FIFA must retain the original shared external AndUnpr root.")
+    function_fallback = function_instructions
     if (
         "sget-object v0, Lcom/fastman92/main_activity_launcher/Functions;->getPathToSDcardFromAndroidDir_pattern:Ljava/util/regex/Pattern;"
         not in function_fallback
@@ -946,17 +1061,11 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
     environment_branch_present = _fifa_smali_branch_matches(
         environment_instructions, _FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH
     )
-    if (
-        not environment_branch_present
-        and _fifa_smali_private_branch_markers_present(
-            environment_instructions, _FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH
-        )
+    if environment_branch_present or _fifa_smali_private_branch_markers_present(
+        environment_instructions, _FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH
     ):
-        raise ValueError("Fastman92 Environment private-root branch is partial or misplaced.")
-    environment_fallback = (
-        environment_instructions[len(_FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH):]
-        if environment_branch_present else environment_instructions
-    )
+        raise ValueError("FIFA must retain Android's original shared external-storage root.")
+    environment_fallback = environment_instructions
     if _normalise_fifa_smali_branch_labels(
         environment_fallback
     ) != _normalise_fifa_smali_branch_labels([
@@ -971,6 +1080,31 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
         "return-object v0",
     ]):
         raise ValueError("Fastman92's original non-AndUnpr external-storage fallback changed.")
+
+
+    fifa_path = _find_fifa_class_smali_file(decoded_dir, "com/ea/gp/fifaworld/fifa.smali")
+    fifa_text = fifa_path.read_text(encoding="utf-8")
+    for signature, expected_count in _FIFA_FC27_FIFA_ROOT_REPLACEMENTS:
+        block, _, _ = _extract_fifa_smali_method(fifa_text, signature)
+        instructions = _fifa_smali_instructions(block)
+        if instructions.count(_FIFA_FC27_EXTERNAL_ROOT_CALL) != expected_count or _FIFA_FC27_EFFECTIVE_ROOT_CALL in instructions:
+            raise ValueError("FIFA must retain its original shared AndUnpr lookup: " + signature)
+
+    helpers_path = _find_fifa_class_smali_file(
+        decoded_dir, "com/google/android/vending/expansion/downloader/Helpers.smali"
+    )
+    helpers_text = helpers_path.read_text(encoding="utf-8")
+    for signature, expected_count in _FIFA_FC27_HELPER_ROOT_REPLACEMENTS:
+        block, _, _ = _extract_fifa_smali_method(helpers_text, signature)
+        instructions = _fifa_smali_instructions(block)
+        if instructions.count(_FIFA_FC27_EXTERNAL_ROOT_CALL) != expected_count or _FIFA_FC27_EFFECTIVE_ROOT_CALL in instructions:
+            raise ValueError("Expansion downloader must retain the original shared AndUnpr lookup: " + signature)
+
+    for signature, expected_count in _FIFA_FC27_FUNCTION_EXTERNAL_ROOT_REPLACEMENTS:
+        block, _, _ = _extract_fifa_smali_method(functions_text, signature)
+        instructions = _fifa_smali_instructions(block)
+        if instructions.count(_FIFA_FC27_ANDROID_EXTERNAL_ROOT_CALL) != expected_count or _FIFA_FC27_EXTERNAL_ROOT_CALL in instructions:
+            raise ValueError("Fastman92 expansion lookup must retain Android's original external root: " + signature)
 
     storage_text = storage.read_text(encoding="utf-8")
     if "GetPrivateStorageDirectory" in storage_text:
@@ -1074,10 +1208,6 @@ def _verify_fifa_fc27_smali_patch(decoded_dir: Path) -> bool:
     except Exception as exc:
         raise ValueError(f"original FIFA/Fastman92 storage-path preservation check failed: {type(exc).__name__}: {exc}") from exc
 
-    try:
-        _verify_fifa_fc27_private_root_redirects(decoded_dir)
-    except Exception as exc:
-        raise ValueError(f"private files/AndUnpr redirect check failed: {type(exc).__name__}: {exc}") from exc
     return True
 
 
@@ -1091,7 +1221,6 @@ def _fifa_fc27_smali_is_patched(decoded_dir: Path) -> bool:
 def _patch_fifa_fc27_smali(decoded_dir: Path) -> None:
     settings_loader = _find_fifa_smali_file(decoded_dir, "SettingsLoader.smali")
     _verify_fifa_fc27_original_roots(decoded_dir)
-    _patch_fifa_fc27_private_root_redirects(decoded_dir)
     _rewrite_fifa_fc27_nomedia_guard(settings_loader, apply=True)
     _verify_fifa_fc27_smali_patch(decoded_dir)
 
@@ -1360,9 +1489,9 @@ def _verify_fifa_fc27_apk_root(
 
             stage = "Smali .nomedia and storage-path checks"
             _verify_fifa_fc27_smali_patch(decoded_dir)
-            report("PASS | .nomedia bypass, original paths, and private AndUnpr redirects")
+            report("PASS | .nomedia bypass and original shared AndUnpr paths")
 
-            stage = "AndroidManifest receiver and private-root checks"
+            stage = "AndroidManifest receiver and shared-root checks"
             _verify_fifa_fc27_receiver_manifest(decoded_dir)
             report("PASS | manifest root, receiver activity/service, and permissions")
 
@@ -2146,76 +2275,100 @@ def _ensure_fifa_apk_installed(
 
 
 
-def _stream_fifa_fc27_to_private_storage(
+def _send_fifa_fc27_archives_to_shared_root(
     adb: _SafeGtaIvAdb,
     engine: Any,
     sources: FifaFc27Sources,
 ) -> None:
+    """Send all stored ZIPs to public AndUnpr, then start offline extraction."""
     engine.progressChanged.emit(3, "--", "--")
-    engine.statusChanged.emit("FIFA إلى التخزين الخاص files/AndUnpr")
+    engine.statusChanged.emit("جاري تجهيز أرشيفات FIFA دون ضغط البيانات...")
+    archive_id = secrets.token_hex(12)
     transfer = PrivateGameTransferSession(
         engine=engine,
         adb=adb,
         device=str(adb.device),
         package_id=FIFA_FC27_PACKAGE,
-        private_root=FIFA_FC27_PRIVATE_ROOT,
+        private_root="",
+        shared_root=FIFA_FC27_FINAL_ROOT,
     )
     try:
-        health = transfer.start()
-        actual_root = str(health.get("root") or "").replace("\\", "/")
-        expected_roots = {
-            "/data/user/0/" + FIFA_FC27_PACKAGE + "/files/" + FIFA_FC27_PRIVATE_ROOT,
-            "/data/data/" + FIFA_FC27_PACKAGE + "/files/" + FIFA_FC27_PRIVATE_ROOT,
-        }
-        if actual_root not in expected_roots:
-            raise PrivateGameTransferError(
-                "مستقبل FIFA أكد مسارًا غير محمي أو غير مطابق: " + actual_root
+        with tempfile.TemporaryDirectory(prefix="cnph_fc27_archives_") as temporary:
+            archives = _create_fifa_transfer_archives(
+                sources,
+                Path(temporary) / "archives",
             )
+            if not archives:
+                raise PrivateGameTransferError("لم يتم إنشاء أرشيفات FIFA.")
+            total_archive_bytes = sum(item.stat().st_size for item in archives)
 
-        last_progress_at = 0.0
-        last_percent = 3
-
-        def report_progress(done_bytes, total_bytes, file_index, file_count, file_name):
-            nonlocal last_progress_at, last_percent
-            now = time.monotonic()
-            if now - last_progress_at < 0.15 and file_index < file_count:
-                return
-            if total_bytes > 0:
-                ratio = min(1.0, max(0.0, done_bytes / total_bytes))
-                percent = min(99, max(last_percent, 3 + int(ratio * 96)))
-            else:
-                percent = min(95, max(last_percent, 3 + int(done_bytes / (128 * 1024 * 1024))))
-            last_percent = percent
-            engine.progressChanged.emit(percent, "--", "--")
-            engine.statusChanged.emit(
-                "FIFA: {0:.2f} GB مرسلة | {1}".format(
-                    done_bytes / (1024 * 1024 * 1024), file_name
+            health = transfer.start()
+            actual_root = str(health.get("root") or "").replace("\\", "/")
+            if actual_root != FIFA_FC27_FINAL_ROOT:
+                raise PrivateGameTransferError(
+                    "مستقبل FIFA ليس على جذر AndUnpr الأصلي: " + actual_root
                 )
-            )
-            last_progress_at = now
 
-        uploaded_files, planned_files = transfer.upload_trees(
-            [
-                (sources.data1.path, "data/" + FIFA_FC27_DATA1_NAME),
-                (sources.data2.path, "data/" + FIFA_FC27_DATA2_NAME),
-                (sources.obb.path, "obb/" + FIFA_FC27_OBB_NAME),
-            ],
-            progress_callback=report_progress,
-            transfer_id="fc27-" + secrets.token_hex(12),
-            completed_before=0,
-        )
-        if uploaded_files != planned_files:
-            raise PrivateGameTransferError(
-                f"دفعة FIFA لم تتضمن جميع الملفات المطلوبة: {uploaded_files}/{planned_files}."
+            last_progress_at = 0.0
+            last_percent = 3
+
+            def report_progress(done_bytes, total_bytes, file_index, file_count, file_name):
+                nonlocal last_progress_at, last_percent
+                now = time.monotonic()
+                if now - last_progress_at < 0.15 and file_index < file_count:
+                    return
+                ratio = min(1.0, max(0.0, done_bytes / max(1, total_bytes)))
+                percent = min(99, max(last_percent, 3 + int(ratio * 96)))
+                last_percent = percent
+                engine.progressChanged.emit(percent, "--", "--")
+                engine.statusChanged.emit(
+                    "FIFA: إرسال الأرشيف {0}/{1} | {2:.2f} GB".format(
+                        file_index, file_count, done_bytes / (1024 * 1024 * 1024)
+                    )
+                )
+                last_progress_at = now
+
+            uploaded = transfer.upload_files(
+                [
+                    (
+                        archive_path,
+                        "{0}/{1}/{2}".format(
+                            FIFA_FC27_ARCHIVE_STAGING_DIRECTORY,
+                            archive_id,
+                            archive_path.name,
+                        ),
+                    )
+                    for archive_path in archives
+                ],
+                progress_callback=report_progress,
+                transfer_id="fc27-archives-" + archive_id,
+                transfer_total_bytes=total_archive_bytes,
+                transfer_file_count=len(archives),
             )
-        engine.progressChanged.emit(100, "--", "--")
-        engine.statusChanged.emit(
-            "اكتمل نقل FIFA مباشرة إلى files/" + FIFA_FC27_PRIVATE_ROOT
-        )
+            uploaded_archives = int(uploaded.get("files") or 0)
+            if uploaded_archives != len(archives):
+                raise PrivateGameTransferError(
+                    "لم يؤكد مستقبل FIFA استلام جميع الأرشيفات: "
+                    + str(uploaded_archives) + "/" + str(len(archives))
+                )
+
+            engine.statusChanged.emit(
+                "اكتمل إرسال جميع أرشيفات FIFA؛ يتم الآن تشغيل التطبيق المساعد على الهاتف..."
+            )
+            started = transfer.begin_archive_extraction(archive_id)
+            if started.get("started") is not True:
+                raise PrivateGameTransferError("لم يؤكد التطبيق المساعد بدء فك أرشيفات FIFA.")
+
+            engine.progressChanged.emit(100, "--", "--")
+            engine.statusChanged.emit(
+                "بدأ التطبيق المساعد فك الأرشيفات واحدًا تلو الآخر وحذف كل أرشيف بعد اكتماله؛ "
+                "يمكنك فصل USB الآن."
+            )
     except PrivateGameInsufficientStorageError as exc:
-        raise RuntimeError("مساحة التخزين الخاص غير كافية لاستقبال ملفات FIFA: " + str(exc)) from exc
+        raise RuntimeError("مساحة الهاتف غير كافية لاستقبال أرشيفات FIFA: " + str(exc)) from exc
     finally:
         transfer.close()
+
 
 
 def run_fifa_fc27_private_install(
@@ -2225,12 +2378,13 @@ def run_fifa_fc27_private_install(
     sources: FifaFc27Sources,
     sync_enabled: bool = False,
 ) -> None:
-    """Install FIFA and push DATA 1, DATA 2 and OBB directly into AndUnpr."""
+    """Install root-reading FIFA, send stored archives, then start phone-side extraction."""
     adb = _SafeGtaIvAdb(engine, str(device))
     success = False
     message = ""
-    # FIFA file transfer is intentionally always direct overwrite. The
-    # device-wide Sync preference is not used for this dedicated installer.
+    # FIFA archives replace their staging names; the on-phone unpacker
+    # overwrites original AndUnpr files after every archive has arrived.
+    # The device-wide Sync preference is not used for this dedicated installer.
     del sync_enabled
     try:
         if engine._cancel_event.is_set():
@@ -2268,15 +2422,14 @@ def run_fifa_fc27_private_install(
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء FIFA بعد تحديث APK وقبل نقل الملفات.")
 
-        _stream_fifa_fc27_to_private_storage(adb, engine, current_sources)
+        _send_fifa_fc27_archives_to_shared_root(adb, engine, current_sources)
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء تدفق FIFA إلى AndUnpr.")
 
         success = True
         message = (
-            "اكتمل إرسال FIFA عبر دفعة واحدة مباشرة إلى "
-            + FIFA_FC27_PRIVATE_ROOT
-            + "؛ دون مجلد استقبال مؤقت أو Sync أو نقل منفصل لكل ملف."
+            "اكتمل إرسال أرشيفات FIFA إلى جذر AndUnpr وبدأ التطبيق المساعد فكها على الهاتف؛ "
+            "يمكنك فصل الهاتف الآن. الأرشيفات ستُحذف واحدًا واحدًا بعد اكتمال فك كل منها."
         )
         engine.progressChanged.emit(100, "--", "--")
         engine.statusChanged.emit(message)

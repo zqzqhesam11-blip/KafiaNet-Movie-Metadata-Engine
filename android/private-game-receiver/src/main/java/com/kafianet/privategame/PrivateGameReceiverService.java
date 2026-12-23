@@ -14,6 +14,7 @@ import android.os.PowerManager;
 import android.os.Environment;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -29,6 +30,8 @@ import java.net.Socket;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -38,6 +41,9 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 public final class PrivateGameReceiverService extends Service {
     private static final String TAG = "CNPHPrivateGame";
@@ -52,8 +58,13 @@ public final class PrivateGameReceiverService extends Service {
     private static final int MAX_BATCH_FILES = 250000;
     private static final int MAX_METADATA_BYTES = 65536;
     private static final int BATCH_BUFFER_BYTES = 4 * 1024 * 1024;
+    private static final int ARCHIVE_BUFFER_BYTES = 4 * 1024 * 1024;
+    private static final String ARCHIVE_STAGING_DIRECTORY = "._cnph_fc27_archives";
+    private static final String ARCHIVE_FORMAT = "CNPH_FC27_STORED_ARCHIVE_V1";
 
     private final ExecutorService clients = Executors.newFixedThreadPool(2);
+    private final ExecutorService archiveWorker = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean archiveUnpackRunning = new AtomicBoolean(false);
     private final Map<String, Integer> batchProgress = new ConcurrentHashMap<>();
     private volatile boolean running;
     private volatile ServerSocket serverSocket;
@@ -113,6 +124,7 @@ public final class PrivateGameReceiverService extends Service {
     public void onDestroy() {
         stopReceiver();
         clients.shutdownNow();
+        archiveWorker.shutdownNow();
         super.onDestroy();
     }
 
@@ -217,6 +229,38 @@ public final class PrivateGameReceiverService extends Service {
             }
             if ("POST".equals(method) && "/batch".equals(route)) {
                 handleBatch(input, output, headers);
+                return;
+            }
+            if ("POST".equals(method) && "/archives/unpack/start".equals(route)) {
+                Map<String, String> archiveQuery = parseQuery(target);
+                String archiveId = archiveQuery.get("id");
+                if (archiveId == null || !archiveId.matches("[0-9a-f]{24}")) {
+                    respond(output, 400, error("Invalid FIFA archive transfer ID"));
+                    return;
+                }
+                File root = receiverRoot();
+                File archiveFolder = getArchiveFolder(root, archiveId);
+                File[] pendingArchives = listPendingArchives(archiveFolder);
+                if (pendingArchives.length == 0) {
+                    respond(output, 404, error("No FIFA archives are ready to unpack"));
+                    return;
+                }
+                if (!archiveUnpackRunning.compareAndSet(false, true)) {
+                    respond(output, 409, error("FIFA archive unpack is already running"));
+                    return;
+                }
+                JSONObject accepted = new JSONObject();
+                accepted.put("ok", true);
+                accepted.put("started", true);
+                accepted.put("archives", pendingArchives.length);
+                accepted.put("root", root.getAbsolutePath());
+                archiveWorker.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        unpackFifaArchives(archiveFolder, root, archiveId);
+                    }
+                });
+                respond(output, 202, accepted.toString());
                 return;
             }
             Map<String, String> query = parseQuery(target);
@@ -487,6 +531,128 @@ public final class PrivateGameReceiverService extends Service {
     }
 
 
+
+    private File getArchiveFolder(File root, String archiveId) throws IOException {
+        File staging = new File(root, ARCHIVE_STAGING_DIRECTORY).getCanonicalFile();
+        File folder = new File(staging, archiveId).getCanonicalFile();
+        String prefix = staging.getPath() + File.separator;
+        if (!folder.getPath().startsWith(prefix)) {
+            throw new SecurityException("FIFA archive folder escaped its staging root");
+        }
+        return folder;
+    }
+
+    private static File[] listPendingArchives(File folder) throws IOException {
+        if (!folder.isDirectory()) return new File[0];
+        File[] archives = folder.listFiles((directory, name) ->
+                name.matches("archive-[0-9]{6}\\.zip"));
+        if (archives == null) throw new IOException("Cannot enumerate FIFA archive inbox");
+        Arrays.sort(archives, new Comparator<File>() {
+            @Override
+            public int compare(File left, File right) {
+                return left.getName().compareTo(right.getName());
+            }
+        });
+        return archives;
+    }
+
+    private void unpackFifaArchives(File folder, File root, String archiveId) {
+        try {
+            File[] archives = listPendingArchives(folder);
+            if (archives.length == 0) throw new IOException("No FIFA archives remain in the inbox");
+            for (int index = 0; index < archives.length; index++) {
+                File archive = archives[index];
+                updateNotification("فك أرشيف FIFA " + (index + 1) + "/" + archives.length);
+                extractOneFifaArchive(archive, root);
+                if (!archive.delete()) {
+                    throw new IOException("Could not delete completed FIFA archive: " + archive.getName());
+                }
+                updateNotification("اكتمل فك وحذف أرشيف FIFA " + (index + 1) + "/" + archives.length);
+            }
+
+            File[] remaining = folder.listFiles();
+            if (remaining != null && remaining.length == 0) {
+                //noinspection ResultOfMethodCallIgnored
+                folder.delete();
+                File staging = folder.getParentFile();
+                if (staging != null) {
+                    File[] stagedTransfers = staging.listFiles();
+                    if (stagedTransfers != null && stagedTransfers.length == 0) {
+                        //noinspection ResultOfMethodCallIgnored
+                        staging.delete();
+                    }
+                }
+            }
+            Log.i(TAG, "FIFA archive unpack complete id=" + archiveId
+                    + " root=" + root.getAbsolutePath());
+            updateNotification("اكتمل فك جميع أرشيفات FIFA وحذفها. يمكنك فصل الهاتف وفتح اللعبة.");
+            archiveUnpackRunning.set(false);
+            stopReceiver();
+            stopSelf();
+        } catch (Exception error) {
+            archiveUnpackRunning.set(false);
+            Log.e(TAG, "FIFA archive unpack failed id=" + archiveId + ": "
+                    + safeMessage(error), error);
+            updateNotification("توقف فك FIFA؛ بقي الأرشيف غير المكتمل ولم يُحذف: "
+                    + safeMessage(error));
+        }
+    }
+
+    private void extractOneFifaArchive(File archiveFile, File root) throws Exception {
+        try (ZipFile archive = new ZipFile(archiveFile)) {
+            ZipEntry manifestEntry = archive.getEntry("manifest.json");
+            if (manifestEntry == null) {
+                throw new IOException("FIFA archive has no manifest.json: " + archiveFile.getName());
+            }
+            JSONObject manifest;
+            try (InputStream manifestInput = archive.getInputStream(manifestEntry);
+                 ByteArrayOutputStream manifestBytes = new ByteArrayOutputStream()) {
+                byte[] metadataBuffer = new byte[64 * 1024];
+                int read;
+                while ((read = manifestInput.read(metadataBuffer)) != -1) {
+                    manifestBytes.write(metadataBuffer, 0, read);
+                    if (manifestBytes.size() > 8 * 1024 * 1024) {
+                        throw new IOException("FIFA archive manifest is unexpectedly large");
+                    }
+                }
+                manifest = new JSONObject(new String(
+                        manifestBytes.toByteArray(), StandardCharsets.UTF_8));
+            }
+            if (!ARCHIVE_FORMAT.equals(manifest.optString("format"))) {
+                throw new IOException("Unsupported FIFA archive format: " + archiveFile.getName());
+            }
+
+            JSONArray entries = manifest.getJSONArray("entries");
+            byte[] buffer = new byte[ARCHIVE_BUFFER_BYTES];
+            for (int index = 0; index < entries.length(); index++) {
+                JSONObject item = entries.getJSONObject(index);
+                String relativePath = item.getString("path");
+                String payloadName = item.getString("payload");
+                File destination = resolveDestination(relativePath, root);
+                if (destination == null) {
+                    throw new SecurityException("Unsafe FIFA archive destination: " + relativePath);
+                }
+                File parent = destination.getParentFile();
+                if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+                    throw new IOException("Cannot create FIFA destination folder: " + relativePath);
+                }
+                ZipEntry payloadEntry = archive.getEntry(payloadName);
+                if (payloadEntry == null) {
+                    throw new IOException("FIFA archive payload is missing: " + payloadName);
+                }
+
+                // Direct overwrite: no destination scan, no hash pass, no temp file, no comparison.
+                try (InputStream input = archive.getInputStream(payloadEntry);
+                     FileOutputStream output = new FileOutputStream(destination, false)) {
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        output.write(buffer, 0, count);
+                    }
+                }
+            }
+        }
+    }
+
     private static boolean replaceFile(File partial, File destination) {
         if (!destination.exists()) return partial.renameTo(destination);
         if (!destination.isFile()) return false;
@@ -727,6 +893,7 @@ public final class PrivateGameReceiverService extends Service {
     private static void respond(OutputStream output, int status, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         String reason = status == 200 ? "OK" : status == 201 ? "Created"
+                : status == 202 ? "Accepted"
                 : status == 400 ? "Bad Request" : status == 403 ? "Forbidden"
                 : status == 404 ? "Not Found" : status == 409 ? "Conflict"
                 : status == 413 ? "Payload Too Large" : status == 501 ? "Not Implemented"
