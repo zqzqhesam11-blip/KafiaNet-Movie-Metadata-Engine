@@ -96,11 +96,15 @@ def _make_original_root_smali_fixture(root: Path) -> Path:
         "    sget-object v3, Lcom/fastman92/main_activity_launcher/Settings;->AndroidDirectory:Ljava/lang/String;\n"
         "    return-object v0\n"
         ".end method\n"
-        ".method public static getLegacyRoot()Ljava/io/File;\n"
-        "    .locals 1\n"
-        "    invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        ".method static getAPKExpansionFiles(Landroid/content/Context;II)[Ljava/lang/String;\n"
+        "    .locals 7\n"
+        "    invoke-static {}, Landroid/os/Environment;->getExternalStorageState()Ljava/lang/String;\n"
         "    move-result-object v0\n"
-        "    return-object v0\n"
+        "    invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;\n"
+        "    move-result-object v1\n"
+        "    sget-object v2, Lcom/fastman92/main_activity_launcher/Settings;->OBB_PATH_PREFIX:Ljava/lang/String;\n"
+        "    const/4 v3, 0x0\n"
+        "    return-object v3\n"
         ".end method\n",
         encoding="utf-8",
     )
@@ -374,6 +378,26 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertIn('const-string v2, "AndUnpr"', function_method)
             self.assertIn(":cond_cnph_external_root", function_method)
             self.assertIn("getPathToSDcardFromAndroidDir_pattern", function_method)
+
+            expansion_start = functions.index(
+                ".method static getAPKExpansionFiles(Landroid/content/Context;II)[Ljava/lang/String;"
+            )
+            expansion_end = functions.index(".end method", expansion_start)
+            expansion_method = functions[expansion_start:expansion_end]
+            self.assertIn(
+                "invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;"
+                "->getExternalStorageDirectory()Ljava/io/File;",
+                expansion_method,
+            )
+            self.assertNotIn(
+                "Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;",
+                expansion_method,
+            )
+            self.assertIn(
+                "Landroid/os/Environment;->getExternalStorageState()Ljava/lang/String;",
+                expansion_method,
+                "the mount-state check remains Android's original API",
+            )
 
             environment = paths["environment"].read_text(encoding="utf-8")
             environment_start = environment.index(
