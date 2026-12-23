@@ -85,7 +85,7 @@ jobs:
           python "$env:RUNNER_TEMP\validate_fifa_app_imports.py"
           if ($LASTEXITCODE -ne 0) { throw 'Frozen app module import validation failed.' }
 
-      - name: Reconstruct exact installed #17 base from verified #689 plus updates #7, #15 and #17
+      - name: Reconstruct exact installed #19 base from verified #689 plus updates #7, #15, #17 and #19
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -296,23 +296,85 @@ jobs:
           $reconstructedRuntimeHash = (Get-FileHash -LiteralPath (Join-Path $baseBundleDir '_internal\base_library.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($reconstructedExeHash -ne $currentExpectedExeHash -or $reconstructedRuntimeHash -ne $currentExpectedRuntimeHash) { throw 'Reconstructed #17 executable/runtime hashes do not match the exact installed target PC build.' }
 
-          $reconstructedBaseZip = Join-Path $downloadRoot 'CN_PLAYHUB_Base_After_Update17.zip'
+          # The target PC was advanced to the exact published #19 state after #17.
+          # Overlay #19 so the new differential package matches the actual installed app.
+          $installedUpdate19Tag = 'cn-playhub-fifa-app-update-009c36557822-51197667593'
+          $installedUpdate19Commit = '009c3655782275b48a40ff2f7f11cb5535e70e46'
+          $installedUpdate19ExpectedExeHash = '7fc82643967be1ed99f0dd21b74a19290d4c549f5f414e11fbdd0cecf7afbb15'
+          $installedUpdate19ExpectedRuntimeHash = '06effe28504a481af52e6debd4b61f8dfbc52bafdb4c9b7afd78a1d33a336a8cd'
+          $installedUpdate19ReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$installedUpdate19Tag"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read exact installed #19 app-only update: $installedUpdate19Tag" }
+          $installedUpdate19Release = $installedUpdate19ReleaseRaw | ConvertFrom-Json
+          if ([bool]$installedUpdate19Release.draft -or -not [bool]$installedUpdate19Release.prerelease -or [string]$installedUpdate19Release.target_commitish -ne $installedUpdate19Commit) { throw 'The selected #19 base is not the exact published update installed on the target PC.' }
+          $installedUpdate19ZipAssets = @($installedUpdate19Release.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update.zip' })
+          $installedUpdate19ChecksumAssets = @($installedUpdate19Release.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update_SHA256.txt' })
+          if ($installedUpdate19Release.assets.Count -ne 2 -or $installedUpdate19ZipAssets.Count -ne 1 -or $installedUpdate19ChecksumAssets.Count -ne 1) { throw 'The installed #19 release must contain exactly its update ZIP and checksum sidecar.' }
+
+          $installedUpdate19DownloadDir = Join-Path $workRoot 'installed-update-19'
+          $installedUpdate19PackageDir = Join-Path $workRoot 'installed-update-19-extracted'
+          New-Item -ItemType Directory -Force -Path $installedUpdate19DownloadDir, $installedUpdate19PackageDir | Out-Null
+          gh release download $installedUpdate19Tag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedUpdate19DownloadDir
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the exact installed #19 differential package.' }
+          $installedUpdate19Zip = Join-Path $installedUpdate19DownloadDir 'CN_PLAYHUB_Update.zip'
+          $installedUpdate19SidecarPath = Join-Path $installedUpdate19DownloadDir 'CN_PLAYHUB_Update_SHA256.txt'
+          if (-not (Test-Path -LiteralPath $installedUpdate19Zip -PathType Leaf) -or -not (Test-Path -LiteralPath $installedUpdate19SidecarPath -PathType Leaf)) { throw 'The installed #19 update ZIP or checksum sidecar is missing.' }
+          if ((Get-Item -LiteralPath $installedUpdate19Zip).Length -ne [int64]$installedUpdate19ZipAssets[0].size) { throw 'Installed #19 update ZIP size does not match the published asset.' }
+          $installedUpdate19ZipHash = (Get-FileHash -LiteralPath $installedUpdate19Zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ([string]$installedUpdate19ZipAssets[0].digest -ne "sha256:$installedUpdate19ZipHash") { throw 'Installed #19 update ZIP does not match its GitHub-published SHA256 digest.' }
+          $installedUpdate19Sidecar = Get-Content -LiteralPath $installedUpdate19SidecarPath -Raw
+          if ($installedUpdate19Sidecar -notmatch '(?i)\b([0-9a-f]{64})\b' -or $Matches[1].ToLowerInvariant() -ne $installedUpdate19ZipHash) { throw 'Installed #19 update ZIP does not match its checksum sidecar.' }
+
+          Expand-Archive -LiteralPath $installedUpdate19Zip -DestinationPath $installedUpdate19PackageDir -Force
+          $installedUpdate19ManifestPath = Join-Path $installedUpdate19PackageDir 'manifest.json'
+          $installedUpdate19PayloadRoot = Join-Path $installedUpdate19PackageDir 'payload'
+          if (-not (Test-Path -LiteralPath $installedUpdate19ManifestPath -PathType Leaf) -or -not (Test-Path -LiteralPath $installedUpdate19PayloadRoot -PathType Container)) { throw 'The installed #19 update package has no manifest or payload directory.' }
+          $installedUpdate19Manifest = Get-Content -LiteralPath $installedUpdate19ManifestPath -Raw | ConvertFrom-Json
+          if ([int]$installedUpdate19Manifest.schema_version -ne 1 -or [string]$installedUpdate19Manifest.product -ne 'CN PlayHub' -or [string]$installedUpdate19Manifest.base_release_tag -ne $currentUpdateTag -or [string]$installedUpdate19Manifest.base_exe_sha256 -ne $currentExpectedExeHash) { throw 'The #19 update manifest does not target the exact reconstructed #17 base.' }
+          if ([string]$installedUpdate19Manifest.target_exe_sha256 -ne $installedUpdate19ExpectedExeHash -or [int]$installedUpdate19Manifest.changed_file_count -ne 2 -or @($installedUpdate19Manifest.files).Count -ne 2) { throw 'The #19 update manifest does not match the exact installed executable and two-file payload.' }
+          $installedUpdate19ExpectedPaths = @('CN_PLAYHUB.exe', '_internal/base_library.zip')
+          $installedUpdate19ActualPaths = @($installedUpdate19Manifest.files | ForEach-Object { [string]$_.path })
+          foreach ($expectedPath in $installedUpdate19ExpectedPaths) { if ($installedUpdate19ActualPaths -notcontains $expectedPath) { throw "Installed #19 update is missing expected file: $expectedPath" } }
+          foreach ($actualPath in $installedUpdate19ActualPaths) { if ($installedUpdate19ExpectedPaths -notcontains $actualPath) { throw "Installed #19 update contains an unexpected file: $actualPath" } }
+
+          $installedUpdate19ExeRecord = @($installedUpdate19Manifest.files | Where-Object { [string]$_.path -eq 'CN_PLAYHUB.exe' })
+          $installedUpdate19RuntimeRecord = @($installedUpdate19Manifest.files | Where-Object { [string]$_.path -eq '_internal/base_library.zip' })
+          if ($installedUpdate19ExeRecord.Count -ne 1 -or [string]$installedUpdate19ExeRecord[0].sha256 -ne $installedUpdate19ExpectedExeHash) { throw 'The #19 EXE payload record does not match the verified installed EXE hash.' }
+          if ($installedUpdate19RuntimeRecord.Count -ne 1 -or [string]$installedUpdate19RuntimeRecord[0].sha256 -ne $installedUpdate19ExpectedRuntimeHash) { throw 'The #19 Python runtime payload record does not match the verified installed runtime hash.' }
+
+          foreach ($record in @($installedUpdate19Manifest.files)) {
+            $relative = [string]$record.path
+            $payloadFile = Join-Path $installedUpdate19PayloadRoot ($relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            $destinationFile = Join-Path $baseBundleDir ($relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            if (-not (Test-Path -LiteralPath $payloadFile -PathType Leaf)) { throw "Installed #19 payload file is missing: $relative" }
+            $payloadHash = (Get-FileHash -LiteralPath $payloadFile -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($payloadHash -ne ([string]$record.sha256).ToLowerInvariant() -or (Get-Item -LiteralPath $payloadFile).Length -ne [int64]$record.length) { throw "Installed #19 payload file failed manifest verification: $relative" }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destinationFile) | Out-Null
+            Copy-Item -LiteralPath $payloadFile -Destination $destinationFile -Force
+            if ((Get-FileHash -LiteralPath $destinationFile -Algorithm SHA256).Hash.ToLowerInvariant() -ne $payloadHash) { throw "Could not reconstruct installed #19 file exactly: $relative" }
+          }
+
+          $reconstructedInstalledExeHash = (Get-FileHash -LiteralPath (Join-Path $baseBundleDir 'CN_PLAYHUB.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $reconstructedInstalledRuntimeHash = (Get-FileHash -LiteralPath (Join-Path $baseBundleDir '_internal\base_library.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($reconstructedInstalledExeHash -ne $installedUpdate19ExpectedExeHash -or $reconstructedInstalledRuntimeHash -ne $installedUpdate19ExpectedRuntimeHash) { throw 'Reconstructed #19 executable/runtime hashes do not match the exact installed target PC build.' }
+
+          $reconstructedBaseZip = Join-Path $downloadRoot 'CN_PLAYHUB_Base_After_Update19.zip'
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [System.IO.Compression.ZipFile]::CreateFromDirectory($baseBundleDir, $reconstructedBaseZip, [System.IO.Compression.CompressionLevel]::Fastest, $false)
-          if (-not (Test-Path -LiteralPath $reconstructedBaseZip -PathType Leaf)) { throw 'Could not package the reconstructed installed #17 base bundle.' }
+          if (-not (Test-Path -LiteralPath $reconstructedBaseZip -PathType Leaf)) { throw 'Could not package the reconstructed installed #19 base bundle.' }
           $archive = [System.IO.Compression.ZipFile]::OpenRead($reconstructedBaseZip)
           try {
             $archiveNames = @($archive.Entries | ForEach-Object { $_.FullName })
             foreach ($requiredEntry in @('CN_PLAYHUB.exe', '_internal/base_library.zip', '_internal/android_support/private_game_receiver/classes.dex', '_internal/platform-tools/adb.exe')) {
-              if ($archiveNames -notcontains $requiredEntry) { throw "Reconstructed #17 ZIP is missing required root entry: $requiredEntry" }
+              if ($archiveNames -notcontains $requiredEntry) { throw "Reconstructed #19 ZIP is missing required root entry: $requiredEntry" }
             }
           } finally { $archive.Dispose() }
-          "CN_PLAYHUB_FIFA_DIFF_BASE_TAG=$currentUpdateTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CN_PLAYHUB_FIFA_DIFF_BASE_TAG=$installedUpdate19Tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CN_PLAYHUB_FIFA_DIFF_BASE_ZIP=$reconstructedBaseZip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "VERIFIED STABLE SEED: $baseTag" -ForegroundColor Green
           Write-Host "RECONSTRUCTED INSTALLED BASE #7: $priorUpdateTag" -ForegroundColor Green
           Write-Host "RECONSTRUCTED INSTALLED BASE #15: $installedUpdateTag" -ForegroundColor Green
           Write-Host "RECONSTRUCTED INSTALLED BASE #17: $currentUpdateTag" -ForegroundColor Green
+          Write-Host "RECONSTRUCTED INSTALLED BASE #19: $installedUpdate19Tag" -ForegroundColor Green
           Write-Host "INSTALLED BASE EXE SHA256: $reconstructedExeHash"
           Write-Host "INSTALLED BASE PYTHON RUNTIME SHA256: $reconstructedRuntimeHash"
           Write-Host 'Android receiver DEX, ADB, and every other unchanged base file remain byte-for-byte from stable #689.'
@@ -409,7 +471,7 @@ jobs:
           $actualPayloadPaths = @($manifest.files | ForEach-Object { [string]$_.path })
           foreach ($expectedPath in $expectedPayloadPaths) { if ($actualPayloadPaths -notcontains $expectedPath) { throw "Required app/runtime payload file is missing: $expectedPath" } }
           foreach ($actualPath in $actualPayloadPaths) { if ($expectedPayloadPaths -notcontains $actualPath) { throw "Unexpected non-app payload file: $actualPath" } }
-          if ([string]$manifest.base_release_tag -ne 'cn-playhub-fifa-app-update-00178086417f-51192197468' -or [string]$manifest.base_exe_sha256 -ne '64aec40c0b33489c670d13803a950e41709811679013dad120704ce155d1b392') { throw 'Differential update base executable hash does not match the exact installed #17 app.' }
+          if ([string]$manifest.base_release_tag -ne 'cn-playhub-fifa-app-update-009c36557822-51197667593' -or [string]$manifest.base_exe_sha256 -ne '7fc82643967be1ed99f0dd21b74a19290d4c549f5f414e11fbdd0cecf7afbb15') { throw 'Differential update base executable hash does not match the exact installed #19 app.' }
           $targetExe = Join-Path $PWD 'dist\CN_PLAYHUB\CN_PLAYHUB.exe'
           $targetHash = (Get-FileHash -LiteralPath $targetExe -Algorithm SHA256).Hash.ToLowerInvariant()
           $exeRecord = @($manifest.files | Where-Object { [string]$_.path -eq 'CN_PLAYHUB.exe' })
@@ -434,12 +496,12 @@ jobs:
           $tag = "cn-playhub-fifa-app-update-$shortSha-$env:GITHUB_RUN_ID"
           $title = "CN PlayHub - FIFA Private files/AndUnpr App/Runtime-Only Update $shortSha"
           $notes = @"
-          Two-file app/runtime differential CN PlayHub update for the exact installed #17 app-only base state.
-          Base reconstruction: verified stable #689 package plus the previously published #7, #15 and #17 differential payloads.
+          Two-file app/runtime differential CN PlayHub update for the exact installed #19 app-only base state.
+          Base reconstruction: verified stable #689 package plus the previously published #7, #15, #17 and #19 differential payloads.
           Payload: CN_PLAYHUB.exe and _internal/base_library.zip. The updated FIFA engine module is embedded in the rebuilt executable's PyInstaller PYZ archive.
           pip-generated .dist-info/RECORD and .dist-info/REQUESTED bookkeeping files are intentionally excluded.
-          Base EXE SHA256: 64aec40c0b33489c670d13803a950e41709811679013dad120704ce155d1b392
-          Base Python runtime SHA256: aef0819311de77a50dbb6fbb7ade7efee1335fe62ec0c0bd58f0393c4405c607
+          Base EXE SHA256: 7fc82643967be1ed99f0dd21b74a19290d4c549f5f414e11fbdd0cecf7afbb15
+          Base Python runtime SHA256: 06effe28504a481af52e6debd4b61f8dfbc52bafdb4c9b7afd78a1d33a336a8cd
           Android support and Platform-Tools remain byte-for-byte from stable #689.
           No Android SDK/Gradle build, Setup installer, or Portable ZIP was produced.
           The update script checks the installed EXE hash, backs up the replaced executable, and preserves user data.
