@@ -553,28 +553,26 @@ _FIFA_FC27_PRIMARY_ROOT_METHOD_INSTRUCTIONS = (
     "invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
     "move-result v0",
     "if-eqz v0, :cond_cnph_external_root",
-    "sget-object v0, Lcom/ea/gp/fifaworld/fifa;->myContext:Landroid/content/Context;",
-    "if-eqz v0, :cond_cnph_external_root",
-    "const/4 v2, 0x0",
-    ":cond_cnph_primary_unwrap_context",
-    "instance-of v1, v0, Landroid/content/ContextWrapper;",
-    "if-eqz v1, :cond_cnph_primary_context_base",
-    "add-int/lit8 v2, v2, 0x1",
-    "const/16 v1, 0x8",
-    "if-gt v2, v1, :cond_cnph_external_root",
-    "check-cast v0, Landroid/content/ContextWrapper;",
-    "invoke-virtual {v0}, Landroid/content/ContextWrapper;->getBaseContext()Landroid/content/Context;",
+    "const/4 v0, 0x0",
+    "const/4 v1, 0x0",
+    "invoke-static {v0, v1}, Lcom/fastman92/main_activity_launcher/Functions;->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
     "move-result-object v0",
     "if-eqz v0, :cond_cnph_external_root",
-    "goto :cond_cnph_primary_unwrap_context",
-    ":cond_cnph_primary_context_base",
-    "invoke-virtual {v0}, Landroid/content/Context;->getFilesDir()Ljava/io/File;",
+    "new-instance v1, Ljava/io/File;",
+    "invoke-direct {v1, v0}, Ljava/io/File;-><init>(Ljava/lang/String;)V",
+    "invoke-virtual {v1}, Ljava/io/File;->getParentFile()Ljava/io/File;",
     "move-result-object v0",
     "if-eqz v0, :cond_cnph_external_root",
     "return-object v0",
     ":cond_cnph_external_root",
-    "invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;->getExternalStorageDirectory()Ljava/io/File;",
-    "move-result-object v0",
+    "sget-object v0, Lcom/fastman92/main_activity_launcher/Settings;->ExternalStorageDirectory:Ljava/lang/String;",
+    "if-eqz v0, :cond_cnph_no_external_root",
+    "new-instance v0, Ljava/io/File;",
+    "sget-object v1, Lcom/fastman92/main_activity_launcher/Settings;->ExternalStorageDirectory:Ljava/lang/String;",
+    "invoke-direct {v0, v1}, Ljava/io/File;-><init>(Ljava/lang/String;)V",
+    "return-object v0",
+    ":cond_cnph_no_external_root",
+    "const/4 v0, 0x0",
     "return-object v0",
 )
 _FIFA_FC27_EFFECTIVE_ROOT_CALL = (
@@ -584,6 +582,25 @@ _FIFA_FC27_EFFECTIVE_ROOT_CALL = (
 _FIFA_FC27_EXTERNAL_ROOT_CALL = (
     "invoke-static {}, Lcom/fastman92/main_activity_launcher/Environment;"
     "->getExternalStorageDirectory()Ljava/io/File;"
+)
+_FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH = (
+    "sget-object v0, Lcom/fastman92/main_activity_launcher/Settings;->AndroidDirectory:Ljava/lang/String;",
+    'const-string v1, "AndUnpr"',
+    "invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
+    "move-result v0",
+    "if-eqz v0, :cond_cnph_environment_shared_root",
+    "const/4 v0, 0x0",
+    "const/4 v1, 0x0",
+    "invoke-static {v0, v1}, Lcom/fastman92/main_activity_launcher/Functions;->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
+    "move-result-object v0",
+    "if-eqz v0, :cond_cnph_environment_shared_root",
+    "new-instance v1, Ljava/io/File;",
+    "invoke-direct {v1, v0}, Ljava/io/File;-><init>(Ljava/lang/String;)V",
+    "invoke-virtual {v1}, Ljava/io/File;->getParentFile()Ljava/io/File;",
+    "move-result-object v0",
+    "if-eqz v0, :cond_cnph_environment_shared_root",
+    "return-object v0",
+    ":cond_cnph_environment_shared_root",
 )
 
 
@@ -700,7 +717,7 @@ def _rewrite_fifa_private_root_method(
     *,
     apply: bool,
 ) -> bool:
-    """Redirect only Fastman92's AndUnpr lookup; do not override Context.getFilesDir()."""
+    """Redirect one Fastman92 AndUnpr root lookup without overriding Context.getFilesDir()."""
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines(keepends=True)
     block, start, end = _extract_fifa_smali_method(text, signature)
@@ -745,6 +762,16 @@ def _patch_fifa_fc27_private_root_redirects(decoded_dir: Path) -> None:
 
     fifa = _find_fifa_class_smali_file(decoded_dir, "com/ea/gp/fifaworld/fifa.smali")
     _ensure_fifa_primary_root_method(fifa, apply=True)
+
+    environment = _find_fifa_smali_file(decoded_dir, "Environment.smali")
+    _rewrite_fifa_private_root_method(
+        environment,
+        ".method public static getExternalStorageDirectory()Ljava/io/File;",
+        ".locals 2",
+        _FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH,
+        apply=True,
+    )
+
     for signature, expected_count in _FIFA_FC27_FIFA_ROOT_REPLACEMENTS:
         _rewrite_fifa_smali_method_call(
             fifa, signature, _FIFA_FC27_EXTERNAL_ROOT_CALL,
@@ -778,6 +805,17 @@ def _fifa_fc27_private_root_redirects_are_patched(decoded_dir: Path) -> bool:
         if not _ensure_fifa_primary_root_method(fifa, apply=False):
             return False
         if not _fifa_private_root_calls_are_patched(fifa, _FIFA_FC27_FIFA_ROOT_REPLACEMENTS):
+            return False
+
+        environment = _find_fifa_smali_file(decoded_dir, "Environment.smali")
+        environment_block, _, _ = _extract_fifa_smali_method(
+            environment.read_text(encoding="utf-8"),
+            ".method public static getExternalStorageDirectory()Ljava/io/File;",
+        )
+        if not _fifa_smali_branch_matches(
+            _fifa_smali_instructions(environment_block),
+            _FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH,
+        ):
             return False
 
         helpers = _find_fifa_class_smali_file(
@@ -876,8 +914,23 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
         environment_text,
         ".method public static getExternalStorageDirectory()Ljava/io/File;",
     )
+    environment_instructions = _fifa_smali_instructions(environment_block)
+    environment_branch_present = _fifa_smali_branch_matches(
+        environment_instructions, _FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH
+    )
+    if (
+        not environment_branch_present
+        and _fifa_smali_private_branch_markers_present(
+            environment_instructions, _FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH
+        )
+    ):
+        raise ValueError("Fastman92 Environment private-root branch is partial or misplaced.")
+    environment_fallback = (
+        environment_instructions[len(_FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH):]
+        if environment_branch_present else environment_instructions
+    )
     if _normalise_fifa_smali_branch_labels(
-        _fifa_smali_instructions(environment_block)
+        environment_fallback
     ) != _normalise_fifa_smali_branch_labels([
         "sget-object v0, Lcom/fastman92/main_activity_launcher/Settings;->ExternalStorageDirectory:Ljava/lang/String;",
         "if-eqz v0, :cond_0",
@@ -889,7 +942,7 @@ def _verify_fifa_fc27_original_roots(decoded_dir: Path) -> bool:
         "const/4 v0, 0x0",
         "return-object v0",
     ]):
-        raise ValueError("Fastman92's general external-storage API must remain unchanged.")
+        raise ValueError("Fastman92's original non-AndUnpr external-storage fallback changed.")
 
     storage_text = storage.read_text(encoding="utf-8")
     if "GetPrivateStorageDirectory" in storage_text:
@@ -957,6 +1010,21 @@ def _verify_fifa_fc27_private_root_redirects(decoded_dir: Path) -> bool:
                 )
 
     verify_calls(fifa, _FIFA_FC27_FIFA_ROOT_REPLACEMENTS, "fifa.smali")
+
+    environment = _find_fifa_smali_file(decoded_dir, "Environment.smali")
+    environment_block, _, _ = _extract_fifa_smali_method(
+        environment.read_text(encoding="utf-8"),
+        ".method public static getExternalStorageDirectory()Ljava/io/File;",
+    )
+    if not _fifa_smali_branch_matches(
+        _fifa_smali_instructions(environment_block),
+        _FIFA_FC27_ENVIRONMENT_PRIVATE_ROOT_BRANCH,
+    ):
+        raise ValueError(
+            "Environment.smali: getExternalStorageDirectory still exposes the shared "
+            "storage root when AndUnpr is selected."
+        )
+
     helpers = _find_fifa_class_smali_file(
         decoded_dir, "com/google/android/vending/expansion/downloader/Helpers.smali"
     )

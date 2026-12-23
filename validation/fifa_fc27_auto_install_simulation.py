@@ -350,9 +350,9 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertTrue(_fifa_fc27_smali_is_patched(root))
             self.assertEqual(
                 {key for key in after if after[key] != before[key]},
-                {"functions", "fifa", "helpers", "settings"},
+                {"functions", "environment", "fifa", "helpers", "settings"},
             )
-            for key in ("altered", "environment", "storage", "eaio", "rwfilesystem"):
+            for key in ("altered", "storage", "eaio", "rwfilesystem"):
                 self.assertEqual(after[key], before[key], f"{key} must remain byte-for-byte original")
 
             functions = paths["functions"].read_text(encoding="utf-8")
@@ -376,8 +376,24 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             self.assertIn("getPathToSDcardFromAndroidDir_pattern", function_method)
 
             environment = paths["environment"].read_text(encoding="utf-8")
-            self.assertIn("Settings;->ExternalStorageDirectory", environment)
-            self.assertNotIn("cond_cnph_private", environment)
+            environment_start = environment.index(
+                ".method public static getExternalStorageDirectory()Ljava/io/File;"
+            )
+            environment_end = environment.index(".end method", environment_start)
+            environment_method = environment[environment_start:environment_end]
+            self.assertIn('const-string v1, "AndUnpr"', environment_method)
+            self.assertIn(
+                "Functions;->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
+                environment_method,
+            )
+            self.assertIn("File;->getParentFile()Ljava/io/File;", environment_method)
+            self.assertIn(":cond_cnph_environment_shared_root", environment_method)
+            shared_fallback = "Settings;->ExternalStorageDirectory:Ljava/lang/String;"
+            self.assertIn(shared_fallback, environment_method)
+            self.assertLess(
+                environment_method.index(":cond_cnph_environment_shared_root"),
+                environment_method.index(shared_fallback),
+            )
 
             fifa = paths["fifa"].read_text(encoding="utf-8")
             self.assertIn("GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;", fifa)
@@ -387,21 +403,21 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
             )
             primary_end = fifa.index(".end method", primary_start)
             primary_method = fifa[primary_start:primary_end]
-            self.assertIn("instance-of v1, v0, Landroid/content/ContextWrapper;", primary_method)
-            self.assertIn("ContextWrapper;->getBaseContext()Landroid/content/Context;", primary_method)
-            self.assertIn("goto :cond_cnph_primary_unwrap_context", primary_method)
-            self.assertIn("const/16 v1, 0x8", primary_method)
-            self.assertIn(":cond_cnph_primary_context_base", primary_method)
-            self.assertIn("getFilesDir()Ljava/io/File;", primary_method)
-            self.assertLess(primary_method.index(":cond_cnph_primary_context_base"), primary_method.index("getFilesDir()Ljava/io/File;"))
+            self.assertIn(
+                "Functions;->getPathToAndroidUnprotectedDir(Ljava/lang/String;Z)Ljava/lang/String;",
+                primary_method,
+            )
+            self.assertIn("File;->getParentFile()Ljava/io/File;", primary_method)
+            self.assertNotIn("Environment;->getExternalStorageDirectory()", primary_method)
+            self.assertIn("Settings;->ExternalStorageDirectory:Ljava/lang/String;", primary_method)
             self.assertEqual(
                 fifa.count("->GetPrimaryExternalStorageDirectoryFile()Ljava/io/File;"),
                 4,
             )
             self.assertEqual(
                 fifa.count("Environment;->getExternalStorageDirectory()Ljava/io/File;"),
-                1,
-                "Only the new helper's non-private fallback may retain the external-root API.",
+                0,
+                "The primary helper must use the canonical AndUnpr resolver and avoid Environment recursion.",
             )
 
             helpers = paths["helpers"].read_text(encoding="utf-8")
