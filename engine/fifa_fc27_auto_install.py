@@ -395,8 +395,9 @@ def _create_fifa_transfer_archives(
 ) -> list[Path]:
     """Create ZIP_STORED archives once in the game folder, then reuse them until sources change.
 
-    Archives stay under <source_root>/archive. A metadata-only fingerprint (relative
-    path, byte length and last-write timestamp) prevents needless re-reading and
+    Archives stay under <source_root>/archive. Source files are kept whole,
+    without splitting source files. A metadata-only fingerprint (relative path,
+    byte length and last-write timestamp) prevents needless re-reading and
     rebuilding on repeat transfers. ZIP payloads are never Deflated or split.
     """
     limit = int(archive_max_bytes)
