@@ -301,7 +301,7 @@ jobs:
           $installedUpdate19Tag = 'cn-playhub-fifa-app-update-009c36557822-51197667593'
           $installedUpdate19Commit = '009c3655782275b48a40ff2f7f11cb5535e70e46'
           $installedUpdate19ExpectedExeHash = '7fc82643967be1ed99f0dd21b74a19290d4c549f5f414e11fbdd0cecf7afbb15'
-          $installedUpdate19ExpectedRuntimeHash = '06effe28504a481af52e6debd4b61f8dfbc52bafdb4c9b7afd78a1d33a336a8cd'
+          $installedUpdate19ExpectedRuntimeHash = '06effe28504a481af52e6deb4d61f8dfbc52bafdb4c9b7afd78a1d33a336a8cd'
           $installedUpdate19ReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$installedUpdate19Tag"
           if ($LASTEXITCODE -ne 0) { throw "Could not read exact installed #19 app-only update: $installedUpdate19Tag" }
           $installedUpdate19Release = $installedUpdate19ReleaseRaw | ConvertFrom-Json
@@ -501,7 +501,7 @@ jobs:
           Payload: CN_PLAYHUB.exe and _internal/base_library.zip. The updated FIFA engine module is embedded in the rebuilt executable's PyInstaller PYZ archive.
           pip-generated .dist-info/RECORD and .dist-info/REQUESTED bookkeeping files are intentionally excluded.
           Base EXE SHA256: 7fc82643967be1ed99f0dd21b74a19290d4c549f5f414e11fbdd0cecf7afbb15
-          Base Python runtime SHA256: 06effe28504a481af52e6debd4b61f8dfbc52bafdb4c9b7afd78a1d33a336a8cd
+          Base Python runtime SHA256: 06effe28504a481af52e6deb4d61f8dfbc52bafdb4c9b7afd78a1d33a336a8cd
           Android support and Platform-Tools remain byte-for-byte from stable #689.
           No Android SDK/Gradle build, Setup installer, or Portable ZIP was produced.
           The update script checks the installed EXE hash, backs up the replaced executable, and preserves user data.
