@@ -335,7 +335,12 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
 
             functions = paths["functions"].read_text(encoding="utf-8")
             self.assertIn("getApplicationContext()Landroid/content/Context;", functions)
-            self.assertIn("getFilesDir()Ljava/io/File;", functions)
+            self.assertIn("instance-of v2, v0, Landroid/content/ContextWrapper;", functions)
+            base_context_call = "ContextWrapper;->getBaseContext()Landroid/content/Context;"
+            files_dir_call = "Landroid/content/Context;->getFilesDir()Ljava/io/File;"
+            self.assertIn(base_context_call, functions)
+            self.assertIn(files_dir_call, functions)
+            self.assertLess(functions.index(base_context_call), functions.index(files_dir_call))
             self.assertIn('const-string v2, "AndUnpr"', functions)
             self.assertIn(":cond_cnph_external_root", functions)
             self.assertIn("getPathToSDcardFromAndroidDir_pattern", functions)
