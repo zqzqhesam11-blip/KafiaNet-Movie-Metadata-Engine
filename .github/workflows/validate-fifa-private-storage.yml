@@ -1,4 +1,4 @@
-name: Validate FIFA private AndUnpr storage
+name: Validate FIFA shared-root archive transfer
 
 on:
   push:
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   validate:
-    name: FIFA private-storage and #578 batch regressions
+    name: FIFA shared-root archives and #578 batch regressions
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -47,7 +47,7 @@ jobs:
           python -m compileall -q engine validation
           if ($LASTEXITCODE -ne 0) { throw 'Python source compilation failed.' }
 
-      - name: Validate FIFA APK paths, permissions and stale receiver detection
+      - name: Validate original FIFA shared-root paths, permissions and archive layout
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
@@ -55,9 +55,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           python validation\fifa_fc27_auto_install_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw 'FIFA private-storage simulation failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'FIFA shared-root archive simulation failed.' }
 
-      - name: Validate direct one-batch transport remains unchanged
+      - name: Validate batched archive upload and on-phone extraction trigger
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
@@ -65,4 +65,4 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           python validation\private_game_transfer_simulation.py
-          if ($LASTEXITCODE -ne 0) { throw '#578 private batch transport simulation failed.' }
+          if ($LASTEXITCODE -ne 0) { throw '#578 batch transport and archive receiver simulation failed.' }
