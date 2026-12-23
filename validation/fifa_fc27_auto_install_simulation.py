@@ -636,6 +636,76 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
                             )
             self.assertTrue(found_large_file)
 
+    def test_fifa_archive_cache_reuses_and_rebuilds_from_source_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _make_fc27_source(root)
+            sources = resolve_fifa_fc27_sources(root)
+            large_source = Path(sources.data1.path) / "files" / "large-original.bin"
+            large_source.write_bytes(b"original-source-payload")
+            sources = resolve_fifa_fc27_sources(root)
+            archive_dir = root / "archive"
+
+            first_status = {}
+            first_archives = _create_fifa_transfer_archives(
+                sources, archive_dir, archive_max_bytes=8, cache_status=first_status
+            )
+            self.assertFalse(first_status["reused"])
+            self.assertTrue((archive_dir / ".cnph_fc27_archive_cache.json").is_file())
+            first_mtimes = [item.stat().st_mtime_ns for item in first_archives]
+
+            second_status = {}
+            with patch(
+                "engine.fifa_fc27_auto_install.shutil.copyfileobj",
+                side_effect=AssertionError("valid cached archives must not be rebuilt"),
+            ):
+                second_archives = _create_fifa_transfer_archives(
+                    sources, archive_dir, archive_max_bytes=8, cache_status=second_status
+                )
+            self.assertTrue(second_status["reused"])
+            self.assertEqual(first_archives, second_archives)
+            self.assertEqual(first_mtimes, [item.stat().st_mtime_ns for item in second_archives])
+
+            (archive_dir / first_archives[0].name).unlink()
+            missing_status = {}
+            repaired_archives = _create_fifa_transfer_archives(
+                sources, archive_dir, archive_max_bytes=8, cache_status=missing_status
+            )
+            self.assertFalse(missing_status["reused"])
+            self.assertEqual(len(first_archives), len(repaired_archives))
+            self.assertTrue(all(item.is_file() for item in repaired_archives))
+
+            large_source.write_bytes(b"updated-source-payload")
+            changed_sources = resolve_fifa_fc27_sources(root)
+            changed_status = {}
+            rebuilt_archives = _create_fifa_transfer_archives(
+                changed_sources, archive_dir, archive_max_bytes=8, cache_status=changed_status
+            )
+            self.assertFalse(changed_status["reused"])
+            self.assertTrue(rebuilt_archives)
+            found_updated_payload = False
+            for archive_path in rebuilt_archives:
+                with zipfile.ZipFile(archive_path, "r") as archive:
+                    manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                    for entry in manifest["entries"]:
+                        if entry["path"].endswith("/large-original.bin"):
+                            self.assertEqual(
+                                archive.read(entry["payload"]),
+                                b"updated-source-payload",
+                            )
+                            found_updated_payload = True
+            self.assertTrue(found_updated_payload)
+
+
+    def test_receiver_archive_filename_filter_uses_single_literal_dot_escape(self):
+        receiver = (
+            ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
+            / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn(r'name.matches("archive-[0-9]{6}\\.zip")', receiver)
+        self.assertNotIn(r'name.matches("archive-[0-9]{6}\\\\.zip")', receiver)
+
+
     def test_source_discovery_matches_data1_data2_and_obb_layout(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

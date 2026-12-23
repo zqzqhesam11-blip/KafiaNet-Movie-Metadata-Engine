@@ -57,7 +57,7 @@ public final class PrivateGameReceiverService extends Service {
     private static final long MAX_BATCH_BYTES = 1024L * 1024L * 1024L * 1024L;
     private static final int MAX_BATCH_FILES = 250000;
     private static final int MAX_METADATA_BYTES = 65536;
-    private static final int BATCH_BUFFER_BYTES = 4 * 1024 * 1024;
+    private static final int BATCH_BUFFER_BYTES = 8 * 1024 * 1024;
     private static final int ARCHIVE_BUFFER_BYTES = 4 * 1024 * 1024;
     private static final String ARCHIVE_STAGING_DIRECTORY = "._cnph_fc27_archives";
     private static final String ARCHIVE_FORMAT = "CNPH_FC27_STORED_ARCHIVE_V1";
@@ -547,7 +547,7 @@ public final class PrivateGameReceiverService extends Service {
         File[] archives = folder.listFiles(new java.io.FilenameFilter() {
             @Override
             public boolean accept(File directory, String name) {
-                return name.matches("archive-[0-9]{6}\\\\.zip");
+                return name.matches("archive-[0-9]{6}\\.zip");
             }
         });
         if (archives == null) throw new IOException("Cannot enumerate FIFA archive inbox");

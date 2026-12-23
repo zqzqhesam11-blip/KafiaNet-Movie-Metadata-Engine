@@ -64,6 +64,9 @@ FIFA_FC27_FINAL_ROOT = "/storage/emulated/0/AndUnpr"
 FIFA_FC27_ARCHIVE_STAGING_DIRECTORY = "._cnph_fc27_archives"
 FIFA_FC27_ARCHIVE_MAX_BYTES = 1024 * 1024 * 1024
 FIFA_FC27_ARCHIVE_FORMAT = "CNPH_FC27_STORED_ARCHIVE_V1"
+FIFA_FC27_ARCHIVE_CACHE_FORMAT = "CNPH_FC27_ARCHIVE_CACHE_V1"
+FIFA_FC27_ARCHIVE_CACHE_FILENAME = ".cnph_fc27_archive_cache.json"
+FIFA_FC27_ARCHIVE_COPY_BUFFER_BYTES = 8 * 1024 * 1024
 
 _APK_PACKAGE_RE = re.compile(
     r"package:\s+name='([^']+)'\s+versionCode='(\d+)'(?:\s+versionName='([^']*)')?",
@@ -246,30 +249,19 @@ def resolve_fifa_fc27_sources(
         fast_transfer=bool(fast_transfer),
     )
 
-def _create_fifa_transfer_archives(
+def _collect_fifa_transfer_archive_sources(
     sources: FifaFc27Sources,
-    destination_dir: str | Path,
-    *,
-    archive_max_bytes: int = FIFA_FC27_ARCHIVE_MAX_BYTES,
-) -> list[Path]:
-    """Make approximately 1-GiB ZIP_STORED archives without splitting source files.
-
-    Stored entries are byte-for-byte copies: no Deflate compression. If one
-    source file is larger than the target archive size, it stays whole in one
-    larger archive rather than being divided into pieces.
-    """
-    limit = int(archive_max_bytes)
-    if limit < 1:
-        raise ValueError("حجم أرشيف FIFA يجب أن يكون أكبر من صفر.")
-    output_dir = Path(destination_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
+) -> tuple[list[tuple[Path, str, int, int]], str, int]:
+    """Enumerate FIFA source files and fingerprint path/size/mtime without reading payloads."""
     source_trees = (
         (Path(sources.data1.path), "data/" + FIFA_FC27_DATA1_NAME),
         (Path(sources.data2.path), "data/" + FIFA_FC27_DATA2_NAME),
         (Path(sources.obb.path), "obb/" + FIFA_FC27_OBB_NAME),
     )
-    file_sources: list[tuple[Path, str, int]] = []
+    file_sources: list[tuple[Path, str, int, int]] = []
+    fingerprint = hashlib.sha256()
+    total_bytes = 0
+
     for tree_root, remote_root in source_trees:
         if not tree_root.is_dir():
             raise FileNotFoundError("مجلد FIFA غير موجود لإنشاء الأرشيف: " + str(tree_root))
@@ -287,18 +279,168 @@ def _create_fifa_transfer_archives(
                 source = current_path / name
                 if source.is_symlink() or not source.is_file():
                     raise ValueError("عنصر FIFA ليس ملفًا عاديًا: " + str(source))
-                relative = source.relative_to(tree_root).as_posix()
-                file_sources.append((
-                    source,
-                    remote_root + "/" + relative,
-                    int(source.stat().st_size),
-                ))
+                metadata = source.stat()
+                relative = remote_root + "/" + source.relative_to(tree_root).as_posix()
+                size = int(metadata.st_size)
+                mtime_ns = int(metadata.st_mtime_ns)
+                fingerprint.update(relative.encode("utf-8"))
+                fingerprint.update(b"\0")
+                fingerprint.update(str(size).encode("ascii"))
+                fingerprint.update(b":")
+                fingerprint.update(str(mtime_ns).encode("ascii"))
+                fingerprint.update(b"\n")
+                file_sources.append((source, relative, size, mtime_ns))
+                total_bytes += size
 
     if not file_sources:
         raise ValueError("لا توجد ملفات FIFA لإنشاء الأرشيفات.")
+    return file_sources, fingerprint.hexdigest(), total_bytes
 
-    plans: list[list[tuple[Path, str, int]]] = []
-    current_plan: list[tuple[Path, str, int]] = []
+
+def _load_fifa_transfer_archive_cache(
+    output_dir: Path,
+    sources: FifaFc27Sources,
+    *,
+    archive_max_bytes: int,
+    source_fingerprint: str,
+    source_file_count: int,
+    source_bytes: int,
+) -> list[Path] | None:
+    """Reuse completed local archives only when source metadata and ZIP structure still match."""
+    cache_path = output_dir / FIFA_FC27_ARCHIVE_CACHE_FILENAME
+    if not cache_path.is_file() or cache_path.is_symlink():
+        return None
+
+    try:
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        if (
+            cache.get("format") != FIFA_FC27_ARCHIVE_CACHE_FORMAT
+            or cache.get("source_root") != str(Path(sources.source_root).resolve())
+            or int(cache.get("archive_max_bytes") or 0) != int(archive_max_bytes)
+            or cache.get("source_fingerprint") != source_fingerprint
+            or int(cache.get("source_file_count") or -1) != source_file_count
+            or int(cache.get("source_bytes") or -1) != source_bytes
+        ):
+            return None
+
+        records = cache.get("archives")
+        if not isinstance(records, list) or not records:
+            return None
+        if int(cache.get("archive_count") or 0) != len(records):
+            return None
+
+        archives: list[Path] = []
+        for index, record in enumerate(records, 1):
+            expected_name = "archive-{0:06d}.zip".format(index)
+            if not isinstance(record, dict) or record.get("name") != expected_name:
+                return None
+            archive_path = output_dir / expected_name
+            if not archive_path.is_file() or archive_path.is_symlink():
+                return None
+            if archive_path.stat().st_size != int(record.get("size") or -1):
+                return None
+
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                infos = archive.infolist()
+                names = [item.filename for item in infos]
+                if len(names) != len(set(names)) or "manifest.json" not in names:
+                    return None
+                archive_manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                if (
+                    archive_manifest.get("format") != FIFA_FC27_ARCHIVE_FORMAT
+                    or int(archive_manifest.get("index") or 0) != index
+                ):
+                    return None
+
+                entries = archive_manifest.get("entries")
+                if not isinstance(entries, list) or len(entries) != int(record.get("files") or -1):
+                    return None
+                payload_names: set[str] = set()
+                info_by_name = {item.filename: item for item in infos}
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        return None
+                    payload_name = str(entry.get("payload") or "")
+                    expected_size = int(entry.get("size", -1))
+                    payload_info = info_by_name.get(payload_name)
+                    if (
+                        not payload_name.startswith("payload/")
+                        or payload_info is None
+                        or payload_info.is_dir()
+                        or payload_info.compress_type != zipfile.ZIP_STORED
+                        or payload_info.file_size != expected_size
+                        or payload_name in payload_names
+                    ):
+                        return None
+                    payload_names.add(payload_name)
+                if (
+                    len(payload_names) != len(entries)
+                    or len(infos) != len(entries) + 1
+                    or info_by_name["manifest.json"].compress_type != zipfile.ZIP_STORED
+                ):
+                    return None
+
+            archives.append(archive_path)
+        return archives
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError, zipfile.BadZipFile):
+        return None
+
+
+def _create_fifa_transfer_archives(
+    sources: FifaFc27Sources,
+    destination_dir: str | Path,
+    *,
+    archive_max_bytes: int = FIFA_FC27_ARCHIVE_MAX_BYTES,
+    cache_status: dict[str, Any] | None = None,
+) -> list[Path]:
+    """Create ZIP_STORED archives once in the game folder, then reuse them until sources change.
+
+    Archives stay under <source_root>/archive. A metadata-only fingerprint (relative
+    path, byte length and last-write timestamp) prevents needless re-reading and
+    rebuilding on repeat transfers. ZIP payloads are never Deflated or split.
+    """
+    limit = int(archive_max_bytes)
+    if limit < 1:
+        raise ValueError("حجم أرشيف FIFA يجب أن يكون أكبر من صفر.")
+    output_dir = Path(destination_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if cache_status is not None:
+        cache_status.clear()
+        cache_status["reused"] = False
+
+    file_sources, source_fingerprint, source_bytes = _collect_fifa_transfer_archive_sources(sources)
+    cached_archives = _load_fifa_transfer_archive_cache(
+        output_dir,
+        sources,
+        archive_max_bytes=limit,
+        source_fingerprint=source_fingerprint,
+        source_file_count=len(file_sources),
+        source_bytes=source_bytes,
+    )
+    if cached_archives is not None:
+        if cache_status is not None:
+            cache_status.update({
+                "reused": True,
+                "archive_count": len(cached_archives),
+                "source_file_count": len(file_sources),
+                "source_bytes": source_bytes,
+                "archive_dir": str(output_dir),
+            })
+        return cached_archives
+
+    # Only remove files generated by this archive builder. Other user files in
+    # the selected archive directory are preserved.
+    for candidate in output_dir.iterdir():
+        if candidate.is_file() and (
+            re.fullmatch(r"archive-[0-9]{6}\.zip", candidate.name)
+            or re.fullmatch(r"archive-[0-9]{6}\.zip\.tmp", candidate.name)
+            or candidate.name == FIFA_FC27_ARCHIVE_CACHE_FILENAME
+            or candidate.name == FIFA_FC27_ARCHIVE_CACHE_FILENAME + ".tmp"
+        ):
+            candidate.unlink()
+
+    plans: list[list[tuple[Path, str, int, int]]] = []
+    current_plan: list[tuple[Path, str, int, int]] = []
     current_bytes = 0
 
     def flush_plan() -> None:
@@ -309,7 +451,7 @@ def _create_fifa_transfer_archives(
         current_bytes = 0
 
     for item in file_sources:
-        _source, _relative, size = item
+        size = item[2]
         if current_plan and current_bytes + size > limit:
             flush_plan()
         current_plan.append(item)
@@ -320,45 +462,98 @@ def _create_fifa_transfer_archives(
     flush_plan()
 
     archives: list[Path] = []
+    archive_records: list[dict[str, Any]] = []
     for archive_index, plan in enumerate(plans, 1):
-        archive_path = output_dir / ("archive-{0:06d}.zip".format(archive_index))
+        archive_name = "archive-{0:06d}.zip".format(archive_index)
+        archive_path = output_dir / archive_name
+        temporary_path = output_dir / (archive_name + ".tmp")
         manifest_entries: list[dict[str, Any]] = []
-        for entry_index, (_source, relative_path, size) in enumerate(plan, 1):
+        for entry_index, (_source, relative_path, size, _mtime_ns) in enumerate(plan, 1):
             manifest_entries.append({
                 "path": relative_path,
                 "payload": "payload/{0:06d}.bin".format(entry_index),
                 "size": size,
             })
-        manifest = {
+        archive_manifest = {
             "format": FIFA_FC27_ARCHIVE_FORMAT,
             "index": archive_index,
             "entries": manifest_entries,
         }
 
-        with zipfile.ZipFile(
-            archive_path,
-            mode="w",
-            compression=zipfile.ZIP_STORED,
-            allowZip64=True,
-        ) as archive:
-            archive.writestr(
-                "manifest.json",
-                json.dumps(
-                    manifest, ensure_ascii=False, separators=(",", ":")
-                ).encode("utf-8"),
-                compress_type=zipfile.ZIP_STORED,
-            )
-            for entry_index, (source, _relative_path, size) in enumerate(plan, 1):
-                payload_name = "payload/{0:06d}.bin".format(entry_index)
-                info = zipfile.ZipInfo(payload_name)
-                info.compress_type = zipfile.ZIP_STORED
-                info.file_size = size
-                with source.open("rb") as input_stream:
-                    with archive.open(info, mode="w", force_zip64=True) as output_stream:
-                        shutil.copyfileobj(input_stream, output_stream, length=4 * 1024 * 1024)
+        try:
+            with zipfile.ZipFile(
+                temporary_path,
+                mode="w",
+                compression=zipfile.ZIP_STORED,
+                allowZip64=True,
+            ) as archive:
+                archive.writestr(
+                    "manifest.json",
+                    json.dumps(
+                        archive_manifest, ensure_ascii=False, separators=(",", ":")
+                    ).encode("utf-8"),
+                    compress_type=zipfile.ZIP_STORED,
+                )
+                for entry_index, (source, _relative_path, size, expected_mtime_ns) in enumerate(plan, 1):
+                    before = source.stat()
+                    if int(before.st_size) != size or int(before.st_mtime_ns) != expected_mtime_ns:
+                        raise RuntimeError("تغير ملف FIFA أثناء إنشاء الأرشيف: " + str(source))
+                    payload_name = "payload/{0:06d}.bin".format(entry_index)
+                    info = zipfile.ZipInfo(payload_name)
+                    info.compress_type = zipfile.ZIP_STORED
+                    info.file_size = size
+                    with source.open("rb") as input_stream:
+                        with archive.open(info, mode="w", force_zip64=True) as output_stream:
+                            shutil.copyfileobj(
+                                input_stream,
+                                output_stream,
+                                length=FIFA_FC27_ARCHIVE_COPY_BUFFER_BYTES,
+                            )
+                    after = source.stat()
+                    if int(after.st_size) != size or int(after.st_mtime_ns) != expected_mtime_ns:
+                        raise RuntimeError("تغير ملف FIFA أثناء إنشاء الأرشيف: " + str(source))
+            os.replace(temporary_path, archive_path)
+        finally:
+            if temporary_path.exists():
+                temporary_path.unlink()
 
         archives.append(archive_path)
+        archive_records.append({
+            "name": archive_name,
+            "size": archive_path.stat().st_size,
+            "files": len(plan),
+        })
 
+    cache = {
+        "format": FIFA_FC27_ARCHIVE_CACHE_FORMAT,
+        "source_root": str(Path(sources.source_root).resolve()),
+        "archive_max_bytes": limit,
+        "source_fingerprint": source_fingerprint,
+        "source_file_count": len(file_sources),
+        "source_bytes": source_bytes,
+        "archive_count": len(archives),
+        "archives": archive_records,
+    }
+    cache_path = output_dir / FIFA_FC27_ARCHIVE_CACHE_FILENAME
+    cache_temporary_path = output_dir / (FIFA_FC27_ARCHIVE_CACHE_FILENAME + ".tmp")
+    try:
+        cache_temporary_path.write_text(
+            json.dumps(cache, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        os.replace(cache_temporary_path, cache_path)
+    finally:
+        if cache_temporary_path.exists():
+            cache_temporary_path.unlink()
+
+    if cache_status is not None:
+        cache_status.update({
+            "reused": False,
+            "archive_count": len(archives),
+            "source_file_count": len(file_sources),
+            "source_bytes": source_bytes,
+            "archive_dir": str(output_dir),
+        })
     return archives
 
 
@@ -2280,9 +2475,28 @@ def _send_fifa_fc27_archives_to_shared_root(
     engine: Any,
     sources: FifaFc27Sources,
 ) -> None:
-    """Send all stored ZIPs to public AndUnpr, then start offline extraction."""
+    """Reuse/create local stored archives, upload every archive, then start phone extraction."""
     engine.progressChanged.emit(3, "--", "--")
-    engine.statusChanged.emit("جاري تجهيز أرشيفات FIFA دون ضغط البيانات...")
+    archive_dir = Path(sources.source_root).resolve() / "archive"
+    cache_status: dict[str, Any] = {}
+    engine.statusChanged.emit("جاري فحص أرشيفات FIFA المحفوظة في مجلد اللعبة...")
+    archives = _create_fifa_transfer_archives(
+        sources,
+        archive_dir,
+        cache_status=cache_status,
+    )
+    if not archives:
+        raise PrivateGameTransferError("لم يتم إنشاء أرشيفات FIFA.")
+    total_archive_bytes = sum(item.stat().st_size for item in archives)
+    if cache_status.get("reused"):
+        engine.statusChanged.emit(
+            "إعادة استخدام {0} أرشيف FIFA محفوظ؛ لن نعيد إنشاءها.".format(len(archives))
+        )
+    else:
+        engine.statusChanged.emit(
+            "اكتمل إنشاء {0} أرشيف FIFA وحفظها في مجلد اللعبة.".format(len(archives))
+        )
+
     archive_id = secrets.token_hex(12)
     transfer = PrivateGameTransferSession(
         engine=engine,
@@ -2293,77 +2507,68 @@ def _send_fifa_fc27_archives_to_shared_root(
         shared_root=FIFA_FC27_FINAL_ROOT,
     )
     try:
-        with tempfile.TemporaryDirectory(prefix="cnph_fc27_archives_") as temporary:
-            archives = _create_fifa_transfer_archives(
-                sources,
-                Path(temporary) / "archives",
+        health = transfer.start()
+        actual_root = str(health.get("root") or "").replace("\\", "/")
+        if actual_root != FIFA_FC27_FINAL_ROOT:
+            raise PrivateGameTransferError(
+                "مستقبل FIFA ليس على جذر AndUnpr الأصلي: " + actual_root
             )
-            if not archives:
-                raise PrivateGameTransferError("لم يتم إنشاء أرشيفات FIFA.")
-            total_archive_bytes = sum(item.stat().st_size for item in archives)
 
-            health = transfer.start()
-            actual_root = str(health.get("root") or "").replace("\\", "/")
-            if actual_root != FIFA_FC27_FINAL_ROOT:
-                raise PrivateGameTransferError(
-                    "مستقبل FIFA ليس على جذر AndUnpr الأصلي: " + actual_root
-                )
+        last_progress_at = 0.0
+        last_percent = 3
 
-            last_progress_at = 0.0
-            last_percent = 3
-
-            def report_progress(done_bytes, total_bytes, file_index, file_count, file_name):
-                nonlocal last_progress_at, last_percent
-                now = time.monotonic()
-                if now - last_progress_at < 0.15 and file_index < file_count:
-                    return
-                ratio = min(1.0, max(0.0, done_bytes / max(1, total_bytes)))
-                percent = min(99, max(last_percent, 3 + int(ratio * 96)))
-                last_percent = percent
-                engine.progressChanged.emit(percent, "--", "--")
-                engine.statusChanged.emit(
-                    "FIFA: إرسال الأرشيف {0}/{1} | {2:.2f} GB".format(
-                        file_index, file_count, done_bytes / (1024 * 1024 * 1024)
-                    )
-                )
-                last_progress_at = now
-
-            uploaded = transfer.upload_files(
-                [
-                    (
-                        archive_path,
-                        "{0}/{1}/{2}".format(
-                            FIFA_FC27_ARCHIVE_STAGING_DIRECTORY,
-                            archive_id,
-                            archive_path.name,
-                        ),
-                    )
-                    for archive_path in archives
-                ],
-                progress_callback=report_progress,
-                transfer_id="fc27-archives-" + archive_id,
-                transfer_total_bytes=total_archive_bytes,
-                transfer_file_count=len(archives),
-            )
-            uploaded_archives = int(uploaded.get("files") or 0)
-            if uploaded_archives != len(archives):
-                raise PrivateGameTransferError(
-                    "لم يؤكد مستقبل FIFA استلام جميع الأرشيفات: "
-                    + str(uploaded_archives) + "/" + str(len(archives))
-                )
-
+        def report_progress(done_bytes, total_bytes, file_index, file_count, file_name):
+            nonlocal last_progress_at, last_percent
+            now = time.monotonic()
+            if now - last_progress_at < 0.15 and file_index < file_count:
+                return
+            ratio = min(1.0, max(0.0, done_bytes / max(1, total_bytes)))
+            percent = min(99, max(last_percent, 3 + int(ratio * 96)))
+            last_percent = percent
+            engine.progressChanged.emit(percent, "--", "--")
             engine.statusChanged.emit(
-                "اكتمل إرسال جميع أرشيفات FIFA؛ يتم الآن تشغيل التطبيق المساعد على الهاتف..."
+                "FIFA: إرسال الأرشيف {0}/{1} | {2:.2f} GB".format(
+                    file_index, file_count, done_bytes / (1024 * 1024 * 1024)
+                )
             )
-            started = transfer.begin_archive_extraction(archive_id)
-            if started.get("started") is not True:
-                raise PrivateGameTransferError("لم يؤكد التطبيق المساعد بدء فك أرشيفات FIFA.")
+            last_progress_at = now
 
-            engine.progressChanged.emit(100, "--", "--")
-            engine.statusChanged.emit(
-                "بدأ التطبيق المساعد فك الأرشيفات واحدًا تلو الآخر وحذف كل أرشيف بعد اكتماله؛ "
-                "يمكنك فصل USB الآن."
+        uploaded = transfer.upload_files(
+            [
+                (
+                    archive_path,
+                    "{0}/{1}/{2}".format(
+                        FIFA_FC27_ARCHIVE_STAGING_DIRECTORY,
+                        archive_id,
+                        archive_path.name,
+                    ),
+                )
+                for archive_path in archives
+            ],
+            progress_callback=report_progress,
+            transfer_id="fc27-archives-" + archive_id,
+            transfer_total_bytes=total_archive_bytes,
+            transfer_file_count=len(archives),
+        )
+        uploaded_archives = int(uploaded.get("files") or 0)
+        if uploaded_archives != len(archives):
+            raise PrivateGameTransferError(
+                "لم يؤكد مستقبل FIFA استلام جميع الأرشيفات: "
+                + str(uploaded_archives) + "/" + str(len(archives))
             )
+
+        engine.statusChanged.emit(
+            "اكتمل إرسال جميع أرشيفات FIFA؛ يتم الآن تشغيل التطبيق المساعد على الهاتف..."
+        )
+        started = transfer.begin_archive_extraction(archive_id)
+        if started.get("started") is not True:
+            raise PrivateGameTransferError("لم يؤكد التطبيق المساعد بدء فك أرشيفات FIFA.")
+
+        engine.progressChanged.emit(100, "--", "--")
+        engine.statusChanged.emit(
+            "بدأ التطبيق المساعد فك الأرشيفات واحدًا تلو الآخر وحذف كل أرشيف بعد اكتماله؛ "
+            "يمكنك فصل USB الآن."
+        )
     except PrivateGameInsufficientStorageError as exc:
         raise RuntimeError("مساحة الهاتف غير كافية لاستقبال أرشيفات FIFA: " + str(exc)) from exc
     finally:

@@ -382,7 +382,7 @@ class PrivateGameTransferSession:
                     with source.open("rb") as stream:
                         while True:
                             self._check_cancelled()
-                            chunk = stream.read(1024 * 1024)
+                            chunk = stream.read(8 * 1024 * 1024)
                             if not chunk:
                                 break
                             connection.send(chunk)
