@@ -587,7 +587,7 @@ class PrivateGameTransferSimulation(unittest.TestCase):
         self.assertIn("transfer.upload_files(", fifa_source)
         self.assertIn("transfer.begin_archive_extraction(archive_id)", fifa_source)
         self.assertIn("compression=zipfile.ZIP_STORED", fifa_source)
-        self.assertIn("files are never split into chunks.", fifa_source)
+        self.assertIn("without splitting source files", fifa_source)
         self.assertNotIn("transfer.upload_trees(", fifa_source)
         self.assertNotIn("upload_trees_streaming(", fifa_source)
         self.assertNotIn('"/batch-stream"', receiver)
