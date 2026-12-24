@@ -1124,9 +1124,116 @@ jobs:
           Write-Host "INSTALLED #48 PYTHON RUNTIME SHA256: $reconstructedActiveRuntimeHash"
           Write-Host "INSTALLED #48 RECEIVER DEX SHA256: $baseReceiverDexHash"
           Write-Host 'The #48 package was integrity-checked and overlaid only into the temporary CI base bundle.' -ForegroundColor Green
+          
+          # PC01 currently has the #52 result installed. Reconstruct that exact state
+          # by applying the verified #52 release to the already verified #48 bundle.
+          $activeUpdate52Tag = 'cn-playhub-fifa-app-update-a17b23455a0d-51633858300'
+          $activeUpdate52Commit = 'a17b23455a0db5ba5762051c0179cee8f75110b7'
+          $activeUpdate52ExpectedExeHash = '8272ef0da1d919fb35c1f0d84663bbf016c1b5e4e687783003fa6fe7f343e6af'
+          $activeUpdate52ExpectedRuntimeHash = '54d288d344805c6161b264652e699952c828d913af10ba780ef4097fc79253fe'
+          $activeUpdate52ExpectedReceiverDexHash = '2d26fdb5b535852c10ce28cfbcdbd47a2940f06f1e08db88770d23a226176980'
+          $activeUpdate52ReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$activeUpdate52Tag"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read the verified installed #52 update: $activeUpdate52Tag" }
+          $activeUpdate52Release = $activeUpdate52ReleaseRaw | ConvertFrom-Json
+          if ([bool]$activeUpdate52Release.draft -or -not [bool]$activeUpdate52Release.prerelease -or [string]$activeUpdate52Release.target_commitish -ne $activeUpdate52Commit) {
+            throw 'The selected #52 base is not the exact published PC01 update.'
+          }
+          $activeUpdate52ZipAssets = @($activeUpdate52Release.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update.zip' })
+          $activeUpdate52ChecksumAssets = @($activeUpdate52Release.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update_SHA256.txt' })
+          if ($activeUpdate52Release.assets.Count -ne 2 -or $activeUpdate52ZipAssets.Count -ne 1 -or $activeUpdate52ChecksumAssets.Count -ne 1) {
+            throw 'The #52 release must contain exactly its update ZIP and SHA256 sidecar.'
+          }
+
+          $activeUpdate52DownloadDir = Join-Path $downloadRoot 'active-installed-update-52'
+          $activeUpdate52PackageDir = Join-Path $workRoot 'active-installed-update-52-extracted'
+          New-Item -ItemType Directory -Force -Path $activeUpdate52DownloadDir, $activeUpdate52PackageDir | Out-Null
+          gh release download $activeUpdate52Tag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $activeUpdate52DownloadDir
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the exact installed #52 differential package.' }
+          $activeUpdate52Zip = Join-Path $activeUpdate52DownloadDir 'CN_PLAYHUB_Update.zip'
+          $activeUpdate52SidecarPath = Join-Path $activeUpdate52DownloadDir 'CN_PLAYHUB_Update_SHA256.txt'
+          if (-not (Test-Path -LiteralPath $activeUpdate52Zip -PathType Leaf) -or -not (Test-Path -LiteralPath $activeUpdate52SidecarPath -PathType Leaf)) {
+            throw 'The #52 update ZIP or checksum sidecar is missing.'
+          }
+          if ((Get-Item -LiteralPath $activeUpdate52Zip).Length -ne [int64]$activeUpdate52ZipAssets[0].size) { throw '#52 ZIP size does not match the published asset.' }
+          $activeUpdate52ZipHash = (Get-FileHash -LiteralPath $activeUpdate52Zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ([string]$activeUpdate52ZipAssets[0].digest -ne "sha256:$activeUpdate52ZipHash") { throw '#52 ZIP does not match its GitHub-published SHA256 digest.' }
+          $activeUpdate52Sidecar = Get-Content -LiteralPath $activeUpdate52SidecarPath -Raw
+          if ($activeUpdate52Sidecar -notmatch '(?i)\b([0-9a-f]{64})\b' -or $Matches[1].ToLowerInvariant() -ne $activeUpdate52ZipHash) {
+            throw '#52 ZIP does not match its checksum sidecar.'
+          }
+
+          Expand-Archive -LiteralPath $activeUpdate52Zip -DestinationPath $activeUpdate52PackageDir -Force
+          $activeUpdate52ManifestPath = Join-Path $activeUpdate52PackageDir 'manifest.json'
+          $activeUpdate52PayloadRoot = Join-Path $activeUpdate52PackageDir 'payload'
+          if (-not (Test-Path -LiteralPath $activeUpdate52ManifestPath -PathType Leaf) -or -not (Test-Path -LiteralPath $activeUpdate52PayloadRoot -PathType Container)) {
+            throw 'The downloaded #52 update package has no manifest or payload directory.'
+          }
+          $activeUpdate52Manifest = Get-Content -LiteralPath $activeUpdate52ManifestPath -Raw | ConvertFrom-Json
+          if ([int]$activeUpdate52Manifest.schema_version -ne 1 -or
+              [string]$activeUpdate52Manifest.product -ne 'CN PlayHub' -or
+              [string]$activeUpdate52Manifest.base_release_tag -ne $activeUpdate48Tag -or
+              [string]$activeUpdate52Manifest.base_exe_sha256 -ne $activeUpdate48ExpectedExeHash -or
+              [string]$activeUpdate52Manifest.target_exe_sha256 -ne $activeUpdate52ExpectedExeHash -or
+              [int]$activeUpdate52Manifest.changed_file_count -ne 2 -or @($activeUpdate52Manifest.files).Count -ne 2) {
+            throw 'The #52 manifest does not match the exact verified #48-to-#52 PC01 update.'
+          }
+          $activeUpdate52ExpectedPaths = @('CN_PLAYHUB.exe', '_internal/base_library.zip')
+          $activeUpdate52ActualPaths = @($activeUpdate52Manifest.files | ForEach-Object { [string]$_.path })
+          foreach ($expectedPath in $activeUpdate52ExpectedPaths) {
+            if ($activeUpdate52ActualPaths -notcontains $expectedPath) { throw "The #52 manifest is missing expected path: $expectedPath" }
+          }
+          foreach ($actualPath in $activeUpdate52ActualPaths) {
+            if ($activeUpdate52ExpectedPaths -notcontains $actualPath) { throw "The #52 manifest contains an unexpected path: $actualPath" }
+          }
+
+          foreach ($record in @($activeUpdate52Manifest.files)) {
+            $relative = [string]$record.path
+            $payloadFile = Join-Path $activeUpdate52PayloadRoot ($relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            $destinationFile = Join-Path $baseBundleDir ($relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            if (-not (Test-Path -LiteralPath $payloadFile -PathType Leaf)) { throw "The #52 payload file is missing: $relative" }
+            $payloadHash = (Get-FileHash -LiteralPath $payloadFile -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($payloadHash -ne ([string]$record.sha256).ToLowerInvariant() -or
+                (Get-Item -LiteralPath $payloadFile).Length -ne [int64]$record.length) {
+              throw "The #52 payload file failed its published manifest check: $relative"
+            }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destinationFile) | Out-Null
+            Copy-Item -LiteralPath $payloadFile -Destination $destinationFile -Force
+            if ((Get-FileHash -LiteralPath $destinationFile -Algorithm SHA256).Hash.ToLowerInvariant() -ne $payloadHash) {
+              throw "Could not reconstruct #52 file exactly: $relative"
+            }
+          }
+
+          $reconstructed52ExeHash = (Get-FileHash -LiteralPath (Join-Path $baseBundleDir 'CN_PLAYHUB.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $reconstructed52RuntimeHash = (Get-FileHash -LiteralPath (Join-Path $baseBundleDir '_internal\base_library.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $reconstructed52ReceiverDexHash = (Get-FileHash -LiteralPath (Join-Path $baseBundleDir '_internal\android_support\private_game_receiver\classes.dex') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($reconstructed52ExeHash -ne $activeUpdate52ExpectedExeHash -or
+              $reconstructed52RuntimeHash -ne $activeUpdate52ExpectedRuntimeHash -or
+              $reconstructed52ReceiverDexHash -ne $activeUpdate52ExpectedReceiverDexHash) {
+            throw 'Reconstructed PC01 base does not match all three exact installed #52 file hashes.'
+          }
+
+          $reconstructedBase52Zip = Join-Path $downloadRoot 'CN_PLAYHUB_Base_After_Update52.zip'
+          if (Test-Path -LiteralPath $reconstructedBase52Zip) { Remove-Item -LiteralPath $reconstructedBase52Zip -Force }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($baseBundleDir, $reconstructedBase52Zip, [System.IO.Compression.CompressionLevel]::Fastest, $false)
+          if (-not (Test-Path -LiteralPath $reconstructedBase52Zip -PathType Leaf)) { throw 'Could not package the exact installed #52 base.' }
+          $archive52 = [System.IO.Compression.ZipFile]::OpenRead($reconstructedBase52Zip)
+          try {
+            $archive52Names = @($archive52.Entries | ForEach-Object { $_.FullName })
+            foreach ($requiredEntry in @('CN_PLAYHUB.exe', '_internal/base_library.zip', '_internal/android_support/private_game_receiver/classes.dex', '_internal/platform-tools/adb.exe')) {
+              if ($archive52Names -notcontains $requiredEntry) { throw "Reconstructed #52 ZIP missing required entry: $requiredEntry" }
+            }
+          } finally { $archive52.Dispose() }
+
+          "CN_PLAYHUB_FIFA_DIFF_BASE_TAG=$activeUpdate52Tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CN_PLAYHUB_FIFA_DIFF_BASE_ZIP=$reconstructedBase52Zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "RECONSTRUCTED INSTALLED PC01 BASE #52: $activeUpdate52Tag" -ForegroundColor Green
+          Write-Host "INSTALLED #52 EXE SHA256: $reconstructed52ExeHash"
+          Write-Host "INSTALLED #52 PYTHON RUNTIME SHA256: $reconstructed52RuntimeHash"
+          Write-Host "INSTALLED #52 RECEIVER DEX SHA256: $reconstructed52ReceiverDexHash"
+          Write-Host 'The #52 package was integrity-checked and overlaid only into the temporary CI base bundle.' -ForegroundColor Green
           Write-Host 'No installed PC files, game data, Setup installer, or Portable app package are changed or produced.' -ForegroundColor Green
 
-      - name: Reuse #48-verified base Android support and platform tools
+      - name: Reuse #52-verified base Android support and platform tools
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1221,7 +1328,7 @@ jobs:
           if ((Get-FileHash -LiteralPath $supportDex -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $stagedDex -Algorithm SHA256).Hash) { throw 'Targeted app bundle did not include the newly compiled in-game archive receiver DEX.' }
           $targetReceiverDexHash = (Get-FileHash -LiteralPath $supportDex -Algorithm SHA256).Hash.ToLowerInvariant()
           $baseReceiverDexHash = (Get-FileHash -LiteralPath $baseDex -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($targetReceiverDexHash -eq $baseReceiverDexHash) { Write-Host 'Receiver DEX is byte-identical to #48 and will be omitted from the differential payload.' } else { Write-Host 'Receiver DEX changed from #48 and will be included in the differential payload.' }
+          if ($targetReceiverDexHash -eq $baseReceiverDexHash) { Write-Host 'Receiver DEX is byte-identical to #52 and will be omitted from the differential payload.' } else { Write-Host 'Receiver DEX changed from #52 and will be included in the differential payload.' }
           if ((Get-FileHash -LiteralPath $adb -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $baseAdb -Algorithm SHA256).Hash) { throw 'Targeted app build changed bundled ADB unexpectedly.' }
           Write-Host "TARGET APP EXE SHA256: $((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
           Write-Host 'TARGET APP BUNDLE: PASS' -ForegroundColor Green
@@ -1246,13 +1353,13 @@ jobs:
           $receiverDexHash = (Get-FileHash -LiteralPath $targetReceiverDex -Algorithm SHA256).Hash.ToLowerInvariant()
           $receiverDexChanged = $receiverDexHash -ne $baseReceiverDexHash
           if ($receiverDexChanged) { $expectedPayloadPaths += '_internal/android_support/private_game_receiver/classes.dex' }
-          if ([int]$manifest.changed_file_count -ne $expectedPayloadPaths.Count -or @($manifest.files).Count -ne $expectedPayloadPaths.Count) { throw "Differential payload count does not match the files changed from exact #48 base. Expected $($expectedPayloadPaths.Count), found $($manifest.changed_file_count)." }
+          if ([int]$manifest.changed_file_count -ne $expectedPayloadPaths.Count -or @($manifest.files).Count -ne $expectedPayloadPaths.Count) { throw "Differential payload count does not match the files changed from exact #52 base. Expected $($expectedPayloadPaths.Count), found $($manifest.changed_file_count)." }
           $actualPayloadPaths = @($manifest.files | ForEach-Object { [string]$_.path })
           foreach ($expectedPath in $expectedPayloadPaths) { if ($actualPayloadPaths -notcontains $expectedPath) { throw "Required app/runtime payload file is missing: $expectedPath" } }
           foreach ($actualPath in $actualPayloadPaths) { if ($expectedPayloadPaths -notcontains $actualPath) { throw "Unexpected non-app payload file: $actualPath" } }
-          if ([string]$manifest.base_release_tag -ne 'cn-playhub-fifa-app-update-bc770f2f7465-51589120688' -or [string]$manifest.base_exe_sha256 -ne 'c8a3bddd2803a05de6c753ae8f8abd5154e3ca32884ee8b8a45742e48509e015') { throw 'Differential update base executable hash does not match the exact active PC01 #48 app.' }
+          if ([string]$manifest.base_release_tag -ne 'cn-playhub-fifa-app-update-a17b23455a0d-51633858300' -or [string]$manifest.base_exe_sha256 -ne '8272ef0da1d919fb35c1f0d84663bbf016c1b5e4e687783003fa6fe7f343e6af') { throw 'Differential update base executable hash does not match the exact active PC01 #52 app.' }
           $manifestBaseRuntimeHash = (Get-FileHash -LiteralPath (Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\base_library.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($manifestBaseRuntimeHash -ne '7f87f21509ef0b926e7c1cb805d85231f7e52a7f700ce93fb36ecce2b2502fef') { throw 'Differential update base Python runtime hash does not match the exact active PC01 #48 runtime.' }
+          if ($manifestBaseRuntimeHash -ne '54d288d344805c6161b264652e699952c828d913af10ba780ef4097fc79253fe') { throw 'Differential update base Python runtime hash does not match the exact active PC01 #52 runtime.' }
           $targetExe = Join-Path $PWD 'dist\CN_PLAYHUB\CN_PLAYHUB.exe'
           $targetHash = (Get-FileHash -LiteralPath $targetExe -Algorithm SHA256).Hash.ToLowerInvariant()
           $exeRecord = @($manifest.files | Where-Object { [string]$_.path -eq 'CN_PLAYHUB.exe' })
@@ -1263,7 +1370,7 @@ jobs:
           if ($runtimeRecord.Count -ne 1 -or [string]$runtimeRecord[0].sha256 -ne $runtimeHash) { throw 'Differential manifest Python runtime library hash does not match the newly built runtime.' }
           $receiverDexRecord = @($manifest.files | Where-Object { [string]$_.path -eq '_internal/android_support/private_game_receiver/classes.dex' })
           if ($receiverDexChanged -and ($receiverDexRecord.Count -ne 1 -or [string]$receiverDexRecord[0].sha256 -ne $receiverDexHash)) { throw 'Differential manifest receiver DEX hash does not match the newly compiled DEX.' }
-          if (-not $receiverDexChanged -and $receiverDexRecord.Count -ne 0) { throw 'Differential manifest unexpectedly includes the unchanged #48 receiver DEX.' }
+          if (-not $receiverDexChanged -and $receiverDexRecord.Count -ne 0) { throw 'Differential manifest unexpectedly includes the unchanged #52 receiver DEX.' }
           Write-Host ("DIFFERENTIAL PAYLOAD ({0} files): {1}" -f $expectedPayloadPaths.Count, ($expectedPayloadPaths -join ', ')) -ForegroundColor Green
           Write-Host "BASE EXE SHA256: $($manifest.base_exe_sha256)"
           Write-Host "TARGET EXE SHA256: $targetHash"
@@ -1279,16 +1386,24 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $shortSha = $env:GITHUB_SHA.Substring(0, 12)
           $tag = "cn-playhub-fifa-app-update-$shortSha-$env:GITHUB_RUN_ID"
-          $title = "CN PlayHub - GTA IV 2008 Private Installer Route App/Runtime Update $shortSha"
+          $title = "CN PlayHub - FIFA Permission Gate and Receiver Cleanup App/Runtime Update $shortSha"
+          $baseDexPath = Join-Path $env:CN_PLAYHUB_FIFA_DIFF_BASE_DIR '_internal\android_support\private_game_receiver\classes.dex'
+          $targetDexPath = Join-Path $PWD 'dist\CN_PLAYHUB\_internal\android_support\private_game_receiver\classes.dex'
+          $baseDexHashForNotes = (Get-FileHash -LiteralPath $baseDexPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $targetDexHashForNotes = (Get-FileHash -LiteralPath $targetDexPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $receiverPayloadNote = if ($baseDexHashForNotes -eq $targetDexHashForNotes) { 'The embedded private-game receiver DEX is unchanged from #52 and is omitted.' } else { 'The changed embedded private-game receiver DEX is included in the payload.' }
           $notes = @"
-          App-only differential CN PlayHub update for the exact installed #48 PC01 base reconstructed from verified published updates.\nFix: GTA IV's private installer automatically scrolls its right panel to reveal the Install action after ISO and TU8 are received in protected storage.
-          Fix: the configured game label Grand Theft Auto IV (2008) now routes through the dedicated KafiaNet GTA IV private installer instead of the ordinary APK-only installer.
-          Payload: CN_PLAYHUB.exe and _internal/base_library.zip. The in-game receiver DEX is unchanged from #48 and is intentionally omitted from the differential payload.
-          GTA IV source ISO and Title Update 8 are routed to the KafiaNet app private files/install path; the native installer handles extraction into files/LibertyRecomp/game.
-          No full Setup installer or Portable ZIP is produced. Existing settings, user data and game files are preserved by the hash-guarded updater.
-          Base EXE SHA256: c8a3bddd2803a05de6c753ae8f8abd5154e3ca32884ee8b8a45742e48509e015
-          Base Python runtime SHA256: 7f87f21509ef0b926e7c1cb805d85231f7e52a7f700ce93fb36ecce2b2502fef
-          The updater checks the installed EXE hash, backs up replaced files, and preserves user data.
+          App-only differential CN PlayHub update built from the exact installed PC01 #52 base.
+          FIFA: request and verify the Android storage permission before archive transfer; open FIFA only when permission is missing, wait for user approval, then close it before sending archives.
+          Receiver: explicitly remove the foreground notification when the receiver stops, and ensure the stop command is not lost when transfer cancellation is active.
+          Payload contains only changed CN_PLAYHUB.exe, _internal/base_library.zip, and the receiver DEX when its hash differs from the verified #52 base.
+          $receiverPayloadNote
+          Base EXE SHA256: 8272ef0da1d919fb35c1f0d84663bbf016c1b5e4e687783003fa6fe7f343e6af
+          Base Python runtime SHA256: 54d288d344805c6161b264652e699952c828d913af10ba780ef4097fc79253fe
+          Target EXE SHA256: $targetHash
+          Target Python runtime SHA256: $runtimeHash
+          Target receiver DEX SHA256: $targetDexHashForNotes
+          No full Setup installer or Portable ZIP is produced. The hash-guarded updater backs up replaced files and preserves settings, user data and game files.
           "@
           gh release create $tag 'CN_PLAYHUB_Update.zip' 'CN_PLAYHUB_Update_SHA256.txt' --repo $env:GITHUB_REPOSITORY --title $title --notes $notes --prerelease --target $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Could not publish the FIFA app-only differential release.' }
