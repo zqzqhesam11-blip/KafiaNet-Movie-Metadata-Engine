@@ -691,16 +691,18 @@ class PrivateGameTransferSession:
             except Exception:
                 pass
             self.host_port = None
-        if self.control_start_attempted and not self.keep_receiver_alive:
-            try:
-                # Use the short, non-cancellable adb.run path for STOP. A user
-                # cancellation sets the engine event and terminates run_long,
-                # which previously killed this cleanup command as well.
-                self._control_activity("stop")
-            except Exception:
-                pass
-            finally:
-                self.control_start_attempted = False
+        if self.control_start_attempted:
+            if not self.keep_receiver_alive:
+                try:
+                    # Use the short, non-cancellable adb.run path for STOP. A user
+                    # cancellation sets the engine event and terminates run_long,
+                    # which previously killed this cleanup command as well.
+                    self._control_activity("stop")
+                except Exception:
+                    pass
+            # The session has either stopped the receiver or intentionally handed
+            # it to the phone-side archive worker. Never issue a delayed STOP.
+            self.control_start_attempted = False
         self.control_started = False
         self.started = False
         self.keep_receiver_alive = False
