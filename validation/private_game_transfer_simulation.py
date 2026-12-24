@@ -200,6 +200,59 @@ class PrivateGameTransferSimulation(unittest.TestCase):
             session._control_activity("start")
 
 
+    def test_cancel_uses_short_stop_command_and_removes_receiver_notification(self):
+        session = self.make_session(
+            "com.ea.gp.fifaworld1", "", "/storage/emulated/0/AndUnpr"
+        )
+
+        class CancelFlag:
+            cancelled = False
+
+            def is_set(self):
+                return self.cancelled
+
+        class FakeAdb:
+            def __init__(self):
+                self.long_calls = []
+                self.short_calls = []
+
+            def run_long(self, args, timeout=30):
+                self.long_calls.append((list(args), timeout))
+                return subprocess.CompletedProcess(
+                    ["adb", *args], 0,
+                    "Starting: Intent { cmp=com.ea.gp.fifaworld1/"
+                    "com.kafianet.privategame.PrivateGameControlActivity }\\n", "",
+                )
+
+            def run(self, args, timeout=30):
+                self.short_calls.append((list(args), timeout))
+                return subprocess.CompletedProcess(
+                    ["adb", *args], 0,
+                    "Starting: Intent { cmp=com.ea.gp.fifaworld1/"
+                    "com.kafianet.privategame.PrivateGameControlActivity }\\n", "",
+                )
+
+        fake_adb = FakeAdb()
+        session.adb = fake_adb
+        session.engine._cancel_event = CancelFlag()
+        session._control_activity("start")
+        session.engine._cancel_event.cancelled = True
+        session.close()
+
+        self.assertEqual(len(fake_adb.long_calls), 1)
+        self.assertEqual(len(fake_adb.short_calls), 1)
+        self.assertIn("start", fake_adb.long_calls[0][0])
+        self.assertIn("stop", fake_adb.short_calls[0][0])
+
+        receiver = (
+            ROOT / "android" / "private-game-receiver" / "src" / "main" / "java"
+            / "com" / "kafianet" / "privategame" / "PrivateGameReceiverService.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("manager.cancel(NOTIFICATION_ID)", receiver)
+        transfer_source = (ROOT / "engine" / "private_game_transfer.py").read_text(encoding="utf-8")
+        self.assertIn('runner = self.adb.run if command == "stop" else self.adb.run_long', transfer_source)
+
+
     def test_health_accepts_fifa_shared_andunpr_root(self):
         session = self.make_session(
             "com.ea.gp.fifaworld1",
