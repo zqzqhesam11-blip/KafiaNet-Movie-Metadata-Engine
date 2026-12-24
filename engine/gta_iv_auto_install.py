@@ -238,6 +238,36 @@ def parse_uiautomator_xml(xml_text: str) -> tuple[list[str], tuple[int, int] | N
     return texts, install_button, installed
 
 
+def parse_rightmost_scrollable_bounds(xml_text: str) -> tuple[int, int, int, int] | None:
+    """Return the bounds of the rightmost scrollable panel in a landscape installer UI."""
+    if not str(xml_text or "").strip():
+        return None
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        raise ValueError(f"تعذر تحليل واجهة GTA IV أثناء تمرير لوحة التثبيت: {exc}") from exc
+
+    candidates: list[tuple[int, int, int, int]] = []
+    for node in root.iter("node"):
+        if node.attrib.get("class") != "android.widget.ScrollView":
+            continue
+        if node.attrib.get("scrollable", "false").casefold() != "true":
+            continue
+        match = _BOUNDS_RE.fullmatch(str(node.attrib.get("bounds") or ""))
+        if not match:
+            continue
+        bounds = tuple(int(value) for value in match.groups())
+        x1, y1, x2, y2 = bounds
+        if x2 > x1 and y2 > y1:
+            candidates.append(bounds)
+
+    if not candidates:
+        return None
+    # GTA IV's launcher uses a left status/game panel and a separate right
+    # installer panel. Select the rightmost scroll view, not the left panel.
+    return max(candidates, key=lambda bounds: (bounds[0], bounds[2] - bounds[0]))
+
+
 def _screen_contains_any_text(screen_texts: list[str], markers: tuple[str, ...]) -> bool:
     """Match UI markers across all visible labels, including an empty screen."""
     return any(
@@ -597,6 +627,32 @@ def _tap(adb: _SafeGtaIvAdb, point: tuple[int, int]) -> None:
                 "تعذر الضغط على زر التثبيت في KafiaNet GTA IV")
 
 
+def _scroll_install_panel(adb: _SafeGtaIvAdb) -> bool:
+    """Scroll only the right-hand installer panel to reveal its Install button."""
+    dump = adb.run(["shell", "uiautomator", "dump", GTA_IV_UI_DUMP], timeout=30)
+    if dump.returncode != 0 and "dumped" not in _result_text(dump).casefold():
+        return False
+    xml = _shell_text(adb, "cat", GTA_IV_UI_DUMP, timeout=15)
+    bounds = parse_rightmost_scrollable_bounds(xml)
+    if bounds is None:
+        return False
+
+    x1, y1, x2, y2 = bounds
+    height = y2 - y1
+    inset = max(80, min(160, height // 8))
+    x = (x1 + x2) // 2
+    start_y = y2 - inset
+    end_y = y1 + inset
+    if start_y <= end_y:
+        return False
+
+    result = adb.run(
+        ["shell", "input", "swipe", str(x), str(start_y), str(x), str(end_y), "550"],
+        timeout=15,
+    )
+    return result.returncode == 0
+
+
 def _read_failure_logs(adb: _SafeGtaIvAdb) -> str:
     result = adb.run(["logcat", "-d", "-v", "time", "-t", "2500"], timeout=30)
     lines = [
@@ -848,6 +904,7 @@ def run_gta_iv_private_install(
         )
 
         install_button: tuple[int, int] | None = None
+        install_panel_scrolls = 0
         for _ in range(90):
             if engine._cancel_event.is_set():
                 raise RuntimeError("تم إلغاء GTA IV قبل بدء المثبّت الداخلي.")
@@ -865,6 +922,33 @@ def run_gta_iv_private_install(
                 break
             if _screen_contains_any_text(texts, ("The disc image is not supported",)):
                 raise RuntimeError("تطبيق KafiaNet رفض صورة ISO؛ لن يبدأ التثبيت.")
+            # Install is below the source selectors inside the right-hand
+            # ScrollView. Bring it into view so UIAutomator can detect it.
+            if (
+                install_button is None
+                and install_panel_scrolls < 4
+                and _screen_contains_any_text(
+                    texts, ("Install the game", "Choose your own ISO", "Title Update 8")
+                )
+                and _scroll_install_panel(adb)
+            ):
+                install_panel_scrolls += 1
+                engine.statusChanged.emit(
+                    "جاري تمرير لوحة GTA IV لإظهار زر Install وتشغيل المثبّت تلقائيًا..."
+                )
+                texts, install_button, already_installed = _dump_ui(adb)
+                if already_installed:
+                    success = True
+                    message = "GTA IV مثبتة بالفعل؛ لم نكرر التثبيت."
+                    return
+                if _screen_contains_any_text(texts, ("Installation failed",)):
+                    raise RuntimeError(
+                        "تعذر فحص ISO أو Title Update 8 داخل تطبيق KafiaNet:\\n"
+                        + "\\n".join(texts[-25:])
+                    )
+                if install_button is not None:
+                    break
+
             engine.statusChanged.emit(
                 "ينتظر CN PlayHub تأكيد التطبيق أنه فحص ISO وTitle Update 8 من files/install..."
             )
