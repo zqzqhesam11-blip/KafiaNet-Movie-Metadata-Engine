@@ -31,6 +31,7 @@ from engine.gta_iv_auto_install import (
     _screen_contains_any_text,
     parse_df_available_bytes,
     parse_uiautomator_xml,
+    parse_rightmost_scrollable_bounds,
     resolve_gta_iv_sources,
     verify_kafianet_gta_iv_apk,
 )
@@ -194,6 +195,27 @@ class GtaIvAutoInstallSimulation(unittest.TestCase):
         self.assertFalse(_screen_contains_any_text(["Loading"], markers))
         self.assertTrue(_screen_contains_any_text(["Install the game"], markers))
         self.assertTrue(_screen_contains_any_text(["Title Update 8"], markers))
+
+    def test_install_panel_scroll_parser_selects_rightmost_scroll_view(self):
+        xml = (
+            '<hierarchy><node bounds="[0,0][2759,1440]">'
+            '<node class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[70,70][1583,1370]"/>'
+            '<node class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[1653,70][2759,1370]"/>'
+            '</node></hierarchy>'
+        )
+        self.assertEqual(
+            parse_rightmost_scrollable_bounds(xml),
+            (1653, 70, 2759, 1370),
+        )
+
+    def test_install_panel_scroll_parser_returns_none_without_scroll_view(self):
+        xml = (
+            '<hierarchy><node><node class="android.widget.LinearLayout" '
+            'scrollable="false" bounds="[0,0][2759,1440]"/></node></hierarchy>'
+        )
+        self.assertIsNone(parse_rightmost_scrollable_bounds(xml))
 
     def test_ui_parser_finds_install_button_center(self):
         xml = (
