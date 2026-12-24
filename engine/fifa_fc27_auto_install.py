@@ -67,6 +67,8 @@ FIFA_FC27_ARCHIVE_FORMAT = "CNPH_FC27_STORED_ARCHIVE_V1"
 FIFA_FC27_ARCHIVE_CACHE_FORMAT = "CNPH_FC27_ARCHIVE_CACHE_V1"
 FIFA_FC27_ARCHIVE_CACHE_FILENAME = ".cnph_fc27_archive_cache.json"
 FIFA_FC27_ARCHIVE_COPY_BUFFER_BYTES = 8 * 1024 * 1024
+FIFA_FC27_PERMISSION_WAIT_SECONDS = 300
+FIFA_FC27_PERMISSION_POLL_SECONDS = 1.0
 
 _APK_PACKAGE_RE = re.compile(
     r"package:\s+name='([^']+)'\s+versionCode='(\d+)'(?:\s+versionName='([^']*)')?",
@@ -2471,6 +2473,112 @@ def _ensure_fifa_apk_installed(
 
 
 
+def _fifa_fc27_storage_permission_granted(adb: _SafeGtaIvAdb) -> bool:
+    """Read the actual Android runtime permission state for FIFA's shared AndUnpr root."""
+    checked = adb.run(
+        [
+            "shell", "pm", "check-permission",
+            "android.permission.WRITE_EXTERNAL_STORAGE",
+            FIFA_FC27_PACKAGE,
+        ],
+        timeout=20,
+    )
+    checked_text = _result_text(checked).strip()
+    if checked.returncode == 0:
+        if re.search(r"(?im)^\\s*granted\\s*$", checked_text):
+            return True
+        if re.search(r"(?im)^\\s*denied\\s*$", checked_text):
+            return False
+
+    # Keep a read-only fallback for Android builds whose package-manager shell
+    # does not implement "pm check-permission" consistently.
+    details = adb.run(
+        ["shell", "dumpsys", "package", FIFA_FC27_PACKAGE],
+        timeout=30,
+    )
+    match = re.search(
+        r"(?im)^\\s*android\\.permission\\.WRITE_EXTERNAL_STORAGE:\\s*granted=(true|false)\\b",
+        _result_text(details),
+    )
+    return bool(match and match.group(1).casefold() == "true")
+
+
+def _force_stop_fifa_game(adb: _SafeGtaIvAdb) -> None:
+    """Stop FIFA after its permission prompt or while unwinding a cancelled wait."""
+    try:
+        adb.run(["shell", "am", "force-stop", FIFA_FC27_PACKAGE], timeout=30)
+    except Exception:
+        pass
+
+
+def _ensure_fifa_storage_permission(adb: _SafeGtaIvAdb, engine: Any) -> None:
+    """Open FIFA only when needed, wait for WRITE_EXTERNAL_STORAGE, then close it."""
+    if engine._cancel_event.is_set():
+        _force_stop_fifa_game(adb)
+        raise RuntimeError("تم إلغاء FIFA قبل طلب إذن التخزين.")
+
+    already_granted = _fifa_fc27_storage_permission_granted(adb)
+    if not already_granted:
+        engine.statusChanged.emit(
+            "تم تثبيت FIFA المعدّلة؛ جاري فتح اللعبة لعرض طلب إذن التخزين. "
+            "وافق على الإذن في الهاتف وسيغلق التطبيق تلقائيًا بعد الموافقة."
+        )
+        launched = adb.run_long(
+            [
+                "shell", "monkey", "-p", FIFA_FC27_PACKAGE,
+                "-c", "android.intent.category.LAUNCHER", "1",
+            ],
+            timeout=60,
+        )
+        launch_output = _result_text(launched)
+        if (
+            launched.returncode != 0
+            or not re.search(r"(?im)^\\s*Events injected:\\s*1\\s*$", launch_output)
+        ):
+            _force_stop_fifa_game(adb)
+            raise RuntimeError(
+                "تعذر فتح FIFA لعرض إذن التخزين: "
+                + (launch_output or "Android لم يؤكد تشغيل اللعبة.")
+            )
+
+        deadline = time.monotonic() + FIFA_FC27_PERMISSION_WAIT_SECONDS
+        permission_granted = False
+        while time.monotonic() < deadline:
+            if engine._cancel_event.is_set():
+                _force_stop_fifa_game(adb)
+                raise RuntimeError("تم إلغاء تثبيت FIFA أثناء انتظار إذن التخزين.")
+            if _fifa_fc27_storage_permission_granted(adb):
+                permission_granted = True
+                break
+            time.sleep(FIFA_FC27_PERMISSION_POLL_SECONDS)
+
+        if not permission_granted:
+            _force_stop_fifa_game(adb)
+            raise RuntimeError(
+                "انتهت مهلة انتظار إذن التخزين دون منحه؛ "
+                "لم يبدأ إرسال الأرشيفات. افتح FIFA وامنح إذن الملفات ثم أعد المحاولة."
+            )
+
+    if engine._cancel_event.is_set():
+        _force_stop_fifa_game(adb)
+        raise RuntimeError("تم إلغاء تثبيت FIFA قبل إغلاق اللعبة وبدء النقل.")
+
+    engine.statusChanged.emit(
+        "تم تأكيد إذن التخزين؛ جاري إغلاق FIFA تلقائيًا قبل تجهيز الملفات..."
+    )
+    stopped = adb.run(
+        ["shell", "am", "force-stop", FIFA_FC27_PACKAGE],
+        timeout=30,
+    )
+    _require_ok(stopped, "تعذر إغلاق FIFA تلقائيًا بعد منح إذن التخزين")
+    if not _fifa_fc27_storage_permission_granted(adb):
+        raise RuntimeError(
+            "لم يعد إذن WRITE_EXTERNAL_STORAGE ظاهرًا بعد إغلاق FIFA؛ "
+            "أوقفنا الإرسال قبل لمس مجلد AndUnpr."
+        )
+    engine.statusChanged.emit("أُغلقت FIFA تلقائيًا وتم تأكيد إذن التخزين.")
+
+
 def _send_fifa_fc27_archives_to_shared_root(
     adb: _SafeGtaIvAdb,
     engine: Any,
@@ -2508,12 +2616,20 @@ def _send_fifa_fc27_archives_to_shared_root(
         shared_root=FIFA_FC27_FINAL_ROOT,
     )
     try:
+        engine.statusChanged.emit(
+            "تم منح إذن التخزين وإغلاق FIFA؛ جاري التحقق من جاهزية "
+            + FIFA_FC27_FINAL_ROOT + " قبل إرسال الأرشيفات..."
+        )
         health = transfer.start()
         actual_root = str(health.get("root") or "").replace("\\", "/")
         if actual_root != FIFA_FC27_FINAL_ROOT:
             raise PrivateGameTransferError(
                 "مستقبل FIFA ليس على جذر AndUnpr الأصلي: " + actual_root
             )
+        engine.statusChanged.emit(
+            "تم تأكيد صلاحية الكتابة وجاهزية " + FIFA_FC27_FINAL_ROOT
+            + "؛ يبدأ الآن إرسال أرشيفات FIFA."
+        )
 
         last_progress_at = 0.0
         last_percent = 3
@@ -2621,10 +2737,7 @@ def run_fifa_fc27_private_install(
             raise RuntimeError("تم إلغاء تثبيت FIFA قبل تحديث APK.")
 
         _ensure_fifa_apk_installed(adb, engine, patched_apk, tools)
-        _require_ok(
-            adb.run(["shell", "am", "force-stop", FIFA_FC27_PACKAGE], timeout=30),
-            "تعذر إيقاف FIFA قبل استعادة ملفات DATA وOBB",
-        )
+        _ensure_fifa_storage_permission(adb, engine)
         if engine._cancel_event.is_set():
             raise RuntimeError("تم إلغاء FIFA بعد تحديث APK وقبل نقل الملفات.")
 
