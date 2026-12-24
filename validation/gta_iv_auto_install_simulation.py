@@ -27,6 +27,7 @@ from engine.gta_iv_auto_install import (
     GTA_IV_VERSION_NAME,
     GTA_IV_REQUIRED_FREE_MARGIN,
     classify_gta_iv_device,
+    is_gta_iv_install_name,
     _screen_contains_any_text,
     parse_df_available_bytes,
     parse_uiautomator_xml,
@@ -36,6 +37,26 @@ from engine.gta_iv_auto_install import (
 
 
 class GtaIvAutoInstallSimulation(unittest.TestCase):
+    def test_gta_iv_2008_edition_name_routes_to_private_installer(self):
+        for name in (
+            "GTA IV",
+            "GTA 4",
+            "Grand Theft Auto IV",
+            "Grand Theft Auto IV (2008)",
+            "GTA IV (2008)",
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(is_gta_iv_install_name(name))
+
+        for name in (
+            "Grand Theft Auto",
+            "Grand Theft Auto III (2008)",
+            "Grand Theft Auto V",
+            "Grand Theft Auto IV Remastered",
+        ):
+            with self.subTest(name=name):
+                self.assertFalse(is_gta_iv_install_name(name))
+
     def test_receiver_inputs_and_game_output_are_inside_target_private_files_dir(self):
         expected_private = "/data/user/0/com.kafianet.libertyrecomp/files"
         self.assertEqual(

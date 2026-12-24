@@ -345,6 +345,7 @@ from engine.gta_iv_auto_install import (
     GTA_IV_GAME_ROOT,
     GTA_IV_PACKAGE,
     GTA_IV_VERSION_NAME,
+    is_gta_iv_install_name,
     resolve_gta_iv_sources,
     run_gta_iv_private_install,
 )
@@ -4303,9 +4304,7 @@ class AppController(QObject):
 
     @staticmethod
     def _is_gta_iv_install(operation):
-        name = str((operation or {}).get("game") or "").strip().casefold()
-        compact = re.sub(r"[\W_]+", "", name)
-        return compact in {"gtaiv", "grandtheftautoiv"}
+        return is_gta_iv_install_name((operation or {}).get("game"))
 
     def _start_gta_iv_private_install(self, serial, operation, engine):
         """Run the KafiaNet app installer using the selected GTA IV edition source."""

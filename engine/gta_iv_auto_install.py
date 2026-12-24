@@ -60,6 +60,15 @@ _SOC_RE = re.compile(r"(?i)\b(SM[0-9]{4,5}|SDM[0-9]{3,4}|MSM[0-9]{4,5})\b")
 _BOUNDS_RE = re.compile(r"^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$")
 
 
+def is_gta_iv_install_name(name: object) -> bool:
+    """Recognize the KafiaNet GTA IV source name, including its 2008 edition label."""
+    compact = re.sub(r"[\W_]+", "", str(name or "").casefold())
+    return re.fullmatch(
+        r"(?:gtaiv|gta4|grandtheftautoiv)(?:(?:19|20)\d{2})?",
+        compact,
+    ) is not None
+
+
 @dataclass(frozen=True)
 class GtaIvSources:
     source_root: str
