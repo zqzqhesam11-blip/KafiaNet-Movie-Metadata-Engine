@@ -477,6 +477,30 @@ class FifaFc27AutoInstallSimulation(unittest.TestCase):
         self.assertNotIn("/data/user/0/com.ea.gp.fifaworld1/files/AndUnpr", source)
 
 
+    def test_fifa_waits_for_android_storage_permission_before_archives(self):
+        source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
+        install_flow = source.split("def run_fifa_fc27_private_install(", 1)[1]
+        permission_gate = source.split(
+            "def _fifa_fc27_storage_permission_granted(", 1
+        )[1].split("def _send_fifa_fc27_archives_to_shared_root(", 1)[0]
+        sender = source.split("def _send_fifa_fc27_archives_to_shared_root(", 1)[1].split(
+            "def run_fifa_fc27_private_install(", 1
+        )[0]
+
+        self.assertIn("_ensure_fifa_storage_permission(adb, engine)", install_flow)
+        self.assertLess(
+            install_flow.index("_ensure_fifa_storage_permission(adb, engine)"),
+            install_flow.index("_send_fifa_fc27_archives_to_shared_root(adb, engine, current_sources)"),
+        )
+        self.assertIn('"pm", "check-permission"', permission_gate)
+        self.assertIn("android.permission.WRITE_EXTERNAL_STORAGE", permission_gate)
+        self.assertIn('"shell", "monkey"', permission_gate)
+        self.assertIn("FIFA_FC27_PERMISSION_WAIT_SECONDS", permission_gate)
+        self.assertIn('"shell", "am", "force-stop"', permission_gate)
+        self.assertLess(sender.index("health = transfer.start()"), sender.index("transfer.upload_files("))
+        self.assertIn('FIFA_FC27_FINAL_ROOT', sender)
+
+
     def test_fifa_uses_stored_archives_then_starts_the_phone_unpacker(self):
         source = (ROOT / "engine" / "fifa_fc27_auto_install.py").read_text(encoding="utf-8")
         sender = source.split("def _send_fifa_fc27_archives_to_shared_root(", 1)[1].split(
