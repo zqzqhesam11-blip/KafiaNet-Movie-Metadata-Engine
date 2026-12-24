@@ -989,5 +989,11 @@ public final class PrivateGameReceiverService extends Service {
         } else {
             stopForeground(true);
         }
+        // Explicitly cancel the fixed notification ID as a defensive cleanup
+        // for Android versions that briefly retain an ongoing FGS notification.
+        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) {
+            manager.cancel(NOTIFICATION_ID);
+        }
     }
 }
