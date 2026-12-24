@@ -915,7 +915,7 @@ jobs:
           $activeUpdate46Tag = 'cn-playhub-fifa-app-update-1be24b62d119-51455123881'
           $activeUpdate46Commit = '1be24b62d1192fa112451cbbb710c4e35e4ac967'
           $activeUpdate46ExpectedExeHash = '4b70f2ad1b98a81ec4710f148adc240506e13a82e392fe794c7ac23f4aa38af3'
-          $activeUpdate46ExpectedRuntimeHash = '7f87f21509ef0b926e7c1cb805d85231f7e52a7f700ce93fb36ecce2b2502fef'
+          $activeUpdate46ExpectedRuntimeHash = '723421d1794ca61ef65c7c35e4afe3981599e784dae9b8985c5377cfec0f9567'
           $activeUpdate46ExpectedReceiverDexHash = '2d26fdb5b535852c10ce28cfbcdbd47a2940f06f1e08db88770d23a226176980'
           $activeUpdate46ReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$activeUpdate46Tag"
           if ($LASTEXITCODE -ne 0) { throw "Could not read the verified installed #46 update: $activeUpdate46Tag" }
