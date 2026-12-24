@@ -2485,9 +2485,9 @@ def _fifa_fc27_storage_permission_granted(adb: _SafeGtaIvAdb) -> bool:
     )
     checked_text = _result_text(checked).strip()
     if checked.returncode == 0:
-        if re.search(r"(?im)^\\s*granted\\s*$", checked_text):
+        if re.search(r"(?im)^\s*granted\s*$", checked_text):
             return True
-        if re.search(r"(?im)^\\s*denied\\s*$", checked_text):
+        if re.search(r"(?im)^\s*denied\s*$", checked_text):
             return False
 
     # Keep a read-only fallback for Android builds whose package-manager shell
@@ -2497,7 +2497,7 @@ def _fifa_fc27_storage_permission_granted(adb: _SafeGtaIvAdb) -> bool:
         timeout=30,
     )
     match = re.search(
-        r"(?im)^\\s*android\\.permission\\.WRITE_EXTERNAL_STORAGE:\\s*granted=(true|false)\\b",
+        r"(?im)^\s*android\.permission\.WRITE_EXTERNAL_STORAGE:\s*granted=(true|false)\b",
         _result_text(details),
     )
     return bool(match and match.group(1).casefold() == "true")
@@ -2533,7 +2533,7 @@ def _ensure_fifa_storage_permission(adb: _SafeGtaIvAdb, engine: Any) -> None:
         launch_output = _result_text(launched)
         if (
             launched.returncode != 0
-            or not re.search(r"(?im)^\\s*Events injected:\\s*1\\s*$", launch_output)
+            or not re.search(r"(?im)^\s*Events injected:\s*1\s*$", launch_output)
         ):
             _force_stop_fifa_game(adb)
             raise RuntimeError(
