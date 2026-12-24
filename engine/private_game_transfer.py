@@ -65,6 +65,7 @@ class PrivateGameTransferSession:
         self.host_port: int | None = None
         self.started = False
         self.control_started = False
+        self.control_start_attempted = False
         self.keep_receiver_alive = False
 
     def _check_cancelled(self) -> None:
@@ -85,7 +86,12 @@ class PrivateGameTransferSession:
         ]
         if command == "start":
             args.extend(["--es", "token", self.token])
-        result = self.adb.run_long(args, timeout=30)
+        if command == "start":
+            # Remember the attempt before ADB returns: Android may start the
+            # service even when the host-side launch acknowledgement is lost.
+            self.control_start_attempted = True
+        runner = self.adb.run if command == "stop" else self.adb.run_long
+        result = runner(args, timeout=30)
         output = _result_text(result)
         launch_error = re.search(
             r"(?im)^\s*(?:Error:|Error type \d+|Exception|"
@@ -685,11 +691,16 @@ class PrivateGameTransferSession:
             except Exception:
                 pass
             self.host_port = None
-        if self.control_started and not self.keep_receiver_alive:
+        if self.control_start_attempted and not self.keep_receiver_alive:
             try:
+                # Use the short, non-cancellable adb.run path for STOP. A user
+                # cancellation sets the engine event and terminates run_long,
+                # which previously killed this cleanup command as well.
                 self._control_activity("stop")
             except Exception:
                 pass
+            finally:
+                self.control_start_attempted = False
         self.control_started = False
         self.started = False
         self.keep_receiver_alive = False
