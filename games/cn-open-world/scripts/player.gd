@@ -1,0 +1,175 @@
+extends CharacterBody3D
+
+const WALK_SPEED: float = 5.0
+const RUN_SPEED: float = 8.5
+const JUMP_VELOCITY: float = 5.2
+const LOOK_SENSITIVITY: float = 0.003
+
+var camera_pivot: Node3D
+var visual_root: Node3D
+var camera: Camera3D
+var camera_yaw: float = 0.0
+var camera_pitch: float = -0.22
+var current_vehicle: CharacterBody3D = null
+var _gravity: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
+
+func _ready() -> void:
+	_ensure_input_actions()
+	_build_character()
+	_build_camera()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _build_character() -> void:
+	var collision := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.42
+	capsule.height = 1.85
+	collision.shape = capsule
+	collision.position.y = 0.93
+	add_child(collision)
+
+	visual_root = Node3D.new()
+	visual_root.name = "Visual"
+	add_child(visual_root)
+
+	var body_mesh := MeshInstance3D.new()
+	var body := CapsuleMesh.new()
+	body.radius = 0.40
+	body.height = 1.8
+	body_mesh.mesh = body
+	body_mesh.position.y = 0.93
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.12, 0.34, 0.72)
+	material.roughness = 0.82
+	body_mesh.material_override = material
+	visual_root.add_child(body_mesh)
+
+	var head := MeshInstance3D.new()
+	var head_mesh := SphereMesh.new()
+	head_mesh.radius = 0.22
+	head_mesh.height = 0.44
+	head.mesh = head_mesh
+	head.position.y = 1.95
+	var skin := StandardMaterial3D.new()
+	skin.albedo_color = Color(0.72, 0.52, 0.38)
+	head.material_override = skin
+	visual_root.add_child(head)
+
+func _build_camera() -> void:
+	camera_pivot = Node3D.new()
+	camera_pivot.name = "CameraPivot"
+	camera_pivot.position = Vector3(0.0, 1.35, 0.0)
+	add_child(camera_pivot)
+
+	camera = Camera3D.new()
+	camera.name = "ThirdPersonCamera"
+	camera.position = Vector3(0.0, 3.0, 7.2)
+	camera.rotation_degrees.x = -18.0
+	camera.current = true
+	camera.fov = 72.0
+	camera_pivot.add_child(camera)
+
+func _physics_process(delta: float) -> void:
+	var axes := _movement_axes()
+	if current_vehicle != null:
+		if Input.is_action_just_pressed("interact"):
+			_exit_vehicle()
+		else:
+			if is_instance_valid(current_vehicle):
+				current_vehicle.call("set_drive_input", axes)
+				global_position = current_vehicle.global_position + Vector3(0.0, 0.85, 0.0)
+				camera_pivot.rotation.y = current_vehicle.rotation.y + camera_yaw
+		return
+
+	if Input.is_action_just_pressed("interact"):
+		_try_enter_vehicle()
+
+	if not is_on_floor():
+		velocity.y -= _gravity * delta
+	elif Input.is_action_just_pressed("jump"):
+		velocity.y = JUMP_VELOCITY
+
+	var move_direction := camera_pivot.global_basis * Vector3(axes.x, 0.0, axes.y)
+	move_direction.y = 0.0
+	move_direction = move_direction.normalized()
+
+	var speed := RUN_SPEED if Input.is_action_pressed("run") else WALK_SPEED
+	if move_direction.length() > 0.01:
+		velocity.x = move_direction.x * speed
+		velocity.z = move_direction.z * speed
+		visual_root.rotation.y = atan2(-move_direction.x, -move_direction.z)
+	else:
+		velocity.x = move_toward(velocity.x, 0.0, WALK_SPEED * 4.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, WALK_SPEED * 4.0 * delta)
+
+	move_and_slide()
+	_clamp_to_play_area()
+
+func _movement_axes() -> Vector2:
+	var x := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
+	var y := Input.get_action_strength("move_back") - Input.get_action_strength("move_forward")
+	return Vector2(x, y).limit_length(1.0)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if event.pressed else Input.MOUSE_MODE_VISIBLE
+	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		camera_yaw -= event.relative.x * LOOK_SENSITIVITY
+		camera_pitch = clamp(camera_pitch - event.relative.y * LOOK_SENSITIVITY, -0.75, 0.18)
+		camera_pivot.rotation.y = camera_yaw
+		camera.rotation.x = camera_pitch
+
+func _try_enter_vehicle() -> void:
+	var nearest: Node3D = null
+	var nearest_distance := 5.0
+	for candidate in get_tree().get_nodes_in_group("drivable"):
+		if not is_instance_valid(candidate):
+			continue
+		var distance := global_position.distance_to(candidate.global_position)
+		if distance < nearest_distance:
+			nearest = candidate
+			nearest_distance = distance
+	if nearest != null:
+		current_vehicle = nearest as CharacterBody3D
+		current_vehicle.call("set_controlled", true)
+		visual_root.visible = false
+		velocity = Vector3.ZERO
+
+func _exit_vehicle() -> void:
+	if is_instance_valid(current_vehicle):
+		current_vehicle.call("set_controlled", false)
+		global_position = current_vehicle.global_position + current_vehicle.global_basis.x * 2.4
+	visual_root.visible = true
+	current_vehicle = null
+
+func _clamp_to_play_area() -> void:
+	var horizontal := Vector2(global_position.x, global_position.z)
+	if horizontal.length() > 248.0:
+		horizontal = horizontal.normalized() * 248.0
+		global_position.x = horizontal.x
+		global_position.z = horizontal.y
+		velocity.x = 0.0
+		velocity.z = 0.0
+
+func _ensure_input_actions() -> void:
+	_add_key_action("move_forward", KEY_W)
+	_add_key_action("move_forward", KEY_UP)
+	_add_key_action("move_back", KEY_S)
+	_add_key_action("move_back", KEY_DOWN)
+	_add_key_action("move_left", KEY_A)
+	_add_key_action("move_left", KEY_LEFT)
+	_add_key_action("move_right", KEY_D)
+	_add_key_action("move_right", KEY_RIGHT)
+	_add_key_action("jump", KEY_SPACE)
+	_add_key_action("run", KEY_SHIFT)
+	_add_key_action("interact", KEY_E)
+
+func _add_key_action(action_name: StringName, key: Key) -> void:
+	if not InputMap.has_action(action_name):
+		InputMap.add_action(action_name)
+	for existing in InputMap.action_get_events(action_name):
+		if existing is InputEventKey and existing.keycode == key:
+			return
+	var event := InputEventKey.new()
+	event.keycode = key
+	InputMap.action_add_event(action_name, event)

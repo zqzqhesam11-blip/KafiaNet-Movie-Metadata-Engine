@@ -1,0 +1,18 @@
+{
+  "project": "CN Open World",
+  "map_name": "Al-Sunainah / Al-Nasser University",
+  "city": "Sana'a",
+  "country": "Yemen",
+  "center_landmark": "Al-Nasser University",
+  "radius_m": 250,
+  "diameter_m": 500,
+  "area_m2": 196349.54,
+  "area_km2": 0.19635,
+  "units": "meters",
+  "center_latitude": null,
+  "center_longitude": null,
+  "road_geometry": "procedural_grid_preview",
+  "building_geometry": "seeded_procedural_blocks",
+  "geospatial_status": "approximate_prototype_pending_verified_coordinates_and_GIS_data",
+  "notes": "The chosen design extent is a 250 m radius circle around the university. Current geometry is a gameplay placeholder and must not be presented as a surveyed or satellite-accurate reconstruction."
+}

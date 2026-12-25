@@ -1,0 +1,22 @@
+; CN Open World — Godot 4 project
+config_version=5
+
+[application]
+config/name="CN Open World"
+config/description="Android open-world 3D prototype — Al-Sunainah, Sana'a"
+run/main_scene="res://scenes/main.tscn"
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/handheld/orientation=1
+window/stretch/mode="canvas_items"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.47, 0.66, 0.79, 1)
+
+[physics]
+3d/default_gravity=9.8
+
