@@ -1,9 +1,11 @@
 extends CharacterBody3D
 
-const WALK_SPEED: float = 5.0
-const RUN_SPEED: float = 8.5
-const JUMP_VELOCITY: float = 5.2
-const LOOK_SENSITIVITY: float = 0.003
+const WALK_SPEED: float = 5.2
+const RUN_SPEED: float = 8.8
+const JUMP_VELOCITY: float = 5.0
+const WALK_ACCELERATION: float = 22.0
+const LOOK_SENSITIVITY: float = 0.0032
+const MAP_LIMIT: float = 247.5
 
 var camera_pivot: Node3D
 var visual_root: Node3D
@@ -22,63 +24,69 @@ func _ready() -> void:
 func _build_character() -> void:
 	var collision := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.42
-	capsule.height = 1.85
+	capsule.radius = 0.39
+	capsule.height = 1.82
 	collision.shape = capsule
-	collision.position.y = 0.93
+	collision.position.y = 0.91
 	add_child(collision)
 
 	visual_root = Node3D.new()
-	visual_root.name = "Visual"
+	visual_root.name = "PlayerVisual"
 	add_child(visual_root)
 
 	var body_mesh := MeshInstance3D.new()
 	var body := CapsuleMesh.new()
-	body.radius = 0.40
-	body.height = 1.8
+	body.radius = 0.37
+	body.height = 1.72
 	body_mesh.mesh = body
-	body_mesh.position.y = 0.93
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.12, 0.34, 0.72)
-	material.roughness = 0.82
-	body_mesh.material_override = material
+	body_mesh.position.y = 0.91
+	var clothing := StandardMaterial3D.new()
+	clothing.albedo_color = Color(0.10, 0.27, 0.43)
+	clothing.roughness = 0.88
+	body_mesh.material_override = clothing
 	visual_root.add_child(body_mesh)
 
 	var head := MeshInstance3D.new()
 	var head_mesh := SphereMesh.new()
-	head_mesh.radius = 0.22
-	head_mesh.height = 0.44
+	head_mesh.radius = 0.205
+	head_mesh.height = 0.41
 	head.mesh = head_mesh
-	head.position.y = 1.95
+	head.position.y = 1.88
 	var skin := StandardMaterial3D.new()
-	skin.albedo_color = Color(0.72, 0.52, 0.38)
+	skin.albedo_color = Color(0.64, 0.44, 0.31)
+	skin.roughness = 0.9
 	head.material_override = skin
 	visual_root.add_child(head)
 
 func _build_camera() -> void:
 	camera_pivot = Node3D.new()
-	camera_pivot.name = "CameraPivot"
-	camera_pivot.position = Vector3(0.0, 1.35, 0.0)
+	camera_pivot.name = "ThirdPersonCameraPivot"
+	camera_pivot.position = Vector3(0.0, 1.42, 0.0)
 	add_child(camera_pivot)
 
 	camera = Camera3D.new()
-	camera.name = "ThirdPersonCamera"
-	camera.position = Vector3(0.0, 3.0, 7.2)
+	camera.name = "FollowCamera"
+	camera.position = Vector3(0.0, 3.15, 7.8)
 	camera.rotation_degrees.x = -18.0
 	camera.current = true
-	camera.fov = 72.0
+	camera.fov = 70.0
+	camera.near = 0.08
+	camera.far = 520.0
 	camera_pivot.add_child(camera)
 
 func _physics_process(delta: float) -> void:
 	var axes := _movement_axes()
 	if current_vehicle != null:
+		if not is_instance_valid(current_vehicle):
+			_exit_vehicle()
+			return
 		if Input.is_action_just_pressed("interact"):
 			_exit_vehicle()
-		else:
-			if is_instance_valid(current_vehicle):
-				current_vehicle.call("set_drive_input", axes)
-				global_position = current_vehicle.global_position + Vector3(0.0, 0.85, 0.0)
-				camera_pivot.rotation.y = current_vehicle.rotation.y + camera_yaw
+			return
+		current_vehicle.call("set_drive_input", axes)
+		current_vehicle.call("set_brake", Input.is_action_pressed("brake"))
+		global_position = current_vehicle.global_position + Vector3(0.0, 0.84, 0.0)
+		camera_pivot.rotation.y = current_vehicle.rotation.y + camera_yaw
 		return
 
 	if Input.is_action_just_pressed("interact"):
@@ -92,15 +100,15 @@ func _physics_process(delta: float) -> void:
 	var move_direction := camera_pivot.global_basis * Vector3(axes.x, 0.0, axes.y)
 	move_direction.y = 0.0
 	move_direction = move_direction.normalized()
+	var target_speed := RUN_SPEED if Input.is_action_pressed("run") else WALK_SPEED
 
-	var speed := RUN_SPEED if Input.is_action_pressed("run") else WALK_SPEED
-	if move_direction.length() > 0.01:
-		velocity.x = move_direction.x * speed
-		velocity.z = move_direction.z * speed
+	if move_direction.length_squared() > 0.001:
+		velocity.x = move_toward(velocity.x, move_direction.x * target_speed, WALK_ACCELERATION * delta)
+		velocity.z = move_toward(velocity.z, move_direction.z * target_speed, WALK_ACCELERATION * delta)
 		visual_root.rotation.y = atan2(-move_direction.x, -move_direction.z)
 	else:
-		velocity.x = move_toward(velocity.x, 0.0, WALK_SPEED * 4.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, WALK_SPEED * 4.0 * delta)
+		velocity.x = move_toward(velocity.x, 0.0, WALK_ACCELERATION * 1.35 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, WALK_ACCELERATION * 1.35 * delta)
 
 	move_and_slide()
 	_clamp_to_play_area()
@@ -114,14 +122,21 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if event.pressed else Input.MOUSE_MODE_VISIBLE
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		camera_yaw -= event.relative.x * LOOK_SENSITIVITY
-		camera_pitch = clamp(camera_pitch - event.relative.y * LOOK_SENSITIVITY, -0.75, 0.18)
-		camera_pivot.rotation.y = camera_yaw
-		camera.rotation.x = camera_pitch
+		_rotate_camera(event.relative)
+	elif event is InputEventScreenDrag:
+		var viewport_width := get_viewport().get_visible_rect().size.x
+		if event.position.x > viewport_width * 0.36:
+			_rotate_camera(event.relative)
+
+func _rotate_camera(relative: Vector2) -> void:
+	camera_yaw -= relative.x * LOOK_SENSITIVITY
+	camera_pitch = clampf(camera_pitch - relative.y * LOOK_SENSITIVITY, -0.72, 0.16)
+	camera_pivot.rotation.y = camera_yaw
+	camera.rotation.x = camera_pitch
 
 func _try_enter_vehicle() -> void:
 	var nearest: Node3D = null
-	var nearest_distance := 5.0
+	var nearest_distance := 4.8
 	for candidate in get_tree().get_nodes_in_group("drivable"):
 		if not is_instance_valid(candidate):
 			continue
@@ -129,27 +144,31 @@ func _try_enter_vehicle() -> void:
 		if distance < nearest_distance:
 			nearest = candidate
 			nearest_distance = distance
-	if nearest != null:
-		current_vehicle = nearest as CharacterBody3D
-		current_vehicle.call("set_controlled", true)
-		collision_layer = 0
-		collision_mask = 0
-		visual_root.visible = false
-		velocity = Vector3.ZERO
+	if nearest == null:
+		return
+
+	current_vehicle = nearest as CharacterBody3D
+	current_vehicle.call("set_controlled", true)
+	collision_layer = 0
+	collision_mask = 0
+	visual_root.visible = false
+	velocity = Vector3.ZERO
+	camera.fov = 76.0
 
 func _exit_vehicle() -> void:
 	if is_instance_valid(current_vehicle):
 		current_vehicle.call("set_controlled", false)
-		global_position = current_vehicle.global_position + current_vehicle.global_basis.x * 2.4
+		global_position = current_vehicle.global_position + current_vehicle.global_basis.x * 2.35
 	visual_root.visible = true
 	collision_layer = 1
 	collision_mask = 1
 	current_vehicle = null
+	camera.fov = 70.0
 
 func _clamp_to_play_area() -> void:
 	var horizontal := Vector2(global_position.x, global_position.z)
-	if horizontal.length() > 248.0:
-		horizontal = horizontal.normalized() * 248.0
+	if horizontal.length() > MAP_LIMIT:
+		horizontal = horizontal.normalized() * MAP_LIMIT
 		global_position.x = horizontal.x
 		global_position.z = horizontal.y
 		velocity.x = 0.0
@@ -167,6 +186,7 @@ func _ensure_input_actions() -> void:
 	_add_key_action("jump", KEY_SPACE)
 	_add_key_action("run", KEY_SHIFT)
 	_add_key_action("interact", KEY_E)
+	_add_key_action("brake", KEY_CTRL)
 
 func _add_key_action(action_name: StringName, key: Key) -> void:
 	if not InputMap.has_action(action_name):
