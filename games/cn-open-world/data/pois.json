@@ -1,0 +1,56 @@
+{
+  "center_osm_node": 6690293157,
+  "coordinate_system": "WGS84",
+  "local_projection": "equirectangular_local_offsets_approximate",
+  "radius_m": 250,
+  "points": [
+    {
+      "id": "university",
+      "name": "جامعة الناصر",
+      "latitude": 15.35866,
+      "longitude": 44.17268,
+      "local_east_m": 0,
+      "local_north_m": 0,
+      "osm_type": "node",
+      "osm_id": 6690293157,
+      "source": "https://www.openstreetmap.org/node/6690293157"
+    },
+    {
+      "id": "souq-al-sunainah",
+      "name": "سوق السنينة",
+      "latitude": 15.35912,
+      "longitude": 44.17352,
+      "local_east_m": 90.2,
+      "local_north_m": 51.1,
+      "distance_from_center_m": 103.7,
+      "osm_type": "node",
+      "osm_id": 4915715022,
+      "source": "https://www.openstreetmap.org/node/4915715022"
+    },
+    {
+      "id": "al-sunainah-mall",
+      "name": "السنينة مول",
+      "latitude": 15.35921,
+      "longitude": 44.17141,
+      "local_east_m": -136.3,
+      "local_north_m": 61.1,
+      "distance_from_center_m": 149.4,
+      "osm_type": "node",
+      "osm_id": 12563189857,
+      "source": "https://www.openstreetmap.org/node/12563189857"
+    },
+    {
+      "id": "al-fadl-mall",
+      "name": "مركز الفضل مول",
+      "latitude": 15.35946,
+      "longitude": 44.17075,
+      "local_east_m": -207.2,
+      "local_north_m": 88.9,
+      "distance_from_center_m": 225.4,
+      "osm_type": "node",
+      "osm_id": 12563189858,
+      "source": "https://www.openstreetmap.org/node/12563189858"
+    }
+  ],
+  "note": "These POI nodes are map anchors only. Their coordinate-derived offsets are approximate, and do not imply that surrounding road/building meshes are imported."
+}

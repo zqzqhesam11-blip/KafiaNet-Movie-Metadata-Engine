@@ -16,6 +16,7 @@ func _ready() -> void:
 	_create_roads()
 	_create_central_landmark()
 	_create_city_blocks()
+	_create_poi_markers()
 	_create_boundary()
 	_spawn_player_and_car()
 	_spawn_hud()
@@ -113,6 +114,36 @@ func _create_city_blocks() -> void:
 				var color := palette[_rng.randi_range(0, palette.size() - 1)]
 				var is_shop := _rng.randf() < 0.24
 				_add_building("Shop" if is_shop else "Residence", x, z, width, depth, height, _material(color, 0.9), is_shop)
+
+
+func _create_poi_markers() -> void:
+	# Coordinates are local offsets from OSM university node 6690293157.
+	# X = east; negative Z = north.
+	var pois: Array[Dictionary] = [
+		{"name": "سوق السنينة", "east": 90.2, "north": 51.1, "color": Color(0.92, 0.55, 0.16)},
+		{"name": "السنينة مول", "east": -136.3, "north": 61.1, "color": Color(0.22, 0.58, 0.82)},
+		{"name": "مركز الفضل مول", "east": -207.2, "north": 88.9, "color": Color(0.25, 0.68, 0.48)}
+	]
+	for poi in pois:
+		var east := float(poi["east"])
+		var north := float(poi["north"])
+		var marker := MeshInstance3D.new()
+		var marker_mesh := CylinderMesh.new()
+		marker_mesh.top_radius = 1.0
+		marker_mesh.bottom_radius = 1.0
+		marker_mesh.height = 0.16
+		marker.mesh = marker_mesh
+		marker.position = Vector3(east, 0.14, -north)
+		marker.material_override = _material(poi["color"], 0.55)
+		add_child(marker)
+
+		var label := Label3D.new()
+		label.text = String(poi["name"])
+		label.position = Vector3(east, 2.8, -north)
+		label.font_size = 30
+		label.pixel_size = 0.012
+		label.modulate = Color(0.12, 0.14, 0.16)
+		add_child(label)
 
 func _create_boundary() -> void:
 	var boundary := MeshInstance3D.new()

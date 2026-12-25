@@ -4,15 +4,21 @@
   "city": "Sana'a",
   "country": "Yemen",
   "center_landmark": "Al-Nasser University",
+  "center_latitude": 15.35866,
+  "center_longitude": 44.17268,
+  "center_source": "OpenStreetMap node 6690293157; Mapcarta AL-Nasser University",
+  "center_osm_url": "https://www.openstreetmap.org/node/6690293157",
   "radius_m": 250,
   "diameter_m": 500,
   "area_m2": 196349.54,
   "area_km2": 0.19635,
   "units": "meters",
-  "center_latitude": null,
-  "center_longitude": null,
+  "local_axes": {
+    "x": "east_m",
+    "z": "-north_m"
+  },
   "road_geometry": "procedural_grid_preview",
   "building_geometry": "seeded_procedural_blocks",
-  "geospatial_status": "approximate_prototype_pending_verified_coordinates_and_GIS_data",
-  "notes": "The chosen design extent is a 250 m radius circle around the university. Current geometry is a gameplay placeholder and must not be presented as a surveyed or satellite-accurate reconstruction."
+  "geospatial_status": "georeferenced_center_and_selected_pois; roads_and_building_footprints_still_procedural",
+  "notes": "The selected area is a 250 m radius circle around the OSM university node. Nearby POI coordinates are converted to local east/north offsets for gameplay markers. The current road and building geometry is only a gameplay placeholder, not a surveyed or satellite-accurate reconstruction."
 }
