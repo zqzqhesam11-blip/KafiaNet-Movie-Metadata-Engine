@@ -3,7 +3,7 @@
   "map_name": "Al-Sunainah / Al-Nasser University",
   "city": "Sana'a",
   "country": "Yemen",
-  "center_landmark": "Al-Nasser University",
+  "center_landmark": "AL-Nasser University",
   "center_latitude": 15.35866,
   "center_longitude": 44.17268,
   "center_source": "OpenStreetMap node 6690293157; Mapcarta AL-Nasser University",
@@ -15,10 +15,13 @@
   "units": "meters",
   "local_axes": {
     "x": "east_m",
-    "z": "-north_m"
+    "y": "north_m",
+    "godot_z": "negative_north_m"
   },
-  "road_geometry": "procedural_grid_preview",
-  "building_geometry": "seeded_procedural_blocks",
-  "geospatial_status": "georeferenced_center_and_selected_pois; roads_and_building_footprints_still_procedural",
-  "notes": "The selected area is a 250 m radius circle around the OSM university node. Nearby POI coordinates are converted to local east/north offsets for gameplay markers. The current road and building geometry is only a gameplay placeholder, not a surveyed or satellite-accurate reconstruction."
+  "road_geometry": "OpenStreetMap highway way polylines clipped to radius",
+  "building_geometry": "OpenStreetMap building way polygons extruded to 3D",
+  "data_runtime": "Generated from Overpass API during GitHub Actions APK build",
+  "geospatial_status": "OSM_geometry_import_enabled; verify current Overpass snapshot and on-device placement",
+  "source": "OpenStreetMap contributors",
+  "license": "ODbL 1.0"
 }

@@ -1,0 +1,8 @@
+© OpenStreetMap contributors
+
+OpenStreetMap data is available under the Open Database License (ODbL) 1.0.
+https://www.openstreetmap.org/copyright
+
+This game uses OSM road centerlines, building footprints and tagged points of interest
+for the 250 m radius area around AL-Nasser University, Al-Sunainah, Sana'a, Yemen.
+The exact source snapshot is included alongside each GitHub Actions APK artifact.
