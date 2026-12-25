@@ -132,6 +132,8 @@ func _try_enter_vehicle() -> void:
 	if nearest != null:
 		current_vehicle = nearest as CharacterBody3D
 		current_vehicle.call("set_controlled", true)
+		collision_layer = 0
+		collision_mask = 0
 		visual_root.visible = false
 		velocity = Vector3.ZERO
 
@@ -140,6 +142,8 @@ func _exit_vehicle() -> void:
 		current_vehicle.call("set_controlled", false)
 		global_position = current_vehicle.global_position + current_vehicle.global_basis.x * 2.4
 	visual_root.visible = true
+	collision_layer = 1
+	collision_mask = 1
 	current_vehicle = null
 
 func _clamp_to_play_area() -> void:
