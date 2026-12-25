@@ -133,7 +133,8 @@ func _create_roads() -> void:
 				var side := Vector3(-direction.z, 0.0, direction.x)
 				_append_strip(road_tool, a, b, side, width)
 				if highway not in ["footway", "path", "steps", "cycleway", "pedestrian"]:
-					_append_strip(sidewalk_tool, a, b, side, width + 2.2, width * 0.5 + 0.8)
+					_append_strip(sidewalk_tool, a, b, side, 1.1, width * 0.5 + 0.68)
+					_append_strip(sidewalk_tool, a, b, side, 1.1, -width * 0.5 - 0.68)
 					if highway in ["primary", "secondary", "tertiary", "trunk"]:
 						_append_center_dashes(marking_tool, a, b, side, length)
 

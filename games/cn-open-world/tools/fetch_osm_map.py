@@ -147,6 +147,51 @@ def _as_geo_point(item: dict[str, Any]) -> tuple[float, float] | None:
     return None
 
 
+
+
+def choose_spawn(roads: list[dict[str, Any]]) -> dict[str, Any]:
+    """Choose a road-adjacent player point and a drivable car point."""
+    best: tuple[float, float, float, float, float, float] | None = None
+    non_drivable = {"footway", "path", "steps", "cycleway", "pedestrian"}
+    for road in roads:
+        highway = str(road.get("highway", ""))
+        if highway in non_drivable:
+            continue
+        width = float(road.get("width", 5.5))
+        for fragment in road.get("segments", []):
+            for a, b in zip(fragment, fragment[1:]):
+                ax, ay = float(a["x"]), float(a["y"])
+                bx, by = float(b["x"]), float(b["y"])
+                dx, dy = bx - ax, by - ay
+                length2 = dx * dx + dy * dy
+                if length2 < 0.25:
+                    continue
+                t = max(0.0, min(1.0, -(ax * dx + ay * dy) / length2))
+                px, py = ax + dx * t, ay + dy * t
+                d = math.hypot(px, py)
+                if d < 4.0 or d > 40.0:
+                    continue
+                if best is None or d < best[0]:
+                    length = math.sqrt(length2)
+                    best = (d, px, py, -dy / length, dx / length, width)
+    if best is None:
+        return {
+            "player": {"x": 8.0, "y": 3.0},
+            "car": {"x": 12.0, "y": 3.0},
+            "heading_rad": 0.0,
+            "source": "safe fallback; no drivable OSM road segment near center",
+        }
+    _, px, py, nx, ny, width = best
+    player_offset = width * 0.5 + 2.0
+    car_offset = min(width * 0.22, 1.3)
+    return {
+        "player": {"x": round(px + nx * player_offset, 3), "y": round(py + ny * player_offset, 3)},
+        "car": {"x": round(px + nx * car_offset + ny * 5.0, 3), "y": round(py + ny * car_offset - nx * 5.0, 3)},
+        "heading_rad": 0.0,
+        "source": "nearest drivable OSM road",
+    }
+
+
 def convert_osm_payload(payload: dict[str, Any]) -> dict[str, Any]:
     elements = payload.get("elements", [])
     roads: list[dict[str, Any]] = []
@@ -247,6 +292,7 @@ def convert_osm_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "counts": {"roads": len(roads), "buildings": len(buildings), "pois": len(pois)},
         "roads": roads,
         "buildings": buildings,
+        "spawn": choose_spawn(roads),
         "pois": pois,
     }
 

@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from fetch_osm_map import convert_osm_payload, project, clip_segment_to_circle
 
 

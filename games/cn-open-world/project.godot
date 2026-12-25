@@ -3,6 +3,7 @@ config_version=5
 
 [application]
 config/name="CN Open World"
+config/icon="res://icon.svg"
 config/description="Android open-world 3D prototype — Al-Sunainah, Sana'a"
 run/main_scene="res://scenes/main.tscn"
 
