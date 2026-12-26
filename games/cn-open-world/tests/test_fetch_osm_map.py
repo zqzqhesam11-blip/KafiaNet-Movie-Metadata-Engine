@@ -6,7 +6,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from fetch_osm_map import convert_osm_payload, project, clip_segment_to_circle, estimate_levels
+from fetch_osm_map import convert_osm_payload, project, clip_segment_to_circle, estimate_levels, attach_major_pois
 
 
 class OSMMapBuilderTests(unittest.TestCase):
@@ -24,6 +24,21 @@ class OSMMapBuilderTests(unittest.TestCase):
         levels, source = estimate_levels({}, 180.0, 31)
         self.assertGreaterEqual(levels, 3)
         self.assertEqual(source, "estimated_from_footprint")
+
+
+    def test_major_poi_is_attached_to_nearest_real_building(self):
+        buildings = [{
+            "id": 7,
+            "center": {"x": 2.0, "y": 3.0},
+            "levels": 2,
+            "height": 6.3,
+            "height_source": "estimated_from_footprint",
+            "poi": {}
+        }]
+        pois = [{"id": 8, "name": "السنينة مول", "kind": "mall", "x": 5.0, "y": 4.0}]
+        attach_major_pois(buildings, pois)
+        self.assertEqual(buildings[0]["poi"]["name"], "السنينة مول")
+        self.assertGreaterEqual(buildings[0]["levels"], 5)
 
     def test_real_roads_and_building_footprints_are_converted(self):
         def geo(east, north):

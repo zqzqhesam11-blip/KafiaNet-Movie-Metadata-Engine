@@ -78,7 +78,7 @@ func _build() -> void:
 func _choose_style() -> String:
 	var poi: Dictionary = building_data.get("poi", {})
 	var kind := String(poi.get("kind", ""))
-	if kind == "mall" or kind == "convenience" or not String(building_data.get("shop", "")).is_empty():
+	if kind in ["mall", "convenience", "bakery", "restaurant", "fast_food", "pharmacy", "mobile_phone", "bureau_de_change", "internet_cafe", "fuel", "photo", "dentist"] or not String(building_data.get("shop", "")).is_empty():
 		return "commercial"
 	if kind == "university" or kind == "school":
 		return "institutional"
@@ -352,18 +352,22 @@ func _build_roof_parapet(
 		_append_quad(trim, top_a, top_b, top_b + Vector3.UP * 0.10, top_a + Vector3.UP * 0.10, normal)
 
 func _add_rooftop_equipment(roof_material: Material, metal_material: Material) -> void:
+	var area_m2 := float(building_data.get("area_m2", 90.0))
+	if _levels < 3 and area_m2 < 65.0:
+		return
 	var center_data: Dictionary = building_data.get("center", {})
 	var center := Vector2(float(center_data.get("x", 0.0)), float(center_data.get("y", 0.0)))
 	var roof_y := _height + 0.94
-	var stair_head := MeshInstance3D.new()
-	var stair_mesh := BoxMesh.new()
-	stair_mesh.size = Vector3(2.8, 1.8, 2.4)
-	stair_head.mesh = stair_mesh
-	stair_head.position = Vector3(center.x - 1.6, roof_y + 0.9, -center.y + 1.1)
-	stair_head.material_override = roof_material
-	add_child(stair_head)
+	if _levels >= 3:
+		var stair_head := MeshInstance3D.new()
+		var stair_mesh := BoxMesh.new()
+		stair_mesh.size = Vector3(2.8, 1.8, 2.4)
+		stair_head.mesh = stair_mesh
+		stair_head.position = Vector3(center.x - 1.6, roof_y + 0.9, -center.y + 1.1)
+		stair_head.material_override = roof_material
+		add_child(stair_head)
 
-	if _id % 3 != 1:
+	if area_m2 >= 90.0 and _id % 3 != 1:
 		var tank := MeshInstance3D.new()
 		var tank_mesh := CylinderMesh.new()
 		tank_mesh.top_radius = 0.58
@@ -383,7 +387,7 @@ func _add_rooftop_equipment(roof_material: Material, metal_material: Material) -
 		tank_cap.material_override = roof_material
 		add_child(tank_cap)
 
-	if _id % 4 == 0:
+	if area_m2 >= 150.0 and _id % 4 == 0:
 		var solar_panel := MeshInstance3D.new()
 		var panel_mesh := BoxMesh.new()
 		panel_mesh.size = Vector3(1.6, 0.08, 0.9)

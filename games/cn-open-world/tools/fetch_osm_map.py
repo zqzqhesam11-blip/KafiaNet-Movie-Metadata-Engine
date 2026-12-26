@@ -232,8 +232,11 @@ def choose_spawn(roads: list[dict[str, Any]]) -> dict[str, Any]:
 def attach_major_pois(buildings: list[dict[str, Any]], pois: list[dict[str, Any]]) -> None:
     """Attach important named places to nearby OSM footprints for landmark facades."""
     priorities = {
-        "university": 7, "mall": 7, "hospital": 7, "hotel": 6,
-        "school": 5, "clinic": 5, "place_of_worship": 4, "events_venue": 4,
+        "university": 10, "mall": 10, "hospital": 9, "hotel": 8,
+        "school": 7, "clinic": 7, "place_of_worship": 6, "events_venue": 6,
+        "bakery": 5, "restaurant": 5, "fast_food": 5, "pharmacy": 5,
+        "bureau_de_change": 5, "mobile_phone": 5, "internet_cafe": 5,
+        "fuel": 5, "dentist": 5, "photo": 4, "convenience": 4,
     }
     used: set[int] = set()
     for poi in sorted(pois, key=lambda item: -priorities.get(str(item.get("kind", "")), 0)):
@@ -250,7 +253,7 @@ def attach_major_pois(buildings: list[dict[str, Any]], pois: list[dict[str, Any]
             for index, building in enumerate(buildings)
             if index not in used
         )
-        if not candidates or candidates[0][0] > 32.0:
+        if not candidates or candidates[0][0] > 25.0:
             continue
         _, index, building = candidates[0]
         used.add(index)
