@@ -304,7 +304,7 @@ func _add_window(
 		var awning_right := center + direction * (half_width + 0.12) + Vector3.UP * (half_height + 0.02)
 		_append_quad(accent, awning_left, awning_right, awning_right + outward * 0.38 - Vector3.UP * 0.10, awning_left + outward * 0.38 - Vector3.UP * 0.10, Vector3.UP)
 		for support_x in [-0.78, 0.78]:
-			var support := center + direction * (support_x * half_width) + outward * 0.34
+			var support: Vector3 = center + direction * (float(support_x) * half_width) + outward * 0.34
 			_append_quad(metal, support - direction * 0.025, support + direction * 0.025, support + direction * 0.025 - Vector3.UP * 0.36, support - direction * 0.025 - Vector3.UP * 0.36, outward)
 
 	if balcony:
