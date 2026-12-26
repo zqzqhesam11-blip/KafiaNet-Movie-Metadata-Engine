@@ -3,6 +3,7 @@ extends Node3D
 const PLAYER_SCRIPT := preload("res://scripts/player.gd")
 const CAR_SCRIPT := preload("res://scripts/car.gd")
 const HUD_SCRIPT := preload("res://scripts/mobile_hud.gd")
+const BUILDING_SCRIPT := preload("res://scripts/building_model.gd")
 const MAP_RADIUS: float = 250.0
 
 var _rng := RandomNumberGenerator.new()
@@ -214,159 +215,11 @@ func _create_buildings() -> void:
 		_create_osm_building(building_variant as Dictionary)
 
 func _create_osm_building(building: Dictionary) -> void:
-	var polygon := PackedVector2Array()
-	var source_polygon: Array = building.get("polygon", [])
-	for point_variant in source_polygon:
-		var point: Dictionary = point_variant
-		polygon.append(Vector2(float(point.get("x", 0.0)), float(point.get("y", 0.0))))
-	if polygon.size() < 3:
-		return
-
-	if _signed_area(polygon) < 0.0:
-		var reversed := PackedVector2Array()
-		for index in range(polygon.size() - 1, -1, -1):
-			reversed.append(polygon[index])
-		polygon = reversed
-
-	var roof_indices := Geometry2D.triangulate_polygon(polygon)
-	if roof_indices.size() < 3:
-		return
-
-	var height := clampf(float(building.get("height", 7.5)), 3.0, 75.0)
-	var building_id := int(building.get("id", 0))
-	var palette: Array[Color] = [
-		Color(0.76, 0.69, 0.57), Color(0.83, 0.78, 0.67),
-		Color(0.70, 0.67, 0.60), Color(0.88, 0.82, 0.70),
-		Color(0.72, 0.73, 0.70), Color(0.78, 0.75, 0.67)
-	]
-	var base_color: Color = palette[abs(building_id) % palette.size()]
-	var wall_material := _make_material(base_color, 0.92)
-	wall_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var glass_material := _make_material(Color(0.12, 0.25, 0.31), 0.30)
-	glass_material.metallic = 0.12
-	glass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	var mesh_tool := SurfaceTool.new()
-	mesh_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var collision_faces := PackedVector3Array()
-
-	# Extruded walls from each real OSM footprint edge.
-	for index in range(polygon.size()):
-		var p1 := polygon[index]
-		var p2 := polygon[(index + 1) % polygon.size()]
-		var bottom_a := Vector3(p1.x, 0.0, -p1.y)
-		var bottom_b := Vector3(p2.x, 0.0, -p2.y)
-		var top_a := Vector3(p1.x, height, -p1.y)
-		var top_b := Vector3(p2.x, height, -p2.y)
-		_append_building_triangle(mesh_tool, collision_faces, bottom_a, bottom_b, top_b)
-		_append_building_triangle(mesh_tool, collision_faces, bottom_a, top_b, top_a)
-
-	# Triangulated rooftop matching the footprint (not a rectangular placeholder).
-	for index in range(0, roof_indices.size(), 3):
-		var a := polygon[roof_indices[index]]
-		var b := polygon[roof_indices[index + 1]]
-		var c := polygon[roof_indices[index + 2]]
-		_append_building_triangle(
-			mesh_tool, collision_faces,
-			Vector3(a.x, height, -a.y),
-			Vector3(b.x, height, -b.y),
-			Vector3(c.x, height, -c.y)
-		)
-
-	mesh_tool.generate_normals()
-	var building_mesh := mesh_tool.commit()
-	if building_mesh == null or collision_faces.size() < 9:
-		return
-
-	var body := StaticBody3D.new()
-	body.name = "OSM Building %s" % building_id
-	var collider := CollisionShape3D.new()
-	var concave := ConcavePolygonShape3D.new()
-	concave.set_faces(collision_faces)
-	collider.shape = concave
-	body.add_child(collider)
-
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.mesh = building_mesh
-	mesh_instance.material_override = wall_material
-	body.add_child(mesh_instance)
-
-	# A light window pattern gives the extruded footprints a readable urban scale.
-	var window_tool := SurfaceTool.new()
-	window_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var has_windows := false
-	for index in range(polygon.size()):
-		var p1 := polygon[index]
-		var p2 := polygon[(index + 1) % polygon.size()]
-		var edge := Vector3(p2.x - p1.x, 0.0, -(p2.y - p1.y))
-		var edge_length := edge.length()
-		if edge_length < 5.0:
-			continue
-		var direction := edge.normalized()
-		var outward := Vector3(-direction.z, 0.0, direction.x)
-		var columns := clampi(int(edge_length / 4.0), 1, 7)
-		var floors := clampi(int((height - 1.0) / 3.2), 1, 5)
-		for floor_index in range(floors):
-			for column in range(columns):
-				var along := edge_length * (float(column) + 0.5) / float(columns)
-				var center := Vector3(p1.x, 1.55 + float(floor_index) * 3.0, -p1.y)
-				center += direction * along + outward * 0.045
-				var half_width := minf(0.62, edge_length / float(columns) * 0.22)
-				var half_height := 0.62
-				var left_bottom := center - direction * half_width - Vector3.UP * half_height
-				var right_bottom := center + direction * half_width - Vector3.UP * half_height
-				var right_top := center + direction * half_width + Vector3.UP * half_height
-				var left_top := center - direction * half_width + Vector3.UP * half_height
-				_append_flat_quad(window_tool, left_bottom, right_bottom, right_top, left_top, outward)
-				has_windows = true
-	if has_windows:
-		var windows := MeshInstance3D.new()
-		windows.name = "Facade Windows"
-		windows.mesh = window_tool.commit()
-		windows.material_override = glass_material
-		windows.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		body.add_child(windows)
-
-	var building_name := String(building.get("name", ""))
-	var shop_kind := String(building.get("shop", ""))
-	if not building_name.is_empty() or not shop_kind.is_empty():
-		var center_data: Dictionary = building.get("center", {})
-		var label := Label3D.new()
-		label.text = building_name if not building_name.is_empty() else shop_kind
-		label.position = Vector3(
-			float(center_data.get("x", 0.0)),
-			height + 1.0,
-			-float(center_data.get("y", 0.0))
-		)
-		label.font_size = 22
-		label.pixel_size = 0.010
-		label.modulate = Color(0.12, 0.13, 0.14)
-		body.add_child(label)
-
-	add_child(body)
-
-func _append_building_triangle(
-	tool: SurfaceTool, collision_faces: PackedVector3Array,
-	a: Vector3, b: Vector3, c: Vector3
-) -> void:
-	var normal := (b - a).cross(c - a).normalized()
-	if normal.length_squared() < 0.5:
-		return
-	tool.set_normal(normal)
-	tool.add_vertex(a)
-	tool.add_vertex(b)
-	tool.add_vertex(c)
-	collision_faces.append(a)
-	collision_faces.append(b)
-	collision_faces.append(c)
-
-func _signed_area(polygon: PackedVector2Array) -> float:
-	var area := 0.0
-	for index in range(polygon.size()):
-		var a := polygon[index]
-		var b := polygon[(index + 1) % polygon.size()]
-		area += a.x * b.y - b.x * a.y
-	return area * 0.5
+	var model := StaticBody3D.new()
+	model.name = "Al-Sunainah Building %s" % str(building.get("id", 0))
+	model.set_script(BUILDING_SCRIPT)
+	model.set("building_data", building)
+	add_child(model)
 
 func _create_preview_buildings() -> void:
 	var material := _make_material(Color(0.78, 0.72, 0.62), 0.94)
