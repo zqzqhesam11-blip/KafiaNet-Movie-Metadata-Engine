@@ -23,13 +23,15 @@ For running or comparing against the original Android game, the upstream README 
 
 ## ARM64 CI compatibility patch
 
-The first ARM64 CI attempt reached compilation but failed because the legacy NDK r15c sysroot search path did not include the API 24 architecture-specific headers, producing `fatal error: 'asm/types.h' file not found`.
+The initial ARM64 CI build failed because the legacy NDK r15c sysroot did not expose the API 24 architecture-specific `asm/types.h` header to the Windows-hosted Clang compiler running under Wine.
 
-The parent repository keeps a small, reviewable patch at:
+A reviewable patch is kept at:
 
 `games/cn-open-world/patches/gtasa-android-matching-arm64-platform-headers.patch`
 
-The workflow applies this patch only to its temporary submodule checkout. It adds the NDK r15c API 24 ARM64 platform include directory to the upstream `tools/cc.sh` ARM64 flags. It does not alter game logic, change the pinned upstream commit, or commit changes into the submodule.
+The workflow stages the NDK r15c API 24 ARM64 platform headers into a checkout-local build directory, then applies the patch to add that relative include directory to the temporary upstream `tools/cc.sh` ARM64 flags. This avoids relying on the compiler to resolve a `/nix/store` path for this architecture-only header directory. The patch is applied only to the temporary submodule checkout; it does not alter game logic, change the pinned upstream commit, or commit changes into the submodule.
+
+The earlier direct `/nix/store` include-path attempt still failed at `asm/types.h`; the checkout-local staging approach is the current CI fix under verification and is not marked successful until the ARM64 build and byte-comparison check pass.
 
 ## Integration status in KafiaNet
 
