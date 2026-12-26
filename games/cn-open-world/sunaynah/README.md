@@ -47,3 +47,17 @@ Public maps can provide real road alignments and many building footprints, and t
 ## GTA SA integration is a later step
 
 This data is not yet converted into the GTA SA RenderWare world format and is not yet present in the game's live world. After extraction, footprints must be reconciled with the survey aerial; verified building meshes, collision, roads, terrain slopes and streaming sectors must then be generated for the native engine. No Rockstar proprietary assets are bundled by this branch.
+
+## First verified extraction run (26 December 2026)
+
+GitHub Actions run [#1](https://github.com/zqzqhesam11-blip/KafiaNet-Movie-Metadata-Engine/actions/runs/51944366506) completed successfully and uploaded artifact sunaynah-osm-map-1 (SHA-256: dee79d4593d8ac0d69238ad19dc33b32f788f1eee8845aa79406967ec0aa7e79). The extraction returned:
+
+- 217 actual mapped building footprint polygons.
+- 24 road centre-line features: 23 tagged residential and one tagged primary; the one named road is شارع الستين.
+- 0 of the 217 buildings have an explicit height tag.
+- 0 of the 217 buildings have a building:levels tag.
+- 0 road features have an explicit width tag.
+
+All 217 buildings are tagged only as building=yes in the returned OSM records. Consequently, this dataset currently supports real footprint/block placement, but it does not contain per-building floor counts, heights, facade materials, window/door patterns or roof forms. It is not honest to extrude these into supposedly exact 3D buildings. The original source geometry and full tag inventory are preserved in the downloadable workflow artifact.
+
+Artifact: [download sunaynah-osm-map-1.zip](https://github.com/zqzqhesam11-blip/KafiaNet-Movie-Metadata-Engine/actions/runs/51944366506)
