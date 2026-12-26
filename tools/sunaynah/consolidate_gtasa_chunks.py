@@ -59,6 +59,7 @@ def read_inputs(audit_path: Path, engine: Path):
                    "atomic_capacity": int(slots["regular_atomic_store_capacity"]),
                    "damage_capacity": int(slots["damage_atomic_store_capacity"]),
                    "available": available,
+                   "img_slots": int(slots["img_file_slots"]),
                    "internal_reserve": int(slots["internal_atomic_reserve"]),
                    "stock_regular": int(audit["stock_data_audit"]["regular_objs_count"])}
 
