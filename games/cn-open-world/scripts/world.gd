@@ -76,13 +76,6 @@ func _create_environment() -> void:
 	environment.fog_light_color = Color(0.69, 0.77, 0.82)
 	environment.fog_density = 0.00065
 	environment.fog_sky_affect = 0.22
-	environment.ssao_enabled = true
-	environment.ssao_radius = 1.05
-	environment.ssao_intensity = 1.45
-	environment.ssao_power = 1.28
-	environment.ssao_detail = 0.48
-	environment.ssao_horizon = 0.055
-	environment.ssao_sharpness = 0.78
 	environment.glow_enabled = true
 	environment.glow_intensity = 0.12
 	environment.adjustment_enabled = true
