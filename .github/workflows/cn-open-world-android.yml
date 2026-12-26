@@ -133,6 +133,13 @@ jobs:
           GAME_DIR="$GITHUB_WORKSPACE/games/cn-open-world"
           "$GODOT_BIN" --headless --editor --path "$GAME_DIR" --quit
 
+      - name: Smoke-test the detailed Al-Sunainah scene
+        shell: bash
+        run: |
+          set -euo pipefail
+          GAME_DIR="$GITHUB_WORKSPACE/games/cn-open-world"
+          "$GODOT_BIN" --headless --path "$GAME_DIR" --quit-after 12
+
       - name: Export arm64 Android debug APK
         shell: bash
         run: |

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from fetch_osm_map import convert_osm_payload, project, clip_segment_to_circle
+from fetch_osm_map import convert_osm_payload, project, clip_segment_to_circle, estimate_levels
 
 
 class OSMMapBuilderTests(unittest.TestCase):
@@ -19,6 +19,11 @@ class OSMMapBuilderTests(unittest.TestCase):
         self.assertIsNotNone(clipped)
         self.assertAlmostEqual(clipped[0][0], -250.0, places=4)
         self.assertAlmostEqual(clipped[1][0], 250.0, places=4)
+
+    def test_missing_height_uses_footprint_estimate(self):
+        levels, source = estimate_levels({}, 180.0, 31)
+        self.assertGreaterEqual(levels, 3)
+        self.assertEqual(source, "estimated_from_footprint")
 
     def test_real_roads_and_building_footprints_are_converted(self):
         def geo(east, north):
@@ -51,6 +56,8 @@ class OSMMapBuilderTests(unittest.TestCase):
         self.assertAlmostEqual(result["roads"][0]["segments"][0][0]["x"], -250.0, places=2)
         self.assertAlmostEqual(result["buildings"][0]["height"], 9.45, places=2)
         self.assertEqual(result["pois"][0]["name"], "test cafe")
+        self.assertEqual(result["buildings"][0]["levels"], 3)
+        self.assertEqual(result["buildings"][0]["height_source"], "osm_building_levels")
 
 
 if __name__ == "__main__":

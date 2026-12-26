@@ -131,14 +131,49 @@ def road_width(tags: dict[str, Any]) -> float:
     return base
 
 
-def building_height(tags: dict[str, Any]) -> float:
+def polygon_area(points: list[tuple[float, float]]) -> float:
+    if len(points) < 3:
+        return 0.0
+    return abs(sum(
+        points[i][0] * points[(i + 1) % len(points)][1]
+        - points[(i + 1) % len(points)][0] * points[i][1]
+        for i in range(len(points))
+    )) * 0.5
+
+
+def estimate_levels(tags: dict[str, Any], area_m2: float, way_id: int) -> tuple[int, str]:
+    explicit_levels = parse_number(tags.get("building:levels"))
+    if explicit_levels and 1 <= explicit_levels <= 25:
+        return int(round(explicit_levels)), "osm_building_levels"
+    explicit_height = parse_number(tags.get("height"))
+    if explicit_height and 3 <= explicit_height <= 90:
+        return max(1, int(round(explicit_height / 3.15))), "osm_height"
+
+    # Sana'a fallback when the map has no surveyed height metadata:
+    # compact houses are lower; larger mixed-use footprints have more floors.
+    if area_m2 < 38:
+        levels = 1 + (way_id % 2)
+    elif area_m2 < 75:
+        levels = 2 + (way_id % 2)
+    elif area_m2 < 125:
+        levels = 2 + (way_id % 3)
+    elif area_m2 < 210:
+        levels = 3 + (way_id % 2)
+    elif area_m2 < 340:
+        levels = 4 + (way_id % 2)
+    else:
+        levels = 5 + (way_id % 3)
+    return int(min(levels, 8)), "estimated_from_footprint"
+
+
+def building_height(tags: dict[str, Any], levels: int) -> float:
     height = parse_number(tags.get("height"))
     if height and 2.5 <= height <= 90:
         return height
-    levels = parse_number(tags.get("building:levels"))
-    if levels and 1 <= levels <= 25:
-        return max(3.2, levels * 3.15)
-    return 7.5
+    explicit_levels = parse_number(tags.get("building:levels"))
+    if explicit_levels and 1 <= explicit_levels <= 25:
+        return max(3.2, explicit_levels * 3.15)
+    return max(3.2, levels * 3.15)
 
 
 def _as_geo_point(item: dict[str, Any]) -> tuple[float, float] | None:
@@ -191,6 +226,45 @@ def choose_spawn(roads: list[dict[str, Any]]) -> dict[str, Any]:
         "source": "nearest drivable OSM road",
     }
 
+
+
+
+def attach_major_pois(buildings: list[dict[str, Any]], pois: list[dict[str, Any]]) -> None:
+    """Attach important named places to nearby OSM footprints for landmark facades."""
+    priorities = {
+        "university": 7, "mall": 7, "hospital": 7, "hotel": 6,
+        "school": 5, "clinic": 5, "place_of_worship": 4, "events_venue": 4,
+    }
+    used: set[int] = set()
+    for poi in sorted(pois, key=lambda item: -priorities.get(str(item.get("kind", "")), 0)):
+        kind = str(poi.get("kind", ""))
+        if kind not in priorities:
+            continue
+        px, py = float(poi["x"]), float(poi["y"])
+        candidates = sorted(
+            (
+                math.hypot(px - float(building["center"]["x"]), py - float(building["center"]["y"])),
+                index,
+                building,
+            )
+            for index, building in enumerate(buildings)
+            if index not in used
+        )
+        if not candidates or candidates[0][0] > 32.0:
+            continue
+        _, index, building = candidates[0]
+        used.add(index)
+        building["poi"] = {
+            "name": str(poi.get("name", "")),
+            "kind": kind,
+            "osm_id": int(poi.get("id", 0)),
+        }
+        if not building.get("name"):
+            building["name"] = str(poi.get("name", ""))
+        if building.get("height_source") == "estimated_from_footprint" and kind in {"university", "mall", "hospital", "hotel"}:
+            minimum_levels = 5 if kind in {"university", "mall", "hospital"} else 4
+            building["levels"] = max(int(building["levels"]), minimum_levels)
+            building["height"] = round(float(building["levels"]) * 3.15, 2)
 
 def convert_osm_payload(payload: dict[str, Any]) -> dict[str, Any]:
     elements = payload.get("elements", [])
@@ -263,19 +337,26 @@ def convert_osm_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 # Thin very dense rings while preserving the outer footprint.
                 step = max(1, len(open_polygon) // 120)
                 open_polygon = open_polygon[::step]
+            area_m2 = polygon_area(open_polygon)
+            way_id = int(element.get("id", 0))
+            levels, height_source = estimate_levels(tags, area_m2, way_id)
             buildings.append({
-                "id": int(element.get("id", 0)),
+                "id": way_id,
                 "name": str(tags.get("name", "")),
                 "building": str(tags.get("building", "yes")),
                 "shop": str(tags.get("shop", "")),
                 "amenity": str(tags.get("amenity", "")),
-                "height": round(building_height(tags), 2),
-                "levels": int(parse_number(tags.get("building:levels")) or 0),
+                "area_m2": round(area_m2, 2),
+                "height": round(building_height(tags, levels), 2),
+                "levels": levels,
+                "height_source": height_source,
+                "poi": {},
                 "center": {"x": round(cx, 3), "y": round(cy, 3)},
                 "polygon": [{"x": round(x, 3), "y": round(y, 3)} for x, y in open_polygon],
                 "tags": tags,
             })
 
+    attach_major_pois(buildings, pois)
     roads.sort(key=lambda item: (item["highway"], item["id"]))
     buildings.sort(key=lambda item: item["id"])
     pois.sort(key=lambda item: (item["kind"], item["id"]))
