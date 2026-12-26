@@ -142,39 +142,25 @@ def polygon_area(points: list[tuple[float, float]]) -> float:
 
 
 def estimate_levels(tags: dict[str, Any], area_m2: float, way_id: int) -> tuple[int, str]:
+    """Never infer floors from footprint area or feature ID."""
     explicit_levels = parse_number(tags.get("building:levels"))
     if explicit_levels and 1 <= explicit_levels <= 25:
         return int(round(explicit_levels)), "osm_building_levels"
     explicit_height = parse_number(tags.get("height"))
-    if explicit_height and 3 <= explicit_height <= 90:
-        return max(1, int(round(explicit_height / 3.15))), "osm_height"
-
-    # Sana'a fallback when the map has no surveyed height metadata:
-    # compact houses are lower; larger mixed-use footprints have more floors.
-    if area_m2 < 38:
-        levels = 1 + (way_id % 2)
-    elif area_m2 < 75:
-        levels = 2 + (way_id % 2)
-    elif area_m2 < 125:
-        levels = 2 + (way_id % 3)
-    elif area_m2 < 210:
-        levels = 3 + (way_id % 2)
-    elif area_m2 < 340:
-        levels = 4 + (way_id % 2)
-    else:
-        levels = 5 + (way_id % 3)
-    return int(min(levels, 8)), "estimated_from_footprint"
+    if explicit_height and 2.5 <= explicit_height <= 120:
+        return max(1, int(round(explicit_height / 3.0))), "osm_height"
+    return 1, "unverified_single_storey_placeholder"
 
 
 def building_height(tags: dict[str, Any], levels: int) -> float:
+    """Use an observed height or explicit floor count; unknown remains a placeholder."""
     height = parse_number(tags.get("height"))
-    if height and 2.5 <= height <= 90:
+    if height and 2.5 <= height <= 120:
         return height
     explicit_levels = parse_number(tags.get("building:levels"))
     if explicit_levels and 1 <= explicit_levels <= 25:
-        return max(3.2, explicit_levels * 3.15)
-    return max(3.2, levels * 3.15)
-
+        return max(3.0, explicit_levels * 3.0)
+    return 3.0
 
 def _as_geo_point(item: dict[str, Any]) -> tuple[float, float] | None:
     if "lat" in item and "lon" in item:
@@ -399,10 +385,6 @@ def attach_major_pois(buildings: list[dict[str, Any]], pois: list[dict[str, Any]
         }
         if not building.get("name"):
             building["name"] = str(poi.get("name", ""))
-        if building.get("height_source") == "estimated_from_footprint" and kind in {"university", "mall", "hospital", "hotel"}:
-            minimum_levels = 5 if kind in {"university", "mall", "hospital"} else 4
-            building["levels"] = max(int(building["levels"]), minimum_levels)
-            building["height"] = round(float(building["levels"]) * 3.15, 2)
 
 def convert_osm_payload(payload: dict[str, Any]) -> dict[str, Any]:
     elements = payload.get("elements", [])
@@ -450,8 +432,10 @@ def convert_osm_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 "name": str(tags.get("name", "")),
                 "highway": str(tags.get("highway", "road")),
                 "width": round(road_width(tags), 2),
+                "width_source": "osm_width" if parse_number(tags.get("width")) else "highway_class_estimate",
                 "oneway": str(tags.get("oneway", "no")),
                 "surface": str(tags.get("surface", "unknown")),
+                "surface_source": "osm_surface" if tags.get("surface") else "unknown",
                 "segments": [
                     [{"x": round(x, 3), "y": round(y, 3)} for x, y in fragment]
                     for fragment in fragments
@@ -488,6 +472,13 @@ def convert_osm_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 "height": round(building_height(tags, levels), 2),
                 "levels": levels,
                 "height_source": height_source,
+                "verification_status": "tagged_osm" if height_source in {"osm_height", "osm_building_levels"} else "unverified_placeholder",
+                "overture_match": None,
+                "parts": [],
+                "parts_coverage": 0.0,
+                "parts_complete": False,
+                "visual_references": [],
+                "visual_reference_status": "not_yet_referenced",
                 "poi": {},
                 "center": {"x": round(cx, 3), "y": round(cy, 3)},
                 "polygon": [{"x": round(x, 3), "y": round(y, 3)} for x, y in open_polygon],
