@@ -230,27 +230,6 @@ func _append_strip(
 	var right_b := b + center_offset + side * half
 	_append_flat_quad(tool, left_a, right_a, right_b, left_b, Vector3.UP)
 
-func _append_center_dashes(
-	tool: SurfaceTool, a: Vector3, b: Vector3, side: Vector3, length: float
-) -> void:
-	var direction := (b - a).normalized()
-	var distance_along := 0.0
-	while distance_along < length:
-		var dash_length := minf(3.2, length - distance_along)
-		if dash_length > 1.0:
-			var start := a + direction * distance_along
-			var finish := start + direction * dash_length
-			var half_line := side * 0.075
-			_append_flat_quad(
-				tool,
-				start - half_line + Vector3.UP * 0.018,
-				start + half_line + Vector3.UP * 0.018,
-				finish + half_line + Vector3.UP * 0.018,
-				finish - half_line + Vector3.UP * 0.018,
-				Vector3.UP
-			)
-		distance_along += 8.0
-
 func _append_flat_quad(
 	tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3
 ) -> void:
