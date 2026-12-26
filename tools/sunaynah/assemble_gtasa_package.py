@@ -47,13 +47,16 @@ def main():
     img_report=a.img.with_suffix(".img_report.json")
     if img_report.exists(): shutil.copy2(img_report,a.out/"IMG_BUILD_REPORT.json")
     fragment=(
-      "# Merge these directives into the original data/gta.dat only after checking exact game data.\n"
-      "# Keep order: IMG before IDE, IDE before COLFILE, and IPL last.\n"
-      "# The Android engine maps IMG MODELS\\... to TEXDB\\... internally.\n"
-      "IMG MODELS\\SUNAYNAH.IMG\n"
-      "IDE DATA\\MAPS\\SUNAYNAH\\SUNAYNAH.IDE\n"
-      "COLFILE 0 MODELS\\COLL\\SUNAYNAH.COL\n"
-      "IPL DATA\\MAPS\\SUNAYNAH\\SUNAYNAH.IPL\n"
+      "# Merge these directives into the original data/gta.dat only after checking exact game data.\\n"
+      "# Keep order: IMG before IDE, IDE before COLFILE, and IPL last.\\n"
+      "# Do NOT remove or replace data/default.dat's existing WEAPONS.COL directive.\\n"
+      "# Android loader reads each COLFILE separately; COLL/COL2/COL3 records attach by model name.\\n"
+      "# SUNAYNAH uses unique snyc* names, so it is additive; original weapon collision stays untouched.\\n"
+      "# Android engine maps IMG MODELS\\\\... to TEXDB\\\\... internally.\\n"
+      "IMG MODELS\\\\SUNAYNAH.IMG\\n"
+      "IDE DATA\\\\MAPS\\\\SUNAYNAH\\\\SUNAYNAH.IDE\\n"
+      "COLFILE 0 MODELS\\\\COLL\\\\SUNAYNAH.COL\\n"
+      "IPL DATA\\\\MAPS\\\\SUNAYNAH\\\\SUNAYNAH.IPL\\n"
     )
     (a.out/"GTA.DAT.FRAGMENT.TXT").write_text(fragment,encoding="ascii")
     readme="""# Al-Sunaynah GTA SA Android 2.10 map staging pack
@@ -61,36 +64,38 @@ def main():
 This is a map-asset staging package, not an APK and not yet proven in the running game.
 
 ## Contents
-- TEXDB/SUNAYNAH.IMG: GTA SA IMG v2 archive containing the DFF assets.
-- MODELS/COLL/SUNAYNAH.COL: concatenated COL3 collision records with matching model IDs.
+- TEXDB/SUNAYNAH.IMG: GTA SA IMG v2 archive containing the district chunk DFF assets.
+- MODELS/COLL/SUNAYNAH.COL: concatenated COL3 collision records for those chunks.
 - DATA/MAPS/SUNAYNAH/SUNAYNAH.IDE: model definitions.
 - DATA/MAPS/SUNAYNAH/SUNAYNAH.IPL: matching world placements.
-- GTA.DAT.FRAGMENT.TXT: proposed registration lines. Preserve their order.
+- GTA.DAT.FRAGMENT.TXT: proposed registration lines; the original weapon collision directive is preserved.
 
-## Engine limits and required pre-install audit
-The pinned engine model-info range is 0-19999, with TXD resources beginning at 20000. The generated IDs are allocated from the first contiguous free range after the pinned stock ModelIds.h IDs. This build's allocated range is in MODEL_MANIFEST.JSON and ENGINE_COMPATIBILITY_REPORT.JSON. The exact installed game and mods still need a separate audit.
+## Why the model count is smaller
+The exact user-supplied GTA SA Android 2.10 OBB audit reports 13,983 stock regular OBJ model definitions, an internal engine reserve of 8, and a regular atomic-model store capacity of 14,000. That leaves **9** additional regular atomic model definitions. This build consolidates 217 mapped building meshes, 16 road tiles and 8 terrain tiles into **${len(names)}** spatial streaming chunks. The chunking pass preserves the original source triangles, faces and per-face material assignments; it changes streaming granularity, not the mapped building footprints. See MODEL_MANIFEST.JSON and ENGINE_COMPATIBILITY_REPORT.JSON.
 
-The engine has a fixed eight-entry IMG table, 256 IPL slots and 255 collision slots. This map needs one extra IMG archive, one extra IPL entry and one COLFILE declaration. The Android LoadLevel implementation routes COLFILE into generic collision slot 0; it does not allocate a new collision slot for each declaration.
+Each chunk is constrained to at most 60,000 visual/collision vertices and faces, and its COL3 signed-coordinate half-span is kept below 245 metres. Android runtime behavior still needs testing.
 
-Run tools/sunaynah/check_gtasa_install.py on the extracted DATA folder from the user's own GTA SA Android 2.10 OBB, using the pinned engine checkout and this package's IDE and manifest. It checks installed IDE model-ID conflicts, standard and damageable atomic-model capacity, IMG entries (fixed table of eight), and IPL entries. Do not install if the report blocks it. Static checks do not replace a game runtime test.
+## Collision: keep WEAPONS.COL
+Do not edit or delete the original data/default.dat line that loads MODELS\\COLL\\WEAPONS.COL. The package adds a separate COLFILE directive for SUNAYNAH.COL. In the pinned Android engine source, LoadLevel routes each COLFILE through CFileLoader::LoadCollisionFile at LEVEL_GENERIC; the reader accepts COLL, COL2 and COL3 record tags and resolves each record by its 24-byte model name. The five records in the original WEAPONS.COL (molotov, grenade, TearGas, missile and satchel) remain in their original archive. The new SUNAYNAH records use the unique names snyc0001 onward, so they do not replace the weapon records. Keep both files.
 
-## Install only on a separate, backed-up copy
-1. Extract a legitimate copy of the original Android 2.10 OBB.
-2. Run the install audit. Model IDs must not conflict with exact game IDE files or installed mods; IMG/IPL/atomic capacities must fit.
-3. Copy TEXDB/SUNAYNAH.IMG into the game's matching TEXDB directory.
-4. Copy MODELS/COLL/SUNAYNAH.COL into MODELS/COLL.
-5. Copy DATA/MAPS/SUNAYNAH/ into the game's DATA tree.
-6. Merge directives from GTA.DAT.FRAGMENT.TXT into the original data/gta.dat, maintaining order. IMG must be available before IDE resolves model streaming images; IDE definitions must exist before COLFILE records attach collision; IPL is last so placements resolve.
-7. Test only on the duplicate game copy. Verify startup, rendering, collisions, streaming, performance and driving before replacing any normal game installation.
+## Exact-game audit and install sequence
+The build's capacity budget is tied to the locally verified GTA SA Android 2.10 APK/OBB fingerprints recorded in the audit JSON. The install checker must also be run against the user's extracted DATA folder and all installed mod IDE files. It checks model-ID conflicts, regular/damageable atomic capacity, IMG table occupancy and IPL capacity.
 
-The IMG declaration is registered as MODELS\SUNAYNAH.IMG because this engine maps it internally to TEXDB\SUNAYNAH.IMG. No automatic patching of gta.dat or installed OBB is done.
+Install only on a separate, backed-up copy:
+1. Copy TEXDB/SUNAYNAH.IMG into the matching TEXDB directory.
+2. Copy MODELS/COLL/SUNAYNAH.COL into MODELS/COLL, leaving WEAPONS.COL untouched.
+3. Copy DATA/MAPS/SUNAYNAH/ into the game's DATA tree.
+4. Merge GTA.DAT.FRAGMENT.TXT into the original data/gta.dat, maintaining the specified order: IMG, IDE, COLFILE, IPL.
+5. Test startup, rendering, collision, streaming, performance and driving on the duplicate copy before changing the normal installation.
+
+The IMG declaration is registered as MODELS\\SUNAYNAH.IMG because the engine maps it internally to TEXDB\\SUNAYNAH.IMG. No automatic patching of gta.dat, APK or OBB is performed.
 
 ## Geometry accuracy
-This pilot contains 217 OSM-mapped building footprints and 24 OSM road centre-lines, represented as individual building models and tiled shared road/terrain meshes. It covers the test zone, not all Al-Sunaynah. Building positions and footprints are mapped; heights, floor counts and façade details are estimates, not exact per-building photo reconstructions. Road widths are inferred. Survey elevation datum is unspecified.
+This pilot contains 217 OSM-mapped building footprints in a small Al-Sunaynah test zone, not the entire district. Positions and footprints are mapped; heights, floor counts, facade features and roof details remain estimates rather than per-building photogrammetry. Road widths are inferred; the published survey elevation datum is unspecified. No custom TXD texture atlas is included.
 
-No custom TXD texture atlas is included. DFF models were serialized with DragonFF's GTA SA PC RenderWare 0x36003 profile and collision is COL3; Android runtime compatibility remains unverified.
+DFF uses DragonFF's GTA SA PC RenderWare 0x36003 profile and collision uses COL3. Android runtime compatibility, visuals, collision and performance remain unverified.
 
-OpenStreetMap data: © OpenStreetMap contributors, ODbL. DragonFF exporter: GPL-3.0; preserve applicable license notices.
+OpenStreetMap data: © OpenStreetMap contributors, ODbL. DragonFF exporter: GPL-3.0; preserve applicable notices.
 """
     (a.out/"README_INSTALL.txt").write_text(readme,encoding="utf-8")
     a.zip.parent.mkdir(parents=True,exist_ok=True)
@@ -99,11 +104,18 @@ OpenStreetMap data: © OpenStreetMap contributors, ODbL. DragonFF exporter: GPL-
         with zipfile.ZipFile(a.zip,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
             for p in sorted(a.out.rglob("*")):
                 if p.is_file(): z.write(p,p.relative_to(a.out).as_posix())
-    result={"status":"success","models":len(names),"dff_reference_files":len(names),"img_archive":"TEXDB/SUNAYNAH.IMG",
-      "img_entries":len(names),"col3_records":len(names),"colfile_directives_required":1,"colfile_target_slot":0,
+    atomic=manifest.get("atomic_store_audit",{})
+    totals=manifest.get("totals",{})
+    result={"status":"success","models":len(names),"streamed_district_chunks":len(names),
+      "source_component_models":totals.get("input_component_models"),"building_footprints_preserved":totals.get("building_footprints_preserved"),
+      "available_regular_atomic_slots":atomic.get("available_regular_model_slots"),
+      "regular_atomic_slots_free_after_install":atomic.get("estimated_free_after_install"),
+      "atomic_model_store_free_capacity_verified":bool(atomic.get("fits_exact_audited_game_data")),
+      "dff_reference_files":len(names),"img_archive":"TEXDB/SUNAYNAH.IMG",
+      "img_entries":len(names),"col3_records":len(names),"colfile_directives_required":1,
+      "existing_weapons_col_preserved":True,"collision_strategy":"separate additive COLFILE; unique model names",
       "ipl_file_slots_required":1,"additional_img_slots_required":1,"engine_img_slot_availability_checked":False,
-      "user_game_mod_model_id_conflicts_checked":False,"atomic_model_store_free_capacity_verified":False,
-      "android_runtime_tested":False,"zip":str(a.zip)}
+      "user_game_mod_model_id_conflicts_checked":False,"android_runtime_tested":False,"zip":str(a.zip)}
     (a.out/"ASSEMBLY_REPORT.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     write_zip()
     print(json.dumps(result,ensure_ascii=False))
