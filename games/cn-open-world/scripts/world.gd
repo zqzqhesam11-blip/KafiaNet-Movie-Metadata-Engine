@@ -4,7 +4,7 @@ const PLAYER_SCRIPT := preload("res://scripts/player.gd")
 const CAR_SCRIPT := preload("res://scripts/car.gd")
 const HUD_SCRIPT := preload("res://scripts/mobile_hud.gd")
 const BUILDING_SCRIPT := preload("res://scripts/building_model.gd")
-const MAP_RADIUS: float = 250.0
+const MAP_RADIUS: float = 300.0
 
 var _rng := RandomNumberGenerator.new()
 var _map_features: Dictionary = {}
@@ -117,7 +117,7 @@ func _create_environment() -> void:
 
 func _create_ground() -> void:
 	var ground := StaticBody3D.new()
-	ground.name = "250m Circular Map Ground"
+	ground.name = "300m Circular Map Ground"
 	var collision := CollisionShape3D.new()
 	var cylinder_shape := CylinderShape3D.new()
 	cylinder_shape.radius = MAP_RADIUS
@@ -342,7 +342,7 @@ func _create_poi_markers() -> void:
 
 func _create_boundary() -> void:
 	var boundary := MeshInstance3D.new()
-	boundary.name = "250m Map Boundary"
+	boundary.name = "300m Map Boundary"
 	var ring := TorusMesh.new()
 	ring.inner_radius = MAP_RADIUS - 0.55
 	ring.outer_radius = MAP_RADIUS

@@ -11,7 +11,7 @@
 
 ## العالم الحالي
 
-- نطاق الاختبار قطره 500 متر حول جامعة الناصر في السنينة، صنعاء.
+- نطاق الاختبار الحالي قطره 600 متر (نصف قطر 300 متر) حول جامعة الناصر في السنينة، صنعاء. هذا نطاق عينة لمخطط شارع جامع الفتح، وليس ادعاءً بأنه يغطي حي السنينة كاملًا من شارع الخمسين إلى الستين.
 - بصمات الطرق والمباني الأساسية تأتي من OpenStreetMap، مع حفظ معرّفات عناصر OSM والوسوم الأصلية.
 - أثناء بناء اللعبة يُحمّل أحدث إصدار متاح من Overture Maps لأنواع building وbuilding_part وsegment، ثم تُربط البيانات ببصمات OSM بتداخل مكاني واضح. لا نستبدل حدود المبنى لمجرد وجود سجل قريب.
 - تستخدم اللعبة ارتفاعات OSM الموسومة أولًا، ثم ارتفاعات Overture عند وجود تطابق. المباني التي لا تملك دليل ارتفاع تُعرض حاليًا كبصمة منخفضة فقط، ولا تُمنح طابقًا وهميًا.
@@ -80,3 +80,10 @@ The build now validates `data/sunaynah_visual_observations.json` as a separate, 
 The aerial plan is the report's page 15 and includes the published survey/control-point schedule; the two UNOPS street photographs appear on page 24. The descriptions record only what is visible and explicitly list what the source does not prove. The audit currently allows **zero individual-building assignments** from this collection because the photographs do not publish verified per-frame camera positions and headings. The videos are not yet frame-extracted.
 
 This evidence pass does not change building geometry, bake source images into textures, or claim a 100% match. It creates a reproducible source-to-observation record so future measured frames can be linked to the correct OSM footprint without using an area label or a nearby landmark as a false camera position.
+
+
+## ESMP survey-control points and aerial-plan registration
+
+The World Bank/UNOPS/PWP ESMP page 15 publishes 12 Easting/Northing/elevation rows for subproject 01-4-13411. The raw values and row labels are preserved in `data/sunaynah_visual_observations.json`. The build converts them into candidate WGS84 points in `data/sunaynah_survey_control_points.geojson` and publishes a validation report.
+
+The visible schedule does not state its UTM zone or datum. EPSG:32638 is a provisional hypothesis only: the transformed CP6 point is about 16 m from the ESMP's published project coordinate. This supports internal consistency but does not replace the original survey metadata. The 600 m study diameter contains all 12 candidate points. The aerial raster is **not georeferenced yet**: control-label pixel positions still need to be measured and fitted; the points are not camera locations or facade observations.

@@ -111,7 +111,7 @@ class OSMMapBuilderTests(unittest.TestCase):
         self.assertEqual(result["counts"]["roads"], 1)
         self.assertEqual(result["counts"]["buildings"], 1)
         self.assertEqual(result["counts"]["pois"], 1)
-        self.assertAlmostEqual(result["roads"][0]["segments"][0][0]["x"], -250.0, places=2)
+        self.assertAlmostEqual(result["roads"][0]["segments"][0][0]["x"], -300.0, places=2)
         self.assertAlmostEqual(result["buildings"][0]["height"], 9.0, places=2)
         self.assertEqual(result["pois"][0]["name"], "test cafe")
         self.assertEqual(result["buildings"][0]["levels"], 3)

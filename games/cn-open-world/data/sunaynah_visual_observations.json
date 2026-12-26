@@ -38,10 +38,124 @@
       "not_proven": [
         "The embedded raster has not been independently georeferenced from its printed control-point labels.",
         "The image does not provide facade elevations, floor counts, roof heights or current street-level appearance.",
-        "The plan does not identify individual OSM building IDs."
+        "The plan does not identify individual OSM building IDs.",
+        "The UTM zone/datum is not explicitly printed; EPSG:32638 is only a working hypothesis.",
+        "The raster has not yet been fitted to control-point pixel positions and is not a georeferenced orthophoto."
       ],
       "modeling_use": "Block layout and road-corridor context; use the published control points as candidate ground control only after raster registration is independently checked.",
-      "rights_status": "Publicly disclosed report; embedded-image reuse permission and attribution terms not verified."
+      "rights_status": "Publicly disclosed report; embedded-image reuse permission and attribution terms not verified.",
+      "survey_control_points": {
+        "source_page_printed": 15,
+        "source_page_index_zero_based": 14,
+        "source_url": "https://documents1.worldbank.org/curated/en/099233003122341318/pdf/P17579104f2eb7010be0804673b19e918b.pdf#page=15",
+        "coordinate_reference": {
+          "crs_hypothesis": "EPSG:32638",
+          "crs_status": "inferred_not_explicitly_labelled_in_visible_schedule",
+          "datum_hypothesis": "WGS84",
+          "units": "metres",
+          "vertical_datum": "not stated",
+          "note": "The hypothesis places CP6 about 16 m from the ESMP's published project coordinate. This is an internal consistency check only; verify original survey metadata before final georeferencing."
+        },
+        "validation_anchor": {
+          "latitude": 15.35773056,
+          "longitude": 44.171975,
+          "source": "ESMP Table 3, subproject 01-4-13411",
+          "role": "published_project_coordinate_not_camera_position"
+        },
+        "points": [
+          {
+            "row_number": 1,
+            "point_id_raw": "CP1",
+            "easting_m": 411231.2,
+            "northing_m": 1698100,
+            "elevation_m": 2278.633
+          },
+          {
+            "row_number": 2,
+            "point_id_raw": "CP2",
+            "easting_m": 411208.7,
+            "northing_m": 1698091,
+            "elevation_m": 2279.757
+          },
+          {
+            "row_number": 3,
+            "point_id_raw": "CP3",
+            "easting_m": 411195.8,
+            "northing_m": 1698087,
+            "elevation_m": 2279.931
+          },
+          {
+            "row_number": 4,
+            "point_id_raw": "CP4",
+            "easting_m": 411175.9,
+            "northing_m": 1698080,
+            "elevation_m": 2280.182
+          },
+          {
+            "row_number": 5,
+            "point_id_raw": "CP7",
+            "easting_m": 411113.2,
+            "northing_m": 1698060,
+            "elevation_m": 2282.149
+          },
+          {
+            "row_number": 6,
+            "point_id_raw": "CP7",
+            "easting_m": 411187.2,
+            "northing_m": 1698087,
+            "elevation_m": 2280.523
+          },
+          {
+            "row_number": 7,
+            "point_id_raw": "CP5A",
+            "easting_m": 411173.5,
+            "northing_m": 1698067,
+            "elevation_m": 2280.498
+          },
+          {
+            "row_number": 8,
+            "point_id_raw": "CP6",
+            "easting_m": 411113.1,
+            "northing_m": 1698059,
+            "elevation_m": 2282.147
+          },
+          {
+            "row_number": 9,
+            "point_id_raw": "CP7",
+            "easting_m": 411058.1,
+            "northing_m": 1698038,
+            "elevation_m": 2282.634
+          },
+          {
+            "row_number": 10,
+            "point_id_raw": "CP8",
+            "easting_m": 411027.5,
+            "northing_m": 1698028,
+            "elevation_m": 2283.285
+          },
+          {
+            "row_number": 11,
+            "point_id_raw": "CBM9",
+            "easting_m": 410986.1,
+            "northing_m": 1698005,
+            "elevation_m": 2284.252
+          },
+          {
+            "row_number": 12,
+            "point_id_raw": "CBM10",
+            "easting_m": 410971.4,
+            "northing_m": 1698009,
+            "elevation_m": 2284.46
+          }
+        ],
+        "limitations": [
+          "The visible schedule does not specify the UTM zone or datum; EPSG:32638 is a provisional hypothesis.",
+          "Control-point pixel positions have not been measured in the aerial raster, so the raster is not georeferenced yet.",
+          "These are survey-control points, not camera positions or building facade matches.",
+          "The repeated CP7 labels are preserved exactly as printed.",
+          "The vertical datum is not specified."
+        ]
+      }
     },
     {
       "id": "unops-al-fateh-street-photo-1-p24",

@@ -82,7 +82,7 @@ jobs:
           counts = data["counts"]
           assert counts["roads"] > 0, counts
           assert counts["buildings"] > 0, counts
-          assert data["radius_m"] == 250
+          assert data["radius_m"] == 300
           print("OSM snapshot:", counts, "source timestamp:", data.get("osm_base"))
           PY
 
@@ -107,7 +107,7 @@ jobs:
           python games/cn-open-world/tools/audit_kartaview_coverage.py \
             --map games/cn-open-world/data/map_features.json \
             --output games/cn-open-world/data/visual_coverage.json \
-            --radius-m 330
+            --radius-m 380
 
       - name: Audit researched local Al-Sunaynah photo and video references
         shell: bash
@@ -147,6 +147,26 @@ jobs:
           assert summary["building_specific_observations"] == 0, summary
           assert summary["pending_video_reviews"] >= 2, summary
           print("Itemized visual evidence:", summary)
+          PY
+
+      - name: Convert ESMP survey controls to candidate WGS84 GeoJSON
+        shell: bash
+        run: |
+          set -euo pipefail
+          python games/cn-open-world/tools/convert_sunaynah_survey_controls.py \
+            --observations games/cn-open-world/data/sunaynah_visual_observations.json \
+            --map-config games/cn-open-world/data/map_config.json \
+            --geojson-output games/cn-open-world/data/sunaynah_survey_control_points.geojson \
+            --report-output games/cn-open-world/data/sunaynah_survey_control_audit.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("games/cn-open-world/data/sunaynah_survey_control_audit.json").read_text(encoding="utf-8"))
+          summary = report["summary"]
+          assert summary["survey_control_points"] == 12, summary
+          assert summary["inside_map_radius"] == 12, summary
+          assert summary["nearest_control_to_published_project_coordinate_m"] < 20.0, summary
+          print("ESMP survey-control conversion:", summary)
           PY
 
       - name: Download Godot 4.8 stable and matching Android templates
@@ -242,6 +262,8 @@ jobs:
             games/cn-open-world/data/visual_source_audit.json
             games/cn-open-world/data/sunaynah_visual_observations.json
             games/cn-open-world/data/sunaynah_visual_evidence_audit.json
+            games/cn-open-world/data/sunaynah_survey_control_points.geojson
+            games/cn-open-world/data/sunaynah_survey_control_audit.json
             games/cn-open-world/data/overture_building.geojson
             games/cn-open-world/data/overture_building_part.geojson
             games/cn-open-world/data/overture_segment.geojson
