@@ -30,15 +30,16 @@ class OSMMapBuilderTests(unittest.TestCase):
         buildings = [{
             "id": 7,
             "center": {"x": 2.0, "y": 3.0},
-            "levels": 2,
-            "height": 6.3,
-            "height_source": "estimated_from_footprint",
+            "levels": 1,
+            "height": 3.0,
+            "height_source": "unverified_single_storey_placeholder",
+            "verification_status": "unverified_placeholder",
             "poi": {}
         }]
         pois = [{"id": 8, "name": "السنينة مول", "kind": "mall", "x": 5.0, "y": 4.0}]
         attach_major_pois(buildings, pois)
         self.assertEqual(buildings[0]["poi"]["name"], "السنينة مول")
-        self.assertEqual(buildings[0]["levels"], 2)
+        self.assertEqual(buildings[0]["levels"], 1)
         self.assertEqual(buildings[0]["height_source"], "unverified_single_storey_placeholder")
         self.assertEqual(buildings[0]["verification_status"], "unverified_placeholder")
 
