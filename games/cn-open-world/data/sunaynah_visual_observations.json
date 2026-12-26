@@ -449,6 +449,14 @@
       "status": "not_extracted",
       "reason": "The title places the event near the bridge and Rabat Street, but the camera route and individual building identities have not been verified frame by frame.",
       "allowed_use_now": "Possible bridge/Rabat Street context after frame review."
+    },
+    {
+      "id": "youtube-sunaynah-50th-street-surveillance-2024",
+      "source_id": "youtube-sunaynah-50th-street-surveillance-2024",
+      "source_url": "https://www.youtube.com/watch?v=cD1-3_qnUjY",
+      "status": "not_extracted",
+      "reason": "The public title names Street 50 in Al-Sunaynah and mentions surveillance-camera footage, but the actual recording, camera position, timestamps and building identities have not been reviewed.",
+      "allowed_use_now": "Pending internal-street video review; no building assignments until camera pose and the visible buildings are verified."
     }
   ]
 }
