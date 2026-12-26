@@ -88,6 +88,12 @@ jobs:
             --data build/sunaynah \
             --out build/sunaynah/gtasa-source
 
+      - name: Tile shared road and terrain meshes for COL3 signed-coordinate limits
+        run: |
+          python tools/sunaynah/split_gtasa_col3_tiles.py \
+            --source build/sunaynah/gtasa-source \
+            --tile-size 160
+
       - name: Export RenderWare DFF and COL3 through Blender and DragonFF
         run: |
           set -euo pipefail
