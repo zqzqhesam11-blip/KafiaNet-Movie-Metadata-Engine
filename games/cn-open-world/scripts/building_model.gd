@@ -49,7 +49,7 @@ func _build() -> void:
 	var dark_material := _material(Color(0.105, 0.12, 0.125), 0.78)
 	var glass_material := _material(_glass_color, 0.14)
 	glass_material.metallic = 0.22
-	glass_material.specular = 0.88
+
 	glass_material.emission_enabled = true
 	glass_material.emission = Color(0.008, 0.018, 0.025)
 	var metal_material := _material(Color(0.22, 0.245, 0.25), 0.42)

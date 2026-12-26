@@ -38,7 +38,7 @@ func _build_vehicle() -> void:
 	chrome.metallic = 0.78
 	var glass := _make_material(Color(0.045, 0.095, 0.12), 0.14)
 	glass.metallic = 0.22
-	glass.specular = 0.9
+
 	var rubber := _make_material(Color(0.018, 0.020, 0.022), 0.95)
 	var seat_material := _make_material(Color(0.075, 0.09, 0.095), 0.94)
 
