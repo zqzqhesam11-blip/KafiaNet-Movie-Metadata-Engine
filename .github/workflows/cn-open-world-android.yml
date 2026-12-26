@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cn-open-world-android-${{ github.ref }}
+  group: cn-open-world-android-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,7 +26,7 @@ jobs:
       - name: Check out the selected game branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: \${{ github.ref }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -130,6 +130,25 @@ jobs:
           print("Local visual-source audit:", summary)
           PY
 
+      - name: Validate itemized Sunaynah photo observations and pending video reviews
+        shell: bash
+        run: |
+          set -euo pipefail
+          python games/cn-open-world/tools/audit_sunaynah_visual_observations.py \
+            --observations games/cn-open-world/data/sunaynah_visual_observations.json \
+            --registry games/cn-open-world/data/visual_sources_registry.json \
+            --output games/cn-open-world/data/sunaynah_visual_evidence_audit.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("games/cn-open-world/data/sunaynah_visual_evidence_audit.json").read_text(encoding="utf-8"))
+          summary = report["summary"]
+          assert summary["documented_observations"] >= 16, summary
+          assert summary["building_specific_observations"] == 0, summary
+          assert summary["pending_video_reviews"] >= 2, summary
+          print("Itemized visual evidence:", summary)
+          PY
+
       - name: Download Godot 4.8 stable and matching Android templates
         shell: bash
         run: |
@@ -208,10 +227,10 @@ jobs:
             > "$GAME_DIR/build/SHA256SUMS.txt"
           cat "$GAME_DIR/build/SHA256SUMS.txt"
 
-      - name: Upload Android APK, checksum and exact OSM snapshot
+      - name: Upload Android APK, checksum, map and visual evidence audit
         uses: actions/upload-artifact@v4
         with:
-          name: CN-Open-World-Android-debug-${{ github.run_number }}
+          name: CN-Open-World-Android-debug-\${{ github.run_number }}
           path: |
             games/cn-open-world/build/CN-Open-World-Android-debug.apk
             games/cn-open-world/build/SHA256SUMS.txt
@@ -221,6 +240,8 @@ jobs:
             games/cn-open-world/data/visual_coverage.json
             games/cn-open-world/data/visual_sources_registry.json
             games/cn-open-world/data/visual_source_audit.json
+            games/cn-open-world/data/sunaynah_visual_observations.json
+            games/cn-open-world/data/sunaynah_visual_evidence_audit.json
             games/cn-open-world/data/overture_building.geojson
             games/cn-open-world/data/overture_building_part.geojson
             games/cn-open-world/data/overture_segment.geojson

@@ -1,0 +1,454 @@
+{
+  "schema_version": 1,
+  "project": "KafiaNet Open World — Al-Sunaynah / السنينة, Ma'een, Sana'a, Yemen",
+  "purpose": "Itemized visual evidence descriptions for publicly discoverable photographs and one aerial site plan. These are contextual observations, not per-building facade assignments.",
+  "policy": {
+    "context_observations_are_not_building_matches": true,
+    "building_assignment_requires": [
+      "a verified camera position for the individual image or video frame",
+      "a verified camera heading and horizontal field of view",
+      "a visible and unambiguous match to an OSM building footprint",
+      "a photo-specific rights and attribution review before reuse"
+    ],
+    "source_media_downloaded": false,
+    "source_media_embedded_in_apk": false,
+    "unknown_geometry_must_remain_unknown": true
+  },
+  "observations": [
+    {
+      "id": "unops-al-fateh-aerial-plan-p15",
+      "source_id": "worldbank-unops-pwp-sunaina-street-2023",
+      "media_reference": {
+        "kind": "pdf_aerial_site_plan",
+        "pdf_page_index_zero_based": 14,
+        "printed_page_number": 15,
+        "item_index": 1
+      },
+      "content_type": "aerial_site_plan",
+      "locality_confidence": "explicit_subproject_and_coordinate_in_report",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "Aerial/orthophoto background of the intervention area beside Al-Siteen Road.",
+        "Street and building-block arrangement is visible at neighborhood scale.",
+        "The plan includes survey control point labels and a north arrow.",
+        "The report supplies 12 survey/control rows for the same subproject."
+      ],
+      "not_proven": [
+        "The embedded raster has not been independently georeferenced from its printed control-point labels.",
+        "The image does not provide facade elevations, floor counts, roof heights or current street-level appearance.",
+        "The plan does not identify individual OSM building IDs."
+      ],
+      "modeling_use": "Block layout and road-corridor context; use the published control points as candidate ground control only after raster registration is independently checked.",
+      "rights_status": "Publicly disclosed report; embedded-image reuse permission and attribution terms not verified."
+    },
+    {
+      "id": "unops-al-fateh-street-photo-1-p24",
+      "source_id": "worldbank-unops-pwp-sunaina-street-2023",
+      "media_reference": {
+        "kind": "pdf_embedded_photo",
+        "pdf_page_index_zero_based": 23,
+        "printed_page_number": 24,
+        "item_index": 1
+      },
+      "content_type": "street_scene",
+      "field_visit_period": "2022-06 to 2022-08",
+      "locality_confidence": "caption_explicitly_names_al_sunina_subproject",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "A narrow urban street corridor bordered by closely spaced multi-storey facades.",
+        "Ground-level shopfronts or commercial openings are visible along the street.",
+        "Passenger vehicles are parked along both sides of the corridor.",
+        "The road surface appears rough and affected by street works at the time of the visit."
+      ],
+      "not_proven": [
+        "No individual camera GPS, heading or field of view is published for this photograph.",
+        "No visible facade has been matched to a unique OSM building footprint.",
+        "The photograph does not prove the height, rear elevation or roof design of any particular building."
+      ],
+      "modeling_use": "Street character and frontage context only; do not assign the photographed facades to named OSM buildings.",
+      "rights_status": "Publicly disclosed report; photo-specific reuse permission and attribution terms not verified."
+    },
+    {
+      "id": "unops-al-fateh-street-photo-2-p24",
+      "source_id": "worldbank-unops-pwp-sunaina-street-2023",
+      "media_reference": {
+        "kind": "pdf_embedded_photo",
+        "pdf_page_index_zero_based": 23,
+        "printed_page_number": 24,
+        "item_index": 2
+      },
+      "content_type": "entrance_and_street_edge",
+      "field_visit_period": "2022-06 to 2022-08",
+      "locality_confidence": "caption_explicitly_names_al_sunina_subproject",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "A building entrance or boundary opening with steps and a metal gate is visible.",
+        "A parked passenger car occupies part of the foreground.",
+        "The ground at the street edge appears uneven and affected by nearby work.",
+        "A masonry or plastered boundary and adjacent building fabric are visible."
+      ],
+      "not_proven": [
+        "The entrance is not geolocated to an individual property.",
+        "The image does not establish exact dimensions, building height or facade orientation.",
+        "The visible condition may reflect temporary work at the field-visit date."
+      ],
+      "modeling_use": "Entrance-detail reference at neighborhood level only; not a measured door or stair model for a particular building.",
+      "rights_status": "Publicly disclosed report; photo-specific reuse permission and attribution terms not verified."
+    },
+    {
+      "id": "yementimes-al-sonaina-photo-01-panorama",
+      "source_id": "yementimes-life-struggle-al-sonaina-2012",
+      "media_reference": {
+        "kind": "pdf_embedded_photo",
+        "pdf_page_index_zero_based": 7,
+        "printed_page_number": 8,
+        "item_index": 1
+      },
+      "content_type": "neighborhood_panorama",
+      "published_date": "2012-10-18",
+      "locality_confidence": "photo_essay_title_explicitly_names_al_sonaina",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "Elevated panorama of a dense cluster of buildings in the neighborhood.",
+        "A curving or rising unpaved street runs between closely spaced building groups.",
+        "Utility poles and overhead wires are visible along the street."
+      ],
+      "not_proven": [
+        "The panorama has no verified capture coordinates or camera orientation.",
+        "The image is historical and does not prove the current condition of the buildings.",
+        "Individual roof outlines cannot be safely assigned to current OSM building IDs from this image alone."
+      ],
+      "modeling_use": "Historic block density, street alignment and neighborhood silhouette context.",
+      "rights_status": "Copyright status and photo reuse permission not verified."
+    },
+    {
+      "id": "yementimes-al-sonaina-photo-02-street",
+      "source_id": "yementimes-life-struggle-al-sonaina-2012",
+      "media_reference": {
+        "kind": "pdf_embedded_photo",
+        "pdf_page_index_zero_based": 7,
+        "printed_page_number": 8,
+        "item_index": 2
+      },
+      "content_type": "street_scene",
+      "published_date": "2012-10-18",
+      "locality_confidence": "photo_essay_title_explicitly_names_al_sonaina",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "Children and pedestrians are shown beside a dusty neighborhood road.",
+        "Small shopfronts and motorcycles are visible near the street.",
+        "Buildings form a close street edge around the activity area."
+      ],
+      "not_proven": [
+        "Exact street name and camera location are not established.",
+        "No individual facade or building footprint is identified."
+      ],
+      "modeling_use": "Street activity and frontage context only.",
+      "rights_status": "Copyright status and photo reuse permission not verified."
+    },
+    {
+      "id": "yementimes-al-sonaina-photo-03-open-area",
+      "source_id": "yementimes-life-struggle-al-sonaina-2012",
+      "media_reference": {
+        "kind": "pdf_embedded_photo",
+        "pdf_page_index_zero_based": 7,
+        "printed_page_number": 8,
+        "item_index": 3
+      },
+      "content_type": "open_space_and_building_context",
+      "published_date": "2012-10-18",
+      "locality_confidence": "photo_essay_title_explicitly_names_al_sonaina",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "An open dusty area sits beside nearby buildings.",
+        "The image shows the relationship between a small open space and the surrounding built edge."
+      ],
+      "not_proven": [
+        "The open space is not georeferenced.",
+        "The surrounding buildings are not matched to OSM IDs."
+      ],
+      "modeling_use": "Open-space and block-edge context only.",
+      "rights_status": "Copyright status and photo reuse permission not verified."
+    },
+    {
+      "id": "yementimes-al-sonaina-photo-04-livestock",
+      "source_id": "yementimes-life-struggle-al-sonaina-2012",
+      "media_reference": {
+        "kind": "pdf_embedded_photo",
+        "pdf_page_index_zero_based": 7,
+        "printed_page_number": 8,
+        "item_index": 4
+      },
+      "content_type": "street_scene",
+      "published_date": "2012-10-18",
+      "locality_confidence": "photo_essay_title_explicitly_names_al_sonaina",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "A herder and livestock occupy part of a neighborhood street.",
+        "Stone or masonry facades and parked vehicles appear along the street."
+      ],
+      "not_proven": [
+        "The camera position and direction are not recorded.",
+        "No specific facade or road segment is identified."
+      ],
+      "modeling_use": "Historic street scale and building-street relationship context.",
+      "rights_status": "Copyright status and photo reuse permission not verified."
+    },
+    {
+      "id": "yementimes-al-sonaina-photo-05-gas-cylinders",
+      "source_id": "yementimes-life-struggle-al-sonaina-2012",
+      "media_reference": {
+        "kind": "pdf_embedded_photo",
+        "pdf_page_index_zero_based": 7,
+        "printed_page_number": 8,
+        "item_index": 5
+      },
+      "content_type": "shopfront_context",
+      "published_date": "2012-10-18",
+      "locality_confidence": "photo_essay_title_explicitly_names_al_sonaina",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "Gas cylinders are stored at the edge of a street or shop frontage.",
+        "Adjacent masonry building fronts and the public sidewalk or road edge are visible."
+      ],
+      "not_proven": [
+        "The shop identity and property location are not known.",
+        "The image does not establish the facade dimensions or building height."
+      ],
+      "modeling_use": "Historic commercial-street use context only.",
+      "rights_status": "Copyright status and photo reuse permission not verified."
+    },
+    {
+      "id": "yementimes-al-sonaina-photo-06-neighborhood-entrance",
+      "source_id": "yementimes-life-struggle-al-sonaina-2012",
+      "media_reference": {
+        "kind": "pdf_embedded_photo",
+        "pdf_page_index_zero_based": 7,
+        "printed_page_number": 8,
+        "item_index": 6
+      },
+      "content_type": "neighborhood_entrance",
+      "published_date": "2012-10-18",
+      "locality_confidence": "photo_essay_title_explicitly_names_al_sonaina",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "An open entrance or transition space is visible beside a waste container.",
+        "Masonry buildings and the edge of the street frame the entrance area."
+      ],
+      "not_proven": [
+        "The entrance is not identified as the current official neighborhood entrance.",
+        "No capture GPS or individual building match is available."
+      ],
+      "modeling_use": "Historic access-space and street-edge context; not a precise bridge or gate model.",
+      "rights_status": "Copyright status and photo reuse permission not verified."
+    },
+    {
+      "id": "yementimes-al-sonaina-photo-07-motorcycle-road",
+      "source_id": "yementimes-life-struggle-al-sonaina-2012",
+      "media_reference": {
+        "kind": "pdf_embedded_photo",
+        "pdf_page_index_zero_based": 7,
+        "printed_page_number": 8,
+        "item_index": 7
+      },
+      "content_type": "street_surface_and_shopfront",
+      "published_date": "2012-10-18",
+      "locality_confidence": "photo_essay_title_explicitly_names_al_sonaina",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "A motorcycle moves along an uneven, dusty road.",
+        "Shopfronts, buildings and pedestrians are visible beside the road."
+      ],
+      "not_proven": [
+        "The street is not geolocated to an OSM road segment.",
+        "The photograph is historic and does not prove current pavement condition."
+      ],
+      "modeling_use": "Historic road-surface and shopfront context only.",
+      "rights_status": "Copyright status and photo reuse permission not verified."
+    },
+    {
+      "id": "yementimes-al-sonaina-photo-08-sewer-excavation",
+      "source_id": "yementimes-life-struggle-al-sonaina-2012",
+      "media_reference": {
+        "kind": "pdf_embedded_photo",
+        "pdf_page_index_zero_based": 7,
+        "printed_page_number": 8,
+        "item_index": 8
+      },
+      "content_type": "street_excavation_and_retaining_wall",
+      "published_date": "2012-10-18",
+      "locality_confidence": "photo_essay_title_explicitly_names_al_sonaina",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "A trench or sewer excavation is visible at the street edge.",
+        "A stone retaining wall, pipes and nearby building fabric appear in the scene."
+      ],
+      "not_proven": [
+        "The excavation is not confirmed as the later UNOPS project corridor.",
+        "No exact road segment or building identity is established."
+      ],
+      "modeling_use": "Historic utility and retaining-wall context only; do not reproduce the trench as a permanent street feature.",
+      "rights_status": "Copyright status and photo reuse permission not verified."
+    },
+    {
+      "id": "mazpress-sunaynah-market-photo",
+      "source_id": "mazpress-souq-al-sunaynah-market",
+      "media_reference": {
+        "kind": "external_photo",
+        "image_url": "https://mazpress.com/user_images/news/28-11-20-278787243.jpg"
+      },
+      "content_type": "market_frontage",
+      "published_date": "2020-11-28",
+      "locality_confidence": "article_names_souq_al_sunaynah",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "Open-air stalls and red shade umbrellas occupy the market street.",
+        "Motorcycles and small commercial vehicles are visible among the stalls.",
+        "Multi-storey shopfront facades appear behind the market activity."
+      ],
+      "not_proven": [
+        "The market map point is not the photograph camera position.",
+        "No shop or surrounding building is matched to an OSM footprint."
+      ],
+      "modeling_use": "Market activity and shopfront rhythm context only.",
+      "rights_status": "Copyright status and image reuse permission not verified."
+    },
+    {
+      "id": "21sep-sunaynah-street-12-photo",
+      "source_id": "21sep-street-12-al-sanina-2022",
+      "media_reference": {
+        "kind": "external_photo",
+        "image_url": "https://www.21sep.net/wp-content/uploads/2022/08/fdgdfgdf1_medium-750x405.jpg"
+      },
+      "content_type": "roadworks_and_street_context",
+      "published_date": "2022-08",
+      "locality_confidence": "article_names_street_12_and_al_sanina",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "A front loader is shown during street opening or levelling work.",
+        "The road surface is in a rough construction state.",
+        "Nearby buildings and a large roadside tree provide neighborhood context."
+      ],
+      "not_proven": [
+        "The image does not supply a camera GPS position or direction.",
+        "The exact building frontages are not identified."
+      ],
+      "modeling_use": "Street 12 roadwork history and surrounding-street context only.",
+      "rights_status": "Copyright status and image reuse permission not verified."
+    },
+    {
+      "id": "yemenpress-sunaynah-alley-photo",
+      "source_id": "yemenpress-al-saniniyah-student-housing-2015",
+      "media_reference": {
+        "kind": "external_photo",
+        "image_url": "https://media.alfanwahlah.net/yemen_press/news/yp31-08-2015-147238.jpg"
+      },
+      "content_type": "residential_alley_context",
+      "published_date": "2015-08-31",
+      "locality_confidence": "article_context_only_exact_photo_location_unverified",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "A narrow residential alley is visible between close-set building facades.",
+        "The facades appear to include stone or brick masonry.",
+        "Passenger vehicles occupy part of the alley."
+      ],
+      "not_proven": [
+        "The accompanying article does not prove the photograph was captured at the reported incident address.",
+        "No camera position, direction or building ID is available."
+      ],
+      "modeling_use": "Low-confidence alley typology reference only; never bind to a named building.",
+      "rights_status": "Copyright status and image reuse permission not verified."
+    },
+    {
+      "id": "alkhabar-sunaynah-fire-street-photo",
+      "source_id": "alkhabar-al-sunaina-fire-report-2020",
+      "media_reference": {
+        "kind": "external_photo",
+        "image_url": "https://alkhabaralyemeni.net/wp-content/uploads/2020/06/105278351_399307981027940_4625138611473587126_n.jpg"
+      },
+      "content_type": "street_and_building_context_incident",
+      "published_date": "2020-06-23",
+      "locality_confidence": "article_explicitly_names_al_sunaina",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "A street and surrounding building mass are visible in an incident report photograph."
+      ],
+      "not_proven": [
+        "The exact camera position and building identities are not established.",
+        "Incident damage and debris must not be treated as the normal street or building state."
+      ],
+      "modeling_use": "Broad street context only; exclude incident-specific damage from baseline geometry.",
+      "rights_status": "Copyright status and image reuse permission not verified."
+    },
+    {
+      "id": "aqar-yemen-sunaynah-building-photo",
+      "source_id": "aqar-yemen-sunaina-building-listing",
+      "media_reference": {
+        "kind": "external_photo",
+        "image_url": "https://aqaralyemen.ams3.digitaloceanspaces.com/2501/conversions/6c0dbd46-e780-4d98-8e52-d09d787e1244-large.jpg"
+      },
+      "content_type": "candidate_building_typology",
+      "locality_confidence": "property_listing_neighborhood_claim_only",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "The listing image shows a multi-storey residential or investment building."
+      ],
+      "not_proven": [
+        "The listing does not establish the exact plot or camera coordinates.",
+        "The building cannot be matched to a specific OSM footprint from the listing description alone."
+      ],
+      "modeling_use": "Typology lead only; do not use as an individual building model or texture for an unverified footprint.",
+      "rights_status": "Listing image reuse permission not verified."
+    }
+  ],
+  "pending_video_reviews": [
+    {
+      "id": "youtube-west-60th-to-sunaynah-bridge-2023",
+      "source_id": "youtube-west-60th-to-sunaynah-bridge-2023",
+      "source_url": "https://www.youtube.com/watch?v=pZVvAzV4YH4",
+      "status": "not_extracted",
+      "reason": "The public description identifies a route along western 60th Street toward Jisr Al-Sunaynah, but no reviewed frame set with timestamps, camera poses and building matches has been generated.",
+      "allowed_use_now": "Main-road and entrance context only."
+    },
+    {
+      "id": "youtube-rabat-road-near-sunaynah-bridge-2022",
+      "source_id": "youtube-rabat-road-near-sunaynah-bridge-2022",
+      "source_url": "https://www.youtube.com/watch?v=yW6e2pnTZpc",
+      "status": "not_extracted",
+      "reason": "The title places the event near the bridge and Rabat Street, but the camera route and individual building identities have not been verified frame by frame.",
+      "allowed_use_now": "Possible bridge/Rabat Street context after frame review."
+    }
+  ]
+}
