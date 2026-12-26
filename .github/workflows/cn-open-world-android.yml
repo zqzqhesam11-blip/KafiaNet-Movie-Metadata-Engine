@@ -109,6 +109,27 @@ jobs:
             --output games/cn-open-world/data/visual_coverage.json \
             --radius-m 330
 
+      - name: Audit researched local Al-Sunaynah photo and video references
+        shell: bash
+        run: |
+          set -euo pipefail
+          python games/cn-open-world/tools/audit_local_visual_sources.py \
+            --map games/cn-open-world/data/map_features.json \
+            --registry games/cn-open-world/data/visual_sources_registry.json \
+            --output games/cn-open-world/data/visual_source_audit.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("games/cn-open-world/data/visual_source_audit.json").read_text(encoding="utf-8"))
+          summary = report["summary"]
+          assert summary["registered_sources"] >= 8, summary
+          assert summary["buildings_with_visual_frame_candidates"] <= summary["buildings_in_map"]
+          for building_id, refs in report["building_matches"].items():
+              assert refs, building_id
+              assert all(ref["source_id"] in {source["id"] for source in report["sources"]} for ref in refs)
+          print("Local visual-source audit:", summary)
+          PY
+
       - name: Download Godot 4.8 stable and matching Android templates
         shell: bash
         run: |
