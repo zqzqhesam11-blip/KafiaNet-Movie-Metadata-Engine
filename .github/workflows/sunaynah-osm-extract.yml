@@ -1,0 +1,49 @@
+name: Al-Sunaynah - extract surveyed real-world map
+
+on:
+  push:
+    branches:
+      - feature/sunaynah-true-buildings-20261226
+    paths:
+      - "games/cn-open-world/sunaynah/**"
+      - "tools/sunaynah/**"
+      - ".github/workflows/sunaynah-osm-extract.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sunaynah-osm-extract-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extract:
+    name: Download and audit mapped buildings and roads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout mapping branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Extract OSM geometry and quality inventory
+        run: |
+          python tools/sunaynah/extract_osm.py \
+            --config games/cn-open-world/sunaynah/area.json \
+            --output-dir build/sunaynah
+
+      - name: Upload source geometry and audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: sunaynah-osm-map-${{ github.run_number }}
+          path: build/sunaynah/
+          if-no-files-found: error
+          retention-days: 14
