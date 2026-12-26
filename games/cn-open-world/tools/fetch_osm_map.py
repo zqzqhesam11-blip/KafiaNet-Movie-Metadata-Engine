@@ -184,15 +184,65 @@ def _as_geo_point(item: dict[str, Any]) -> tuple[float, float] | None:
 
 
 
-def choose_spawn(roads: list[dict[str, Any]]) -> dict[str, Any]:
-    """Choose a road-adjacent player point and a drivable car point."""
-    best: tuple[float, float, float, float, float, float] | None = None
+def _point_in_polygon(point: tuple[float, float], polygon: list[tuple[float, float]]) -> bool:
+    """Return whether a local metre-grid point is inside a building footprint."""
+    x, y = point
+    inside = False
+    for a, b in zip(polygon, polygon[1:] + polygon[:1]):
+        ax, ay = a
+        bx, by = b
+        if (ay > y) != (by > y):
+            crossing_x = (bx - ax) * (y - ay) / (by - ay) + ax
+            if x < crossing_x:
+                inside = not inside
+    return inside
+
+
+def _point_segment_distance(point: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length2 = dx * dx + dy * dy
+    if length2 < 1e-10:
+        return distance(point, a)
+    t = max(0.0, min(1.0, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length2))
+    closest = (a[0] + dx * t, a[1] + dy * t)
+    return distance(point, closest)
+
+
+def _building_clearance(point: tuple[float, float], polygons: list[list[tuple[float, float]]]) -> float:
+    """Minimum horizontal distance to any OSM building; negative means inside."""
+    x, y = point
+    nearest = math.inf
+    for polygon in polygons:
+        if len(polygon) < 3:
+            continue
+        min_x = min(p[0] for p in polygon)
+        max_x = max(p[0] for p in polygon)
+        min_y = min(p[1] for p in polygon)
+        max_y = max(p[1] for p in polygon)
+        gap_x = max(min_x - x, 0.0, x - max_x)
+        gap_y = max(min_y - y, 0.0, y - max_y)
+        if math.hypot(gap_x, gap_y) >= nearest:
+            continue
+        if min_x <= x <= max_x and min_y <= y <= max_y and _point_in_polygon(point, polygon):
+            return -1.0
+        for a, b in zip(polygon, polygon[1:] + polygon[:1]):
+            nearest = min(nearest, _point_segment_distance(point, a, b))
+    return nearest
+
+
+def choose_spawn(roads: list[dict[str, Any]], buildings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Choose a road-side player point and a car point that avoid OSM footprints."""
+    building_polygons = [
+        [(float(point["x"]), float(point["y"])) for point in building.get("polygon", [])]
+        for building in (buildings or [])
+        if len(building.get("polygon", [])) >= 3
+    ]
+    best: tuple[float, float, float, float, float, float, float, float] | None = None
     non_drivable = {"footway", "path", "steps", "cycleway", "pedestrian"}
     for road in roads:
-        highway = str(road.get("highway", ""))
-        if highway in non_drivable:
+        if str(road.get("highway", "")) in non_drivable:
             continue
-        width = float(road.get("width", 5.5))
+        width = max(1.2, min(float(road.get("width", 5.5)), 18.0))
         for fragment in road.get("segments", []):
             for a, b in zip(fragment, fragment[1:]):
                 ax, ay = float(a["x"]), float(a["y"])
@@ -203,27 +253,86 @@ def choose_spawn(roads: list[dict[str, Any]]) -> dict[str, Any]:
                     continue
                 t = max(0.0, min(1.0, -(ax * dx + ay * dy) / length2))
                 px, py = ax + dx * t, ay + dy * t
-                d = math.hypot(px, py)
-                if d < 4.0 or d > 40.0:
+                road_distance = math.hypot(px, py)
+                if road_distance < 4.0 or road_distance > 55.0:
                     continue
-                if best is None or d < best[0]:
-                    length = math.sqrt(length2)
-                    best = (d, px, py, -dy / length, dx / length, width)
-    if best is None:
+
+                length = math.sqrt(length2)
+                tx, ty = dx / length, dy / length
+                nx, ny = -ty, tx
+                player_offset = width * 0.5 + 2.2
+                car_choice: tuple[float, float, float] | None = None
+                for car_along in (6.0, -6.0, 9.0, -9.0):
+                    car_point = (px + tx * car_along, py + ty * car_along)
+                    if math.hypot(*car_point) > RADIUS_M - 5.0:
+                        continue
+                    car_clearance = _building_clearance(car_point, building_polygons)
+                    if car_clearance >= 1.8:
+                        car_choice = (car_point[0], car_point[1], car_clearance)
+                        break
+                if car_choice is None:
+                    continue
+
+                car_x, car_y, car_clearance = car_choice
+                for side in (1.0, -1.0):
+                    player_point = (
+                        px + nx * player_offset * side,
+                        py + ny * player_offset * side,
+                    )
+                    if math.hypot(*player_point) > RADIUS_M - 4.0:
+                        continue
+                    player_clearance = _building_clearance(player_point, building_polygons)
+                    if player_clearance < 3.0:
+                        continue
+                    score = (
+                        road_distance
+                        + max(0.0, 10.0 - player_clearance) * 0.12
+                        + max(0.0, 5.0 - car_clearance) * 0.10
+                    )
+                    if best is None or score < best[0]:
+                        heading = math.atan2(-tx, ty)
+                        best = (
+                            score, player_point[0], player_point[1],
+                            car_x, car_y, heading, player_clearance, car_clearance,
+                        )
+
+    if best is not None:
+        _, player_x, player_y, car_x, car_y, heading, player_clearance, car_clearance = best
         return {
-            "player": {"x": 8.0, "y": 3.0},
-            "car": {"x": 12.0, "y": 3.0},
-            "heading_rad": 0.0,
-            "source": "safe fallback; no drivable OSM road segment near center",
+            "player": {"x": round(player_x, 3), "y": round(player_y, 3)},
+            "car": {"x": round(car_x, 3), "y": round(car_y, 3)},
+            "heading_rad": round(heading, 6),
+            "player_clearance_m": round(player_clearance, 2),
+            "car_clearance_m": round(car_clearance, 2),
+            "source": "nearest drivable OSM road; building-safe spawn",
         }
-    _, px, py, nx, ny, width = best
-    player_offset = width * 0.5 + 2.0
-    car_offset = min(width * 0.22, 1.3)
+
+    # Last resort: search open ground rather than placing the player inside a building.
+    for radius in range(8, 51, 3):
+        for step in range(72):
+            angle = math.tau * step / 72.0
+            player_point = (radius * math.cos(angle), radius * math.sin(angle))
+            if _building_clearance(player_point, building_polygons) < 3.0:
+                continue
+            for heading in (0.0, math.pi * 0.5, math.pi, math.pi * 1.5):
+                car_point = (
+                    player_point[0] - math.sin(heading) * 6.0,
+                    player_point[1] + math.cos(heading) * 6.0,
+                )
+                if _building_clearance(car_point, building_polygons) >= 1.8:
+                    return {
+                        "player": {"x": round(player_point[0], 3), "y": round(player_point[1], 3)},
+                        "car": {"x": round(car_point[0], 3), "y": round(car_point[1], 3)},
+                        "heading_rad": round(heading, 6),
+                        "player_clearance_m": round(_building_clearance(player_point, building_polygons), 2),
+                        "car_clearance_m": round(_building_clearance(car_point, building_polygons), 2),
+                        "source": "safe open-ground fallback; no clear drivable-road spawn",
+                    }
     return {
-        "player": {"x": round(px + nx * player_offset, 3), "y": round(py + ny * player_offset, 3)},
-        "car": {"x": round(px + nx * car_offset + ny * 5.0, 3), "y": round(py + ny * car_offset - nx * 5.0, 3)},
+        "player": {"x": 20.0, "y": 30.0},
+        "car": {"x": 20.0, "y": 36.0},
         "heading_rad": 0.0,
-        "source": "nearest drivable OSM road",
+        "source": "last-resort fallback; open-ground search exhausted",
     }
 
 
@@ -376,7 +485,7 @@ def convert_osm_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "counts": {"roads": len(roads), "buildings": len(buildings), "pois": len(pois)},
         "roads": roads,
         "buildings": buildings,
-        "spawn": choose_spawn(roads),
+        "spawn": choose_spawn(roads, buildings),
         "pois": pois,
     }
 

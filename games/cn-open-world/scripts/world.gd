@@ -54,22 +54,22 @@ func _create_environment() -> void:
 	var world_environment := WorldEnvironment.new()
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.61, 0.73, 0.80)
+	environment.background_color = Color(0.50, 0.66, 0.78)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.82, 0.79, 0.72)
-	environment.ambient_light_energy = 0.82
+	environment.ambient_light_color = Color(0.73, 0.70, 0.64)
+	environment.ambient_light_energy = 0.58
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.68, 0.75, 0.78)
-	environment.fog_density = 0.0018
+	environment.fog_density = 0.0010
 	world_environment.environment = environment
 	add_child(world_environment)
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sana'a Daylight"
 	sun.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
-	sun.light_color = Color(1.0, 0.91, 0.77)
-	sun.light_energy = 1.05
+	sun.light_color = Color(1.0, 0.94, 0.84)
+	sun.light_energy = 0.86
 	sun.shadow_enabled = true
 	add_child(sun)
 
@@ -93,7 +93,7 @@ func _create_ground() -> void:
 	ground_mesh.mesh = cylinder_mesh
 	ground_mesh.position.y = -0.5
 	var ground_material := StandardMaterial3D.new()
-	ground_material.albedo_color = Color(0.67, 0.62, 0.51)
+	ground_material.albedo_color = Color(0.56, 0.50, 0.40)
 	ground_material.roughness = 1.0
 	ground_mesh.material_override = ground_material
 	ground.add_child(ground_mesh)
@@ -297,16 +297,25 @@ func _create_boundary() -> void:
 
 func _spawn_player_and_car() -> void:
 	var spawn: Dictionary = _map_features.get("spawn", {})
-	var player_spawn: Dictionary = spawn.get("player", {"x": 5.0, "y": 4.0})
-	var car_spawn: Dictionary = spawn.get("car", {"x": 11.0, "y": 4.0})
+	var player_spawn: Dictionary = spawn.get("player", {"x": 20.0, "y": 30.0})
+	var car_spawn: Dictionary = spawn.get("car", {"x": 26.0, "y": 30.0})
+	var heading := float(spawn.get("heading_rad", 0.0))
+
+	print(
+		"Safe spawn: player=", player_spawn,
+		" car=", car_spawn,
+		" clearance=", spawn.get("player_clearance_m", "fallback"),
+		" source=", spawn.get("source", "unknown")
+	)
 
 	var player := CharacterBody3D.new()
 	player.name = "Player"
 	player.set_script(PLAYER_SCRIPT)
+	player.set("initial_heading", heading)
 	player.position = Vector3(
-		float(player_spawn.get("x", 5.0)),
+		float(player_spawn.get("x", 20.0)),
 		0.05,
-		-float(player_spawn.get("y", 4.0))
+		-float(player_spawn.get("y", 30.0))
 	)
 	add_child(player)
 
@@ -314,10 +323,11 @@ func _spawn_player_and_car() -> void:
 	car.name = "StarterCar"
 	car.set_script(CAR_SCRIPT)
 	car.position = Vector3(
-		float(car_spawn.get("x", 11.0)),
+		float(car_spawn.get("x", 26.0)),
 		0.05,
-		-float(car_spawn.get("y", 4.0))
+		-float(car_spawn.get("y", 30.0))
 	)
+	car.rotation.y = heading
 	add_child(car)
 
 func _spawn_hud() -> void:

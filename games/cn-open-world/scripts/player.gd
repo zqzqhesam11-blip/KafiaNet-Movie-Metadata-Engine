@@ -11,14 +11,18 @@ var camera_pivot: Node3D
 var visual_root: Node3D
 var camera: Camera3D
 var camera_yaw: float = 0.0
+var initial_heading: float = 0.0
 var camera_pitch: float = -0.22
 var current_vehicle: CharacterBody3D = null
 var _gravity: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
 
 func _ready() -> void:
+	camera_yaw = initial_heading
 	_ensure_input_actions()
 	_build_character()
 	_build_camera()
+	camera_pivot.rotation.y = camera_yaw
+	visual_root.rotation.y = initial_heading
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _build_character() -> void:

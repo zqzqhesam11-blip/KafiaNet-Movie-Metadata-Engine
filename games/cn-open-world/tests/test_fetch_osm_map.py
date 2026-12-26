@@ -6,7 +6,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from fetch_osm_map import convert_osm_payload, project, clip_segment_to_circle, estimate_levels, attach_major_pois
+from fetch_osm_map import convert_osm_payload, project, clip_segment_to_circle, estimate_levels, attach_major_pois, choose_spawn, _point_in_polygon, _building_clearance
 
 
 class OSMMapBuilderTests(unittest.TestCase):
@@ -39,6 +39,38 @@ class OSMMapBuilderTests(unittest.TestCase):
         attach_major_pois(buildings, pois)
         self.assertEqual(buildings[0]["poi"]["name"], "السنينة مول")
         self.assertGreaterEqual(buildings[0]["levels"], 5)
+
+    def test_spawn_avoids_building_footprints_near_the_map_center(self):
+        roads = [
+            {
+                "id": 1, "highway": "residential", "width": 6.0,
+                "segments": [[{"x": -20.0, "y": 0.0}, {"x": 20.0, "y": 0.0}]],
+            },
+            {
+                "id": 2, "highway": "residential", "width": 6.0,
+                "segments": [[{"x": -20.0, "y": 14.0}, {"x": 20.0, "y": 14.0}]],
+            },
+        ]
+        buildings = [{
+            "id": 99,
+            "polygon": [
+                {"x": -4.0, "y": -4.0},
+                {"x": 4.0, "y": -4.0},
+                {"x": 4.0, "y": 4.0},
+                {"x": -4.0, "y": 4.0},
+            ],
+        }]
+
+        spawn = choose_spawn(roads, buildings)
+        player = (spawn["player"]["x"], spawn["player"]["y"])
+        car = (spawn["car"]["x"], spawn["car"]["y"])
+        polygon = [(p["x"], p["y"]) for p in buildings[0]["polygon"]]
+
+        self.assertFalse(_point_in_polygon(player, polygon))
+        self.assertFalse(_point_in_polygon(car, polygon))
+        self.assertGreaterEqual(_building_clearance(player, [polygon]), 3.0)
+        self.assertGreaterEqual(_building_clearance(car, [polygon]), 1.8)
+        self.assertEqual(spawn["source"], "nearest drivable OSM road; building-safe spawn")
 
     def test_real_roads_and_building_footprints_are_converted(self):
         def geo(east, north):
