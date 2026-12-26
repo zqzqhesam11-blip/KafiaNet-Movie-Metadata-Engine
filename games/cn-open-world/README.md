@@ -56,6 +56,15 @@ python games/cn-open-world/tools/fetch_osm_map.py --output games/cn-open-world/d
 © OpenStreetMap contributors — Open Database License (ODbL 1.0):
 https://www.openstreetmap.org/copyright
 
+
+### Verified Al-Sunaynah project imagery (World Bank / UNOPS / PWP ESMP, 12 March 2023)
+
+- PDF page 24 (viewer page index 23) contains exactly two photographs captioned for subproject **01-4-13411**, the branching street from Al-Siteen Road to Al-Fateh Mosque in Al-Sunaynah, Ma'een. The photographs are catalogued separately in `data/visual_sources_registry.json`.
+- PDF page 15 (viewer page index 14) contains the aerial target-area plan for the same subproject and its 12-row survey/control schedule.
+- The coordinate in the ESMP is a project location, not the camera position of either street photograph. Therefore the imagery audit reports both photos as contextual references and creates **zero per-building facade assignments** until camera location and viewing direction are verified.
+- The following page includes photographs for other subprojects; those images are not used as Al-Sunaynah references.
+- Neither the photos nor the aerial sheet is automatically copied into game textures or the APK. Rights review is required before reuse.
+
 ## Public local imagery and video evidence registry
 
 The researched public-reference inventory is maintained at \`data/visual_sources_registry.json\`. It records the World Bank/UNOPS/PWP sanitation-project photographs for the branch street from 60th Street toward Al-Fateh Mosque, the 2012 Yemen Times Al-Sonaina photo essay, market and Street 12 photographs, and local video/property/project leads.
