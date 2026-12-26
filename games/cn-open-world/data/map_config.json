@@ -18,10 +18,12 @@
     "y": "north_m",
     "godot_z": "negative_north_m"
   },
-  "road_geometry": "OpenStreetMap highway way polylines clipped to radius",
-  "building_geometry": "OpenStreetMap building way polygons extruded to 3D",
-  "data_runtime": "Generated from Overpass API during GitHub Actions APK build",
-  "geospatial_status": "OSM_geometry_import_enabled; verify current Overpass snapshot and on-device placement",
-  "source": "OpenStreetMap contributors",
-  "license": "ODbL 1.0"
+  "road_geometry": "OpenStreetMap highway way polylines retained; Overture segments spatially enrich matching width and surface attributes",
+  "building_geometry": "OpenStreetMap building footprints retained; Overture building features and measured building parts joined only by spatial overlap",
+  "height_policy": "Tagged OSM height/floors, then spatially matched Overture height/floors; otherwise explicitly unverified placeholder",
+  "facade_policy": "Use recorded OSM/Overture facade attributes; KartaView references are inventoried per building but never packaged without photo-specific licence review",
+  "data_runtime": "Overpass OSM + latest Overture STAC release + KartaView public photo metadata inventory during GitHub Actions",
+  "geospatial_status": "OSM geometry active; Overture match confidence, part coverage and public street-image coverage reported in build artifacts",
+  "source": "OpenStreetMap contributors; Overture Maps Foundation; KartaView contributor metadata where available",
+  "license": "ODbL 1.0 and source-specific applicable imagery terms"
 }
