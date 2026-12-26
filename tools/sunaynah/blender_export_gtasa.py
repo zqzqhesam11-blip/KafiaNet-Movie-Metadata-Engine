@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import struct
 import traceback
 from pathlib import Path
 import bpy
@@ -163,9 +164,20 @@ def main():
             raise RuntimeError(f"{name}: DFF export missing or too small")
         if not col_path.is_file() or col_path.stat().st_size < 32:
             raise RuntimeError(f"{name}: COL export missing or too small")
-        header = col_path.read_bytes()[:4]
+        col_bytes = col_path.read_bytes()
+        header = col_bytes[:4]
         if header != b"COL3":
             raise RuntimeError(f"{name}: expected COL3 header, got {header!r}")
+        if len(col_bytes) < 32:
+            raise RuntimeError(f"{name}: COL3 header is truncated")
+        # DragonFF currently leaves ColModel.model_id at zero; patch the COL3
+        # header's uint16 model ID so it matches this asset's IDE/DFF ID.
+        expected_model_id = int(model["model_id"])
+        col_bytes = col_bytes[:30] + struct.pack("<H", expected_model_id) + col_bytes[32:]
+        col_path.write_bytes(col_bytes)
+        written_model_id = struct.unpack_from("<H", col_bytes, 30)[0]
+        if written_model_id != expected_model_id:
+            raise RuntimeError(f"{name}: COL3 model ID {written_model_id} != IDE model ID {expected_model_id}")
 
         results.append({
             "model_id": model["model_id"],

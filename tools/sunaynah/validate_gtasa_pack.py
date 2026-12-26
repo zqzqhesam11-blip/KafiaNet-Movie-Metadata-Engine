@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Strict structural validation for the Al-Sunaynah RenderWare + IDE/IPL package."""
 from __future__ import annotations
-import argparse, json
+import argparse, json, struct
 from pathlib import Path
 
 
@@ -47,14 +47,23 @@ def main():
     if ipl_map!=expected: raise RuntimeError("IPL placement rows do not match source manifest")
 
     dff_dir=args.export/"models"; col_dir=args.export/"collision"
-    missing_dff=[]; missing_col=[]; bad_col=[]
-    for name in expected:
+    missing_dff=[]; missing_col=[]; bad_col=[]; bad_col_ids=[]
+    for name, expected_id in expected.items():
         dff=dff_dir/f"{name}.dff"; col=col_dir/f"{name}.col"
         if not dff.is_file() or dff.stat().st_size<64: missing_dff.append(name)
-        if not col.is_file() or col.stat().st_size<32: missing_col.append(name)
-        elif col.read_bytes()[:4]!=b"COL3": bad_col.append(name)
-    if missing_dff or missing_col or bad_col:
-        raise RuntimeError(f"missing DFF={missing_dff[:8]} missing COL={missing_col[:8]} bad COL3={bad_col[:8]}")
+        if not col.is_file() or col.stat().st_size<32:
+            missing_col.append(name)
+        else:
+            col_bytes=col.read_bytes()
+            if col_bytes[:4]!=b"COL3":
+                bad_col.append(name)
+            elif struct.unpack_from("<H",col_bytes,30)[0] != expected_id:
+                bad_col_ids.append({"name":name,"expected":expected_id,"actual":struct.unpack_from("<H",col_bytes,30)[0]})
+    if missing_dff or missing_col or bad_col or bad_col_ids:
+        raise RuntimeError(
+            f"missing DFF={missing_dff[:8]} missing COL={missing_col[:8]} "
+            f"bad COL3={bad_col[:8]} COL3 ID mismatches={bad_col_ids[:8]}"
+        )
     if report.get("models_exported")!=len(expected): raise RuntimeError("RenderWare report model count does not match manifest")
     if report.get("dff_files")!=len(expected) or report.get("col_files")!=len(expected):
         raise RuntimeError("RenderWare output file counts do not match model count")
@@ -69,7 +78,7 @@ def main():
       "id_range":[min(expected.values()),max(expected.values())],
       "stock_game_id_conflicts_checked":False,
       "android_runtime_tested":False,
-      "notes":["DFF is serialized with DragonFF's GTA SA PC 0x36003 profile; Android runtime compatibility is not yet proven.","COL3 headers and IDE/IPL field counts were validated.","Model ID range must be checked against the installed game's existing IDE files before installation."]
+      "notes":["DFF is serialized with DragonFF's GTA SA PC 0x36003 profile; Android runtime compatibility is not yet proven.","COL3 signatures, COL3 model IDs matched to IDE IDs, and IDE/IPL field counts were validated.","Model ID range must be checked against the installed game's existing IDE files before installation."]
     }
     (args.export/"package_validation.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(result,ensure_ascii=False))
