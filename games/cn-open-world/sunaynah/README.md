@@ -61,3 +61,27 @@ GitHub Actions run [#1](https://github.com/zqzqhesam11-blip/KafiaNet-Movie-Metad
 All 217 buildings are tagged only as building=yes in the returned OSM records. Consequently, this dataset currently supports real footprint/block placement, but it does not contain per-building floor counts, heights, facade materials, window/door patterns or roof forms. It is not honest to extrude these into supposedly exact 3D buildings. The original source geometry and full tag inventory are preserved in the downloadable workflow artifact.
 
 Artifact: [download sunaynah-osm-map-1.zip](https://github.com/zqzqhesam11-blip/KafiaNet-Movie-Metadata-Engine/actions/runs/51944366506)
+
+## Approximate 3D pilot generated (26 December 2026)
+
+The first full 3D generation completed successfully in GitHub Actions run #3: https://github.com/zqzqhesam11-blip/KafiaNet-Movie-Metadata-Engine/actions/runs/51947622406 . It re-extracted the map and generated a glTF 2.0 binary scene.
+
+Verified output from that run:
+
+- 217 building meshes, each keyed to its original OSM way ID.
+- 24 mapped road centre-lines, rendered with inferred carriageway and sidewalk widths.
+- 186 buildings assigned an estimated two floors, 27 an estimated three floors, and 4 an estimated single floor.
+- 82,973 mesh faces across the 217 buildings, road/sidewalk mesh and interpolated terrain.
+- 0 mapped building height tags. All building heights and facade details remain estimates.
+
+Download the exact CI artifact: sunaynah-3d-pilot-3.zip at https://github.com/zqzqhesam11-blip/KafiaNet-Movie-Metadata-Engine/actions/runs/51947622406 . The archive contains models/sunaynah_scene_approx.glb, models/building_manifest.json, the 3D quality report, the OSM GeoJSON geometry, and the building inventory. Artifact SHA-256: c6c932fc9784395aed97b64067b17c7d11a14452e3c62ab47b522c9d8ace066e.
+
+## Visual approximation rules used
+
+- Existing OSM polygons are kept at their mapped metre-scale coordinates; buildings are not replaced by generic rectangles.
+- The ESMP's local two-storey housing description is the baseline. Only small footprints or large / primary-frontage plots receive alternate estimated floor counts.
+- Facades use the target-area photo cues: pale plaster/concrete walls, a stone-look lower band, rectangular barred windows, some shop shutters and balconies, flat roofs and partial rooftop water tanks.
+- Published survey control elevations are used only for relative terrain grading because their vertical datum is not stated.
+- The 20 m primary-road width, 4.5 m residential-road width and sidewalk widths are estimates because no road-width tags were supplied by OSM.
+
+These models are intentionally labelled approximate. Windows and doors are visual overlay geometry rather than individually photo-measured openings. The scene is not the entire Al-Sunaynah neighborhood, and it has not yet been converted to GTA RenderWare DFF / IDE / IPL or loaded into the reconstructed native GTA SA engine. The current CI output is a 3D asset prototype, not an installable APK.
