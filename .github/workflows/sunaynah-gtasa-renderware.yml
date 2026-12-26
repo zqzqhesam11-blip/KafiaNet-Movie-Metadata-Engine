@@ -1,0 +1,124 @@
+name: Al-Sunaynah - GTA SA RenderWare asset export
+
+on:
+  push:
+    branches:
+      - feature/sunaynah-true-buildings-20261226
+    paths:
+      - "games/cn-open-world/sunaynah/**"
+      - "tools/sunaynah/**"
+      - "requirements-sunaynah-3d.txt"
+      - ".github/workflows/sunaynah-gtasa-renderware.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sunaynah-gtasa-renderware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  renderware:
+    name: Build DFF, COL3, IDE and IPL for the Al-Sunaynah pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      BLENDER_VERSION: "4.3.2"
+      DRAGONFF_COMMIT: "d17450e7b694044b3c23232f3d5300f9d5e2732a"
+    steps:
+      - name: Checkout the mapping branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install geometry generator dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-sunaynah-3d.txt
+
+      - name: Download Blender
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/blender-$BLENDER_VERSION-linux-x64.tar.xz"
+          curl --fail --location --retry 3 --retry-delay 2 \
+            "https://download.blender.org/release/Blender4.3/blender-$BLENDER_VERSION-linux-x64.tar.xz" \
+            --output "$archive"
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          blender_bin="$(find "$RUNNER_TEMP" -maxdepth 3 -type f -path '*/blender' -print -quit)"
+          test -n "$blender_bin"
+          chmod +x "$blender_bin"
+          echo "$(dirname "$blender_bin")" >> "$GITHUB_PATH"
+          "$blender_bin" --version | head -n 2
+
+      - name: Fetch pinned DragonFF RenderWare exporter
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/Parik27/DragonFF.git "$RUNNER_TEMP/DragonFF"
+          git -C "$RUNNER_TEMP/DragonFF" checkout "$DRAGONFF_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/DragonFF" rev-parse HEAD)" = "$DRAGONFF_COMMIT"
+          echo "DragonFF pinned at $(git -C "$RUNNER_TEMP/DragonFF" rev-parse --short HEAD)"
+
+      - name: Extract current OSM footprints and roads
+        run: |
+          python tools/sunaynah/extract_osm.py \
+            --config games/cn-open-world/sunaynah/area.json \
+            --output-dir build/sunaynah \
+            --strict
+
+      - name: Add published UNOPS/PWP survey controls
+        run: cp games/cn-open-world/sunaynah/survey_control_points.geojson build/sunaynah/survey_control_points.geojson
+
+      - name: Rebuild the measured-footprint 3D pilot
+        run: |
+          python tools/sunaynah/build_sunaynah_3d.py \
+            --data build/sunaynah \
+            --area-config games/cn-open-world/sunaynah/area.json \
+            --out build/sunaynah/models
+
+      - name: Convert map geometry to individual GTA SA model source meshes and IDE/IPL
+        run: |
+          python tools/sunaynah/export_gtasa_sources.py \
+            --data build/sunaynah \
+            --out build/sunaynah/gtasa-source
+
+      - name: Export RenderWare DFF and COL3 through Blender and DragonFF
+        run: |
+          set -euo pipefail
+          blender --background --factory-startup \
+            --python tools/sunaynah/blender_export_gtasa.py -- \
+            --source-dir build/sunaynah/gtasa-source \
+            --out build/sunaynah/gtasa-export \
+            --dragonff "$RUNNER_TEMP/DragonFF"
+
+      - name: Validate model counts, IDE/IPL rows and COL3 records
+        run: |
+          python tools/sunaynah/validate_gtasa_pack.py \
+            --source build/sunaynah/gtasa-source \
+            --export build/sunaynah/gtasa-export
+
+      - name: Assemble the staging package
+        run: |
+          python tools/sunaynah/assemble_gtasa_package.py \
+            --source build/sunaynah/gtasa-source \
+            --export build/sunaynah/gtasa-export \
+            --out build/sunaynah/package \
+            --zip build/sunaynah/sunaynah_gtasa_renderware.zip
+
+      - name: Upload RenderWare models, metadata and package
+        uses: actions/upload-artifact@v4
+        with:
+          name: sunaynah-gtasa-renderware-${{ github.run_number }}
+          path: |
+            build/sunaynah/gtasa-source/
+            build/sunaynah/gtasa-export/
+            build/sunaynah/package/
+            build/sunaynah/sunaynah_gtasa_renderware.zip
+          if-no-files-found: error
+          retention-days: 14
