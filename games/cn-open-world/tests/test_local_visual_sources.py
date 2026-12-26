@@ -129,6 +129,14 @@ class LocalVisualSourceAuditTests(unittest.TestCase):
                             "location_status": "project_corridor_caption_only_no_camera_gps",
                             "building_assignment_allowed": False,
                         },
+                        {
+                            "id": "aerial-plan",
+                            "asset_type": "aerial_plan",
+                            "page_number": 15,
+                            "camera_pose_applicable": False,
+                            "location_status": "project_plan_with_survey_controls_not_camera_imagery",
+                            "building_assignment_allowed": False,
+                        },
                     ],
                     "frames": [],
                 }
@@ -136,13 +144,13 @@ class LocalVisualSourceAuditTests(unittest.TestCase):
         }
         report = audit(self.map_data, registry)
         summary = report["summary"]
-        self.assertEqual(summary["catalogued_visual_assets"], 2)
+        self.assertEqual(summary["catalogued_visual_assets"], 3)
         self.assertEqual(summary["photo_assets_without_verified_camera_pose"], 2)
         self.assertEqual(summary["verified_camera_frames"], 0)
         self.assertEqual(summary["buildings_with_visual_frame_candidates"], 0)
         self.assertEqual(summary["building_frame_links"], 0)
         assets = report["sources"][0]["reference_assets"]
-        self.assertEqual([asset["id"] for asset in assets], ["photo-01", "photo-02"])
+        self.assertEqual([asset["id"] for asset in assets], ["photo-01", "photo-02", "aerial-plan"])
         self.assertEqual(report["building_matches"], {})
 
     def test_frame_without_verified_heading_is_not_linked(self):
