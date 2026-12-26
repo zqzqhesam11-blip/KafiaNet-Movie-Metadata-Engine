@@ -173,7 +173,8 @@ def main():
             building["parts"]=part_records
             building["parts_coverage"]=round(coverage,4)
             has_vertical_data=all(record["height"]>0 or record["num_floors"]>0 for record in part_records)
-            building["parts_complete"]=len(part_records)>=2 and coverage>=0.65 and has_vertical_data
+            has_vertical_data=all(record["height"]>0 or record["num_floors"]>0 for record in part_records)
+            building["parts_complete"]=len(part_records)>=2 and coverage>=0.65 and has_vertical_data and has_vertical_data
             report["parts_attached"]+=len(part_records)
             report["parts_complete"]+=int(building["parts_complete"])
         else:
