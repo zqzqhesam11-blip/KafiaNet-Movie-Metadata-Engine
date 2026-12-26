@@ -1,117 +1,111 @@
 #!/usr/bin/env python3
-"""Assemble DFF/COL/IDE/IPL outputs into a cautious GTA SA staging package."""
+"""Assemble RenderWare assets into a GTA SA Android map staging package."""
 from __future__ import annotations
-import argparse, json, shutil, zipfile
+import argparse, json, shutil, struct, zipfile
 from pathlib import Path
 
-
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--source", type=Path, required=True)
-    ap.add_argument("--export", type=Path, required=True)
-    ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--zip", type=Path, required=True)
-    a = ap.parse_args()
-
-    if a.out.exists():
-        shutil.rmtree(a.out)
-    model_manifest = json.loads((a.source / "model_manifest.json").read_text(encoding="utf-8"))
-    names = [m["model_name"] for m in model_manifest["models"]]
-    if len(names) != len(set(names)):
-        raise RuntimeError("Duplicate model names in manifest")
-
-    dffs = a.export / "models"
-    cols = a.export / "collision"
-    if len(list(dffs.glob("*.dff"))) != len(names):
-        raise RuntimeError("DFF file count does not match manifest")
-    if len(list(cols.glob("*.col"))) != len(names):
-        raise RuntimeError("COL file count does not match manifest")
-
-    models_out = a.out / "models"
-    coll_out = models_out / "coll"
-    data_out = a.out / "DATA" / "MAPS" / "SUNAYNAH"
-    models_out.mkdir(parents=True, exist_ok=True)
-    coll_out.mkdir(parents=True, exist_ok=True)
-    data_out.mkdir(parents=True, exist_ok=True)
-
-    for name in names:
-        shutil.copy2(dffs / f"{name}.dff", models_out / f"{name}.dff")
-
-    # GTA COL archives contain concatenated COL model records.
-    col_archive = coll_out / "SUNAYNAH.COL"
-    col_bytes = bytearray()
-    for name in names:
-        chunk = (cols / f"{name}.col").read_bytes()
-        if chunk[:4] != b"COL3":
-            raise RuntimeError(f"{name}: invalid COL3 header")
-        col_bytes.extend(chunk)
-    col_archive.write_bytes(col_bytes)
-    if col_bytes.count(b"COL3") != len(names):
-        raise RuntimeError("Combined COL archive record count mismatch")
-
-    shutil.copy2(a.source / "sunaynah.ide", data_out / "SUNAYNAH.IDE")
-    shutil.copy2(a.source / "sunaynah.ipl", data_out / "SUNAYNAH.IPL")
-    fragment = (
-        "# Add these lines to the installed game's data/gta.dat only after checking model ID conflicts.\n"
-        "IDE DATA\\MAPS\\SUNAYNAH\\SUNAYNAH.IDE\n"
-        "IPL DATA\\MAPS\\SUNAYNAH\\SUNAYNAH.IPL\n"
-        "COLFILE 0x0 MODELS\\COLL\\SUNAYNAH.COL\n"
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--source",type=Path,required=True)
+    ap.add_argument("--export",type=Path,required=True)
+    ap.add_argument("--img",type=Path,required=True)
+    ap.add_argument("--out",type=Path,required=True)
+    ap.add_argument("--zip",type=Path,required=True)
+    a=ap.parse_args()
+    if a.out.exists(): shutil.rmtree(a.out)
+    manifest=json.loads((a.source/"model_manifest.json").read_text(encoding="utf-8"))
+    models=manifest["models"]; names=[m["model_name"] for m in models]
+    ids=[int(m["model_id"]) for m in models]; expected={m["model_name"]:int(m["model_id"]) for m in models}
+    limit=int(manifest["ids"]["engine_model_limit_exclusive"])
+    if len(set(names))!=len(names) or len(set(ids))!=len(ids) or min(ids)<0 or max(ids)>=limit:
+        raise RuntimeError("Duplicate or out-of-range model names/IDs")
+    dff_dir=a.export/"models"; col_dir=a.export/"collision"
+    if {p.name for p in dff_dir.glob("*.dff")}!={n+".dff" for n in names}: raise RuntimeError("DFF files differ from manifest")
+    if {p.name for p in col_dir.glob("*.col")}!={n+".col" for n in names}: raise RuntimeError("COL3 files differ from manifest")
+    if not a.img.is_file() or a.img.read_bytes()[:4]!=b"VER2": raise RuntimeError("IMG v2 archive missing/invalid")
+    models_out=a.out/"MODELS"; coll_out=models_out/"COLL"
+    data_out=a.out/"DATA"/"MAPS"/"SUNAYNAH"; texdb_out=a.out/"TEXDB"; loose=models_out/"DFF_REFERENCE"
+    for d in (coll_out,data_out,texdb_out,loose): d.mkdir(parents=True,exist_ok=True)
+    # The Android engine rewrites IMG MODELS\\... to TEXDB\\... while loading gta.dat.
+    shutil.copy2(a.img,texdb_out/"SUNAYNAH.IMG")
+    for name in names: shutil.copy2(dff_dir/(name+".dff"),loose/(name+".dff"))
+    combined=bytearray()
+    for name in sorted(names,key=lambda n:expected[n]):
+        b=(col_dir/(name+".col")).read_bytes()
+        if len(b)<32 or b[:4]!=b"COL3" or struct.unpack_from("<H",b,30)[0]!=expected[name]:
+            raise RuntimeError(f"{name}: COL3 header/model ID does not match IDE")
+        if struct.unpack_from("<I",b,4)[0]+8!=len(b): raise RuntimeError(f"{name}: COL3 record length is invalid")
+        combined.extend(b)
+    if combined.count(b"COL3")!=len(names): raise RuntimeError("Combined COL archive count mismatch")
+    (coll_out/"SUNAYNAH.COL").write_bytes(combined)
+    shutil.copy2(a.source/"sunaynah.ide",data_out/"SUNAYNAH.IDE")
+    shutil.copy2(a.source/"sunaynah.ipl",data_out/"SUNAYNAH.IPL")
+    for name in ("model_manifest.json","engine_compatibility_report.json"):
+        shutil.copy2(a.source/name,a.out/name.upper())
+    for name in ("renderware_export_report.json","package_validation.json"):
+        shutil.copy2(a.export/name,a.out/name.upper())
+    img_report=a.img.with_suffix(".img_report.json")
+    if img_report.exists(): shutil.copy2(img_report,a.out/"IMG_BUILD_REPORT.json")
+    fragment=(
+      "# Merge these directives into the original data/gta.dat only after checking exact game data.\n"
+      "# Keep order: IMG before IDE, IDE before COLFILE, and IPL last.\n"
+      "# The Android engine maps IMG MODELS\\\\... to TEXDB\\\\... internally.\n"
+      "IMG MODELS\\\\SUNAYNAH.IMG\n"
+      "IDE DATA\\\\MAPS\\\\SUNAYNAH\\\\SUNAYNAH.IDE\n"
+      "COLFILE 0 MODELS\\\\COLL\\\\SUNAYNAH.COL\n"
+      "IPL DATA\\\\MAPS\\\\SUNAYNAH\\\\SUNAYNAH.IPL\n"
     )
-    (data_out / "GTA.DAT.FRAGMENT.TXT").write_text(fragment, encoding="ascii")
+    (a.out/"GTA.DAT.FRAGMENT.TXT").write_text(fragment,encoding="ascii")
+    readme="""# Al-Sunaynah GTA SA Android 2.10 map staging pack
 
-    shutil.copy2(a.source / "model_manifest.json", a.out / "MODEL_MANIFEST.json")
-    shutil.copy2(a.export / "renderware_export_report.json", a.out / "RENDERWARE_EXPORT_REPORT.json")
-    shutil.copy2(a.export / "package_validation.json", a.out / "PACKAGE_VALIDATION.json")
-
-    readme = """# Al-Sunaynah GTA SA RenderWare staging pack
-
-This is a first-stage asset pack, not an installable APK and not a proven in-game map.
+This is a map-asset staging package, not an APK and not yet proven in the running game.
 
 ## Contents
-- models/*.dff: individual RenderWare building, road and terrain models.
-- models/coll/SUNAYNAH.COL: concatenated COL3 collision records.
-- DATA/MAPS/SUNAYNAH/SUNAYNAH.IDE and SUNAYNAH.IPL: model definitions and map placements.
-- DATA/MAPS/SUNAYNAH/GTA.DAT.FRAGMENT.TXT: registration lines to review and add manually.
+- TEXDB/SUNAYNAH.IMG: GTA SA IMG v2 archive containing the DFF assets.
+- MODELS/COLL/SUNAYNAH.COL: concatenated COL3 collision records with matching model IDs.
+- DATA/MAPS/SUNAYNAH/SUNAYNAH.IDE: model definitions.
+- DATA/MAPS/SUNAYNAH/SUNAYNAH.IPL: matching world placements.
+- GTA.DAT.FRAGMENT.TXT: proposed registration lines. Preserve their order.
 
-## Before installation
-1. Back up the original game files.
-2. Run tools/sunaynah/check_gtasa_stock_ids.py against the original game's data directory and this pack's SUNAYNAH.IDE. The allocated IDs remain provisional until checked against the exact installed game and mod set.
-3. The loose DFF files here are staging files. Stock GTA SA normally loads models from an IMG archive or a compatible mod loader; this pack does not inject them into gta3.img.
-4. Copy the IDE/IPL files into data/maps/SUNAYNAH/, then manually append the reviewed IDE, IPL and COLFILE lines to data/gta.dat.
-5. Test on a backed-up, user-owned GTA SA Android 2.10 installation. The DFF files were serialized with DragonFF's GTA SA PC profile 0x36003 and the collision records use COL3. Android runtime compatibility has not yet been proven.
+## Engine limits and required pre-install audit
+The pinned engine model-info range is 0-19999, with TXD resources beginning at 20000. The generated IDs are allocated from the first contiguous free range after the pinned stock ModelIds.h IDs. This build's allocated range is in MODEL_MANIFEST.JSON and ENGINE_COMPATIBILITY_REPORT.JSON. The exact installed game and mods still need a separate audit.
 
-## Accuracy and limitations
-Building positions and footprints come from OpenStreetMap. Heights, floors and facade details are estimates, not per-building photo-verified reconstructions. Road widths are inferred. The terrain uses published survey control points whose vertical datum is unspecified. No custom TXD textures are included; diffuse face colours are used.
+The engine has a fixed eight-entry IMG table, 256 IPL slots and 255 collision slots. This map needs one extra IMG archive, one extra IPL entry and one COLFILE declaration. The Android LoadLevel implementation routes COLFILE into generic collision slot 0; it does not allocate a new collision slot for each declaration.
 
-OpenStreetMap data: © OpenStreetMap contributors (ODbL). Exporter: DragonFF, GPL-3.0, pinned by the build workflow.
+Run tools/sunaynah/check_gtasa_install.py on the extracted DATA folder from the user's own GTA SA Android 2.10 OBB, using the pinned engine checkout and this package's IDE and manifest. It checks installed IDE model-ID conflicts, standard and damageable atomic-model capacity, IMG entries (fixed table of eight), and IPL entries. Do not install if the report blocks it. Static checks do not replace a game runtime test.
+
+## Install only on a separate, backed-up copy
+1. Extract a legitimate copy of the original Android 2.10 OBB.
+2. Run the install audit. Model IDs must not conflict with exact game IDE files or installed mods; IMG/IPL/atomic capacities must fit.
+3. Copy TEXDB/SUNAYNAH.IMG into the game's matching TEXDB directory.
+4. Copy MODELS/COLL/SUNAYNAH.COL into MODELS/COLL.
+5. Copy DATA/MAPS/SUNAYNAH/ into the game's DATA tree.
+6. Merge directives from GTA.DAT.FRAGMENT.TXT into the original data/gta.dat, maintaining order. IMG must be available before IDE resolves model streaming images; IDE definitions must exist before COLFILE records attach collision; IPL is last so placements resolve.
+7. Test only on the duplicate game copy. Verify startup, rendering, collisions, streaming, performance and driving before replacing any normal game installation.
+
+The IMG declaration is registered as MODELS\\SUNAYNAH.IMG because this engine maps it internally to TEXDB\\SUNAYNAH.IMG. No automatic patching of gta.dat or installed OBB is done.
+
+## Geometry accuracy
+This pilot contains 217 OSM-mapped building footprints and 24 OSM road centre-lines, represented as individual building models and tiled shared road/terrain meshes. It covers the test zone, not all Al-Sunaynah. Building positions and footprints are mapped; heights, floor counts and façade details are estimates, not exact per-building photo reconstructions. Road widths are inferred. Survey elevation datum is unspecified.
+
+No custom TXD texture atlas is included. DFF models were serialized with DragonFF's GTA SA PC RenderWare 0x36003 profile and collision is COL3; Android runtime compatibility remains unverified.
+
+OpenStreetMap data: © OpenStreetMap contributors, ODbL. DragonFF exporter: GPL-3.0; preserve applicable license notices.
 """
-    (a.out / "README_INSTALL.txt").write_text(readme, encoding="utf-8")
+    (a.out/"README_INSTALL.txt").write_text(readme,encoding="utf-8")
+    a.zip.parent.mkdir(parents=True,exist_ok=True)
+    if a.zip.exists(): a.zip.unlink()
+    def write_zip():
+        with zipfile.ZipFile(a.zip,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+            for p in sorted(a.out.rglob("*")):
+                if p.is_file(): z.write(p,p.relative_to(a.out).as_posix())
+    result={"status":"success","models":len(names),"dff_reference_files":len(names),"img_archive":"TEXDB/SUNAYNAH.IMG",
+      "img_entries":len(names),"col3_records":len(names),"colfile_directives_required":1,"colfile_target_slot":0,
+      "ipl_file_slots_required":1,"additional_img_slots_required":1,"engine_img_slot_availability_checked":False,
+      "user_game_mod_model_id_conflicts_checked":False,"atomic_model_store_free_capacity_verified":False,
+      "android_runtime_tested":False,"zip":str(a.zip)}
+    (a.out/"ASSEMBLY_REPORT.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    write_zip()
+    print(json.dumps(result,ensure_ascii=False))
 
-    a.zip.parent.mkdir(parents=True, exist_ok=True)
-    if a.zip.exists():
-        a.zip.unlink()
-
-    result = {
-        "status": "success",
-        "models": len(names),
-        "dff_loose_files": len(names),
-        "col3_records": len(names),
-        "combined_col_bytes": len(col_bytes),
-        "ide": str((data_out / "SUNAYNAH.IDE").relative_to(a.out)),
-        "ipl": str((data_out / "SUNAYNAH.IPL").relative_to(a.out)),
-        "zip": str(a.zip),
-        "runtime_tested": False,
-        "stock_ids_checked": False,
-    }
-    (a.out / "ASSEMBLY_REPORT.json").write_text(
-        json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    with zipfile.ZipFile(a.zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        for p in sorted(a.out.rglob("*")):
-            if p.is_file():
-                z.write(p, p.relative_to(a.out).as_posix())
-    print(json.dumps(result, ensure_ascii=False))
-
-
-if __name__ == "__main__":
-    main()
+if __name__=="__main__": main()

@@ -1,158 +1,139 @@
 #!/usr/bin/env python3
-"""Split oversized road/terrain model source JSON into COL3-safe spatial tiles."""
+"""Tile shared meshes and allocate model IDs within the pinned GTA SA engine limits."""
 from __future__ import annotations
-import argparse
-import json
+import argparse, json, re
 from pathlib import Path
-from typing import Any
 import numpy as np
 
+def define(path, name):
+    m = re.search(rf"^\s*#define\s+{re.escape(name)}\s+(\d+)\b", path.read_text(errors="replace"), re.M)
+    if not m: raise RuntimeError(f"Missing engine define {name}: {path}")
+    return int(m.group(1))
 
-def split_payload(payload: dict[str, Any], tile_size_m: float = 160.0):
-    vertices = np.asarray(payload["vertices"], dtype=float)
-    faces = np.asarray(payload["faces"], dtype=np.int64)
-    if vertices.ndim != 2 or vertices.shape[1] != 3 or faces.ndim != 2 or faces.shape[1] != 3:
-        raise RuntimeError("Expected triangular mesh payload with Nx3 vertices/faces")
-    face_centres = vertices[faces][:, :, :2].mean(axis=1)
-    min_x = float(vertices[:, 0].min())
-    min_n = float(vertices[:, 1].min())
-    tile_x = np.floor((face_centres[:, 0] - min_x) / tile_size_m).astype(int)
-    tile_n = np.floor((face_centres[:, 1] - min_n) / tile_size_m).astype(int)
-    buckets: dict[tuple[int, int], list[int]] = {}
-    for face_idx, key in enumerate(zip(tile_x.tolist(), tile_n.tolist())):
-        buckets.setdefault(key, []).append(face_idx)
+def engine_limits(root):
+    model_h=root/"src/Code/ModelInfo/ModelInfo.h"
+    stream_h=root/"src/Code/Renderer/Streaming.h"
+    col_h=root/"src/Code/Collision/ColStore.h"
+    ipl_cpp=root/"src/Code/Buildings/IplStore.cpp"
+    ids_h=root/"src/Code/Core/ModelIds.h"
+    for p in (model_h,stream_h,col_h,ipl_cpp,ids_h):
+        if not p.is_file(): raise RuntimeError(f"Missing pinned engine source: {p}")
+    lim=min(define(model_h,"NUM_MODEL_INFOS"),define(stream_h,"RESOURCE_ID_TXD"))
+    sm=stream_h.read_text(errors="replace")
+    im=re.search(r"\bms_files\s*\[\s*(\d+)\s*\]",sm)
+    if not im: raise RuntimeError("Cannot determine fixed IMG slot capacity")
+    used=set(map(int,re.findall(r"^\s*#define\s+(?:MODEL|MODELID)_[A-Z0-9_]+\s+(\d+)\b",ids_h.read_text(errors="replace"),re.M)))
+    used.update(map(int,re.findall(r"^\s*#define\s+MODELID_[A-Z0-9_]+\s+(\d+)\b",model_h.read_text(errors="replace"),re.M)))
+    if not used or max(used)>=lim: raise RuntimeError("Pinned stock model IDs invalid or outside model-info range")
+    return {"limit":lim,"used":used,"max":max(used),
+            "model_infos":define(model_h,"NUM_MODEL_INFOS"),
+            "atomic_infos":define(model_h,"NUM_ATOMIC_MODEL_INFOS"),
+            "damage_atomic_infos":define(model_h,"NUM_DAMAGE_ATOMIC_MODEL_INFOS"),
+            "txd_start":define(stream_h,"RESOURCE_ID_TXD"),
+            "img_slots":int(im.group(1)),"col_slots":define(col_h,"NUM_COL_SLOTS"),
+            "ipl_slots":define(ipl_cpp,"NUM_IPL_FILES")}
 
-    tiles = []
-    for key in sorted(buckets):
-        face_ids = np.asarray(buckets[key], dtype=np.int64)
-        selected_faces = faces[face_ids]
-        used_vertices, inverse = np.unique(selected_faces.reshape(-1), return_inverse=True)
-        new_faces = inverse.reshape((-1, 3))
-        new_vertices = vertices[used_vertices].copy()
-        centre_x = float((new_vertices[:, 0].min() + new_vertices[:, 0].max()) / 2)
-        centre_n = float((new_vertices[:, 1].min() + new_vertices[:, 1].max()) / 2)
-        new_vertices[:, 0] -= centre_x
-        new_vertices[:, 1] -= centre_n
-        max_offset = float(np.abs(new_vertices).max())
-        if max_offset * 128 > 32000:
-            raise RuntimeError(f"Tile {key} is not COL3-safe: max local offset {max_offset:.2f}m")
+def tile_mesh(payload,size):
+    v=np.asarray(payload["vertices"],dtype=float); f=np.asarray(payload["faces"],dtype=np.int64)
+    if v.ndim!=2 or v.shape[1]!=3 or f.ndim!=2 or f.shape[1]!=3 or not len(f):
+        raise RuntimeError("Expected non-empty triangular mesh with Nx3 vertices/faces")
+    if f.min()<0 or f.max()>=len(v): raise RuntimeError("Mesh face index outside vertices")
+    centres=v[f][:,:,:2].mean(axis=1)
+    keys=np.floor((centres-v[:,:2].min(axis=0))/size).astype(int)
+    buckets={}
+    for i,(x,y) in enumerate(keys.tolist()): buckets.setdefault((x,y),[]).append(i)
+    mats=payload.get("materials_rgba",[]); fm=payload.get("face_materials",[])
+    if fm and len(fm)!=len(f): raise RuntimeError("Face/material count mismatch")
+    out=[]
+    for key,indices in sorted(buckets.items()):
+        fi=np.asarray(indices,dtype=np.int64); sf=f[fi]
+        used,inv=np.unique(sf.reshape(-1),return_inverse=True)
+        nf=inv.reshape((-1,3)); nv=v[used].copy()
+        cx=float((nv[:,0].min()+nv[:,0].max())/2); cy=float((nv[:,1].min()+nv[:,1].max())/2)
+        nv[:,0]-=cx; nv[:,1]-=cy
+        off=float(np.abs(nv).max())
+        if off*128>32000: raise RuntimeError(f"COL3 tile {key} coordinate range too large: {off:.2f}m")
+        out.append((key,cx,cy,{"vertices":np.round(nv,5).tolist(),"faces":nf.tolist(),
+                              "materials_rgba":mats,"face_materials":[fm[i] for i in fi] if fm else []}))
+    return out
 
-        materials = payload.get("materials_rgba", [])
-        face_materials = payload.get("face_materials", [])
-        new_payload = {
-            "vertices": np.round(new_vertices, 5).tolist(),
-            "faces": new_faces.tolist(),
-            "materials_rgba": materials,
-            "face_materials": [face_materials[i] for i in face_ids] if face_materials else [],
-        }
-        tiles.append((key, centre_x, centre_n, new_payload))
-    return tiles
-
-
-def model_lines(models: list[dict[str, Any]]):
-    ide = ["objs"]
-    ipl = ["inst"]
-    for model in sorted(models, key=lambda m: int(m["model_id"])):
-        model_id = int(model["model_id"])
-        name = model["model_name"]
-        draw = float(model.get("draw_distance", 300.0))
-        ide.append(f"{model_id}, {name}, generic, {draw:.1f}, 0")
-        x, y, z = model["position_xyz"]
-        ipl.append(
-            f"{model_id}, {name}, 0, {float(x):.4f}, {float(y):.4f}, {float(z):.4f}, "
-            "0.000000, 0.000000, 0.000000, 1.000000, -1"
-        )
-    ide.append("end")
-    ipl.append("end")
-    return "\n".join(ide) + "\n", "\n".join(ipl) + "\n"
-
+def write_ide_ipl(root,models):
+    ide=["objs"]; ipl=["inst"]
+    for m in sorted(models,key=lambda x:int(x["model_id"])):
+        mid=int(m["model_id"]); name=m["model_name"]; x,y,z=m["position_xyz"]
+        ide.append(f"{mid}, {name}, generic, {float(m.get('draw_distance',300)):.1f}, 0")
+        ipl.append(f"{mid}, {name}, 0, {float(x):.4f}, {float(y):.4f}, {float(z):.4f}, 0.000000, 0.000000, 0.000000, 1.000000, -1")
+    (root/"sunaynah.ide").write_text("\n".join(ide+["end"])+"\n",encoding="ascii")
+    (root/"sunaynah.ipl").write_text("\n".join(ipl+["end"])+"\n",encoding="ascii")
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--source", type=Path, required=True)
-    ap.add_argument("--tile-size", type=float, default=160.0)
-    args = ap.parse_args()
-    model_dir = args.source / "models"
-    manifest_path = args.source / "model_manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--source",type=Path,required=True)
+    ap.add_argument("--engine-root",type=Path,required=True)
+    ap.add_argument("--tile-size",type=float,default=160.0)
+    a=ap.parse_args()
+    if a.tile_size<=0: raise RuntimeError("tile size must be positive")
+    md=a.source/"models"; mp=a.source/"model_manifest.json"
+    manifest=json.loads(mp.read_text(encoding="utf-8")); e=engine_limits(a.engine_root)
+    shared=(("snyroad","snyr","roads"),("snyterr","snyt","terrain"))
+    exists=[(md/f"{old}.json").is_file() for old,_,_ in shared]
+    if any(exists) and not all(exists): raise RuntimeError("Only one shared road/terrain source mesh exists")
+    if all(exists):
+        models=[m for m in manifest["models"] if m["model_name"] not in {x[0] for x in shared}]
+        counts={"roads":0,"terrain":0}
+        for old,prefix,kind in shared:
+            p=md/f"{old}.json"; original=json.loads(p.read_text(encoding="utf-8"))
+            tiles=tile_mesh(original["visual"],a.tile_size)
+            if not tiles or len(tiles)>=100: raise RuntimeError(f"Unexpected {kind} tile count {len(tiles)}")
+            for n,(key,ox,oy,payload) in enumerate(tiles,1):
+                name=f"{prefix}{n:04d}"; model=dict(original)
+                model.update({"model_name":name,"position_xyz":[float(original["position_xyz"][0])+ox,float(original["position_xyz"][1])+oy,float(original["position_xyz"][2])],
+                              "visual":payload,"collision":{"vertices":payload["vertices"],"faces":payload["faces"]}})
+                model["source"]=dict(original.get("source",{}))
+                model["source"].update({"tile":f"{key[0]:02d}_{key[1]:02d}","tile_size_m":a.tile_size,
+                                        "col3_note":"Spatially tiled for signed 16-bit 1/128m collision coordinates"})
+                (md/f"{name}.json").write_text(json.dumps(model,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8")
+                models.append({k:model[k] for k in ("model_id","model_name","kind","position_xyz","draw_distance","source")})
+            counts[kind]=len(tiles); p.unlink()
+    else:
+        models=list(manifest["models"])
+        counts={"roads":sum(m.get("kind")=="road" for m in models),"terrain":sum(m.get("kind")=="terrain" for m in models)}
+        if not counts["roads"] or not counts["terrain"]: raise RuntimeError("No shared meshes or tiled road/terrain models found")
+    models.sort(key=lambda m:(0 if m["kind"]=="building" else 1 if m["kind"]=="road" else 2,m["model_name"]))
+    names=[m["model_name"] for m in models]
+    if len(names)!=len(set(names)): raise RuntimeError("Duplicate model names")
+    start=e["max"]+1
+    while start+len(models)<=e["limit"] and any(i in e["used"] for i in range(start,start+len(models))): start+=1
+    if start+len(models)>e["limit"]: raise RuntimeError(f"No contiguous block for {len(models)} models below {e['limit']}")
+    ids=list(range(start,start+len(models)))
+    for m,mid in zip(models,ids):
+        p=md/f"{m['model_name']}.json"; full=json.loads(p.read_text(encoding="utf-8"))
+        full["model_id"]=mid; full.setdefault("source",{})["model_id_allocation"]="first free contiguous range after pinned stock ModelIds.h"
+        p.write_text(json.dumps(full,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8")
+        m.update({k:full[k] for k in ("model_id","model_name","kind","position_xyz","draw_distance","source")})
+    if set(ids)&e["used"] or max(ids)>=e["limit"]: raise RuntimeError("Allocated IDs conflict with stock IDs or engine limit")
+    manifest["models"]=models
+    manifest["totals"]={"buildings":sum(m["kind"]=="building" for m in models),"roads":counts["roads"],"terrain":counts["terrain"],"models":len(models)}
+    manifest["ids"]={"model_id_start":min(ids),"model_id_end":max(ids),"engine_model_limit_exclusive":e["limit"],
+                     "stock_model_id_max":e["max"],"stock_model_ids_checked_against_pinned_header":True,"user_installed_mod_ids_checked":False}
+    manifest["engine_constraints"]={"num_model_infos":e["model_infos"],"num_atomic_model_infos":e["atomic_infos"],
+        "num_damage_atomic_model_infos":e["damage_atomic_infos"],"resource_id_txd":e["txd_start"],"col_file_slots":e["col_slots"],
+        "ipl_file_slots":e["ipl_slots"],"img_archive_slots":e["img_slots"],"custom_colfile_directives_required":1,
+        "custom_colfile_target_slot":0,"custom_ipl_files_required":1,"fits_static_engine_ranges":True,
+        "atomic_store_free_capacity_tested_at_runtime":False}
+    manifest["tiling"]={"tile_size_m":a.tile_size,"road_tiles":counts["roads"],"terrain_tiles":counts["terrain"],
+                        "reason":"COL3 signed 16-bit vertices at 1/128m"}
+    mp.write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    write_ide_ipl(a.source,models)
+    report={"status":"passed_static_source_checks","custom_models":len(models),"allocated_model_id_range":[min(ids),max(ids)],
+        "model_id_limit_exclusive":e["limit"],"stock_model_id_max":e["max"],"conflicts_with_pinned_ModelIds_h":0,
+        "custom_colfile_directives_required":1,"colfile_target_slot":0,"col_file_slots_capacity":e["col_slots"],
+        "custom_ipl_files_required":1,"ipl_file_slots_capacity":e["ipl_slots"],"img_archive_slots_capacity":e["img_slots"],
+        "additional_img_archives_required":1,"atomic_model_store_capacity":e["atomic_infos"],"damage_atomic_model_store_capacity":e["damage_atomic_infos"],
+        "atomic_model_store_free_capacity_verified":False,"user_installed_game_mod_ids_verified":False,"android_runtime_load_tested":False,
+        "pinned_engine_root":str(a.engine_root)}
+    (a.source/"engine_compatibility_report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    print(json.dumps({"buildings":manifest["totals"]["buildings"],"road_tiles":counts["roads"],"terrain_tiles":counts["terrain"],
+        "models":len(models),"allocated_ids":[min(ids),max(ids)],"engine_model_limit_exclusive":e["limit"]},ensure_ascii=False))
 
-    old_names = [("snyroad", "snyr", 60300, "roads"), ("snyterr", "snyt", 60400, "terrain")]
-    all_models = [m for m in manifest["models"] if m["model_name"] not in {x[0] for x in old_names}]
-    counts = {"roads": 0, "terrain": 0}
-    for old_name, prefix, id_base, kind_key in old_names:
-        old_path = model_dir / f"{old_name}.json"
-        if not old_path.exists():
-            raise RuntimeError(f"Missing shared model source: {old_path}")
-        model = json.loads(old_path.read_text(encoding="utf-8"))
-        tiles = split_payload(model["visual"], tile_size_m=args.tile_size)
-        if not tiles or len(tiles) >= 100:
-            raise RuntimeError(f"Invalid {kind_key} tile count: {len(tiles)}")
-        for tile_no, (key, offset_x, offset_n, payload) in enumerate(tiles, start=1):
-            name = f"{prefix}{tile_no:04d}"
-            tile_model = dict(model)
-            tile_model["model_id"] = id_base + tile_no - 1
-            tile_model["model_name"] = name
-            tile_model["position_xyz"] = [
-                float(model["position_xyz"][0]) + offset_x,
-                float(model["position_xyz"][1]) + offset_n,
-                float(model["position_xyz"][2]),
-            ]
-            tile_model["visual"] = payload
-            tile_model["collision"] = {"vertices": payload["vertices"], "faces": payload["faces"]}
-            tile_model["source"] = dict(model.get("source", {}))
-            tile_model["source"].update({
-                "tile": f"{key[0]:02d}_{key[1]:02d}",
-                "tile_size_m": args.tile_size,
-                "col3_note": "Spatially tiled to keep compressed coordinates within signed 16-bit range.",
-            })
-            out_path = model_dir / f"{name}.json"
-            out_path.write_text(
-                json.dumps(tile_model, ensure_ascii=False, separators=(",", ":")) + "\n",
-                encoding="utf-8",
-            )
-            all_models.append({
-                k: tile_model[k]
-                for k in ("model_id", "model_name", "kind", "position_xyz", "draw_distance", "source")
-            })
-        counts[kind_key] = len(tiles)
-        old_path.unlink()
-
-    all_models.sort(key=lambda m: int(m["model_id"]))
-    ids = [int(m["model_id"]) for m in all_models]
-    names = [m["model_name"] for m in all_models]
-    if len(ids) != len(set(ids)) or len(names) != len(set(names)):
-        raise RuntimeError("Duplicate IDs or names after tiling")
-    manifest["models"] = all_models
-    manifest["totals"] = {
-        "buildings": sum(m["kind"] == "building" for m in all_models),
-        "roads": counts["roads"],
-        "terrain": counts["terrain"],
-        "models": len(all_models),
-    }
-    manifest.setdefault("ids", {})["road_id"] = 60300
-    manifest["ids"]["terrain_id"] = 60400
-    manifest["tiling"] = {
-        "tile_size_m": args.tile_size,
-        "road_tiles": counts["roads"],
-        "terrain_tiles": counts["terrain"],
-        "reason": "COL3 vertex compression uses signed 16-bit coordinates at 1/128m.",
-    }
-    manifest_path.write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    ide_text, ipl_text = model_lines(all_models)
-    (args.source / "sunaynah.ide").write_text(ide_text, encoding="ascii")
-    (args.source / "sunaynah.ipl").write_text(ipl_text, encoding="ascii")
-    print(json.dumps({
-        "buildings": manifest["totals"]["buildings"],
-        "road_tiles": counts["roads"],
-        "terrain_tiles": counts["terrain"],
-        "models": len(all_models),
-        "unique_ids": len(ids) == len(all_models),
-        "unique_names": len(names) == len(all_models),
-    }, ensure_ascii=False))
-
-
-if __name__ == "__main__":
-    main()
+if __name__=="__main__": main()

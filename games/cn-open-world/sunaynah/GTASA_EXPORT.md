@@ -1,62 +1,83 @@
-# GTA SA RenderWare export - Al-Sunaynah pilot
+# GTA SA Android 2.10 - Al-Sunaynah pilot integration
 
-This guide documents the first conversion path from the Al-Sunaynah mapped-footprint pilot into candidate GTA San Andreas world assets. It does not claim that the assets have already been loaded by the Android game.
+This pipeline exports the mapped Al-Sunaynah pilot as a candidate set of assets for the reconstructed GTA SA Android 2.10 engine. A successful Actions run proves file serialization and static structure only. It does not prove Android runtime loading, visuals, collision or performance.
 
-## Current source coverage
+## Source coverage and current geometry
 
-The workflow re-fetches the configured OSM area and builds the current pilot from source data on every run. The latest verified map extraction contained 217 mapped building footprints and 24 OSM road centre-lines. The 3D builder turns the mapped footprints into separate building models, with shared road and survey-interpolated terrain meshes.
+The workflow re-fetches the configured OpenStreetMap area for every build. The previous verified source extraction contained 217 mapped building footprints and 24 mapped road centre-lines. The generated pilot represents the buildings as separate meshes and subdivides the road and terrain meshes into local tiles for COL3 compressed-coordinate limits. Exact tile counts are reported by each run and may change when map data changes.
 
-Building plan geometry comes from the corresponding OSM polygon. Estimated heights, floor counts and facade details come from the existing 3D pilot and local architectural context, not from individual photogrammetry. Road carriageway and sidewalk widths are inferred. Published survey control elevations have no stated vertical datum and are therefore used only as a relative surface reference.
+Building locations and footprints follow the OSM polygons. The current build has no explicit OSM height or floor-level tag for the 217 buildings; height, floor count and facade features therefore remain estimates based on target-area references, not individual photogrammetry. Road widths are inferred. Survey elevation controls are used as a relative terrain reference because their vertical datum is not stated. This is a small pilot zone, not the complete Al-Sunaynah district.
 
-## Exported model format
+## Pinned engine constraints
 
-The model source pipeline creates one model per mapped building, then spatially tiles the larger shared road and terrain meshes to fit the GTA COL3 compressed vertex range. The latest local test produced:
-- 217 separate building models.
-- 16 road and sidewalk network tiles.
-- 8 terrain tiles.
-- 241 total models with matching definitions in the IDE file and placements in the IPL file.
-- Separate DFF RenderWare model files and COL3 collision records per model.
+The export job checks out the engine submodule and verifies exact commit 3522df1564fa94741cebb7b71bcb704e87d20e52.
 
-The road/terrain tile counts are a test result for the currently extracted area and can change if the OSM geometry or coverage changes. Tiling uses 160m face-centroid buckets, recentres each tile locally and checks that every coordinate remains inside a conservative signed 16-bit / 1/128m COL3 encoding margin.
+The pinned source defines:
+- Model-info IDs below RESOURCE_ID_TXD and NUM_MODEL_INFOS: valid object-model range 0-19999.
+- A fixed regular atomic-model store and a separate damageable-atomic store.
+- A fixed 8-entry IMG file table.
+- Fixed IPL and collision-store slot capacities.
+- The generic collision slot is the route used by the Android LoadLevel code for an added COLFILE directive.
 
-The provisional model IDs for the latest test:
-- Building models: 60000 through 60216.
-- Road tiles: 60300 through 60315.
-- Terrain tiles: 60400 through 60407.
+The model-ID allocator reads the pinned ModelIds.h and reserves all stock IDs it finds, then chooses the first contiguous available block below the engine limit. The generated manifest and engine report record the chosen range and source checks. This only protects against stock IDs represented by the pinned source. Installed mod IDE files are not in the repository and must still be audited.
 
-The source coordinate system is UTM zone 38N (EPSG:32638). Local game axes are X=east, Y=north, Z=up. The local origin is easting 411100 metres and northing 1698070 metres. The vertical reference is relative to the mean published UNOPS/PWP survey control elevation; the source does not state a vertical datum.
+## Asset export pipeline
 
-## DFF and COL export details
+The Actions workflow performs these steps in order:
+1. Extract OSM building footprints and road centre-lines for the configured test area.
+2. Rebuild the approximate GLB scene with separate buildings, roads and survey-interpolated terrain.
+3. Convert each building and shared meshes into model source meshes, then spatially tile roads and terrain.
+4. Read model limits and stock model IDs from the pinned Android engine source and allocate a contiguous free ID block.
+5. Generate IDE model definitions and IPL placements with matching IDs.
+6. Export each model as a RenderWare DFF and COL3 collision record using DragonFF pinned at d17450e7b694044b3c23232f3d5300f9d5e2732a.
+7. Patch each COL3 header model ID to match the corresponding IDE/DFF model ID.
+8. Build an IMG v2 archive (VER2) with DFF entries, then validate directory entries and payload bytes.
+9. Validate model IDs, DFF signatures, COL3 signatures/lengths/IDs, combined COL records and IDE/IPL rows before assembling the package.
 
-The workflow pins the DragonFF exporter at commit d17450e7b694044b3c23232f3d5300f9d5e2732a. It serializes DFF models using DragonFF's GTA San Andreas PC RenderWare 0x36003 profile and collision meshes as COL3. These are candidate GTA SA asset formats; successful serialization does not prove compatibility with the reconstructed Android 2.10 runtime.
+The DFF exporter profile is DragonFF's GTA SA PC RenderWare 0x36003 profile. COL uses COL3. These are candidate GTA SA asset structures; Android runtime compatibility is still unverified. Materials currently use the exported face-colour/material setup. No custom TXD texture atlas is included.
 
-Each building gets a separate DFF/COL pair, while roads and terrain are tiled into separate pairs for local collision coordinates and independent placement. Material assignment currently uses diffuse face colours. There is no bespoke TXD texture atlas or per-building photo-based material set yet.
+## Runtime registration order
 
-DragonFF is GPL-3.0. Its original license and notices remain with the pinned source. OpenStreetMap data is © OpenStreetMap contributors and licensed under ODbL; attribution and ODbL obligations must be preserved for any redistributed derived database.
-
-## Staging package layout
-
-The workflow assembles:
-- models/*.dff - individual model files.
-- models/coll/SUNAYNAH.COL - concatenated COL3 collision records.
-- DATA/MAPS/SUNAYNAH/SUNAYNAH.IDE - model definitions.
+The staging package contains:
+- TEXDB/SUNAYNAH.IMG - the IMG v2 archive with all DFF files.
+- MODELS/COLL/SUNAYNAH.COL - concatenated COL3 records with matching model IDs.
+- DATA/MAPS/SUNAYNAH/SUNAYNAH.IDE - object model definitions.
 - DATA/MAPS/SUNAYNAH/SUNAYNAH.IPL - object placements.
-- DATA/MAPS/SUNAYNAH/GTA.DAT.FRAGMENT.TXT - proposed registration entries.
+- GTA.DAT.FRAGMENT.TXT - proposed lines to merge into the installed game's existing data/gta.dat.
 
-The DFF files are loose staging outputs. Stock GTA SA does not automatically load arbitrary loose DFF files from this directory; the models still need to be inserted into the relevant IMG archive or supplied by a compatible model loader. The IDE/IPL and COLFILE lines must be reviewed and manually registered in the installed game's data/gta.dat after taking a backup.
+Preserve this declaration order in gta.dat:
+1. IMG MODELS\SUNAYNAH.IMG - the engine rewrites the MODELS path to TEXDB internally and registers the IMG archive.
+2. IDE DATA\MAPS\SUNAYNAH\SUNAYNAH.IDE - creates model-info entries and maps their DFF stream names.
+3. COLFILE 0 MODELS\COLL\SUNAYNAH.COL - loads collision into the generic collision slot after model-info entries exist.
+4. IPL DATA\MAPS\SUNAYNAH\SUNAYNAH.IPL - creates world placements after models and collision are registered.
 
-## Mandatory checks before any installation
+This is a staging fragment only. The workflow does not patch the original gta.dat, install files into a phone or emulator, or modify the user's game.
 
-1. Run tools/sunaynah/check_gtasa_stock_ids.py against the exact installed game's data directory. The CI workflow cannot perform this check because the user's original game data is not stored in this repository.
-2. Resolve every reported model-ID conflict before installation. Never assume the provisional range is unused by a modded game.
-3. Confirm the required Android 2.10 streaming path and model format with the reconstructed engine source and a backed-up, user-owned copy of the game.
-4. Verify rendering, collision, draw distance, model streaming and device performance on an Android ARM64 device.
+## Exact-game audit required before installation
 
-## What this workflow does not do
+Run tools/sunaynah/check_gtasa_install.py against the extracted DATA tree from the user's own GTA SA Android 2.10 OBB, together with the same pinned engine checkout, the generated IDE and the generated model manifest. The audit checks:
+- ID conflicts with all IDE model entries found in that extracted game tree, including installed mod IDE files.
+- The regular atomic-model store count plus internal engine reservations and the 241 additional regular objs models.
+- The separate damageable atomic-model store capacity.
+- The fixed IMG table occupancy calculated from the engine's two built-in images and IMG directives in default.dat/gta.dat.
+- Existing IPL declarations plus the generic IPL slot.
 
-- It does not modify or replace the user's installed game.
-- It does not build or sign an APK.
-- It does not package proprietary Rockstar game assets.
-- It does not modify main.
-- It does not claim that the PC DFF profile is Android-runtime validated.
-- It does not create exact building facades: individual facade photos, measured heights and roof surveys are not available for the 217 mapped buildings.
+If the audit reports blocked, do not register this pack. An available IMG slot is mandatory; the current workflow does not expand the engine's fixed eight-slot table or merge this archive into a stock IMG. The collision directive uses the generic slot and must not be treated as a new collision slot per model.
+
+This audit is a static file check. It does not launch Android or verify streaming, model visibility, collision behaviour, frame time, memory use or vehicle driving. Those checks require the exact user-owned APK/OBB and a backed-up test installation.
+
+## Legal and distribution notes
+
+The repository contains reconstructed engine source and newly generated geometry; it does not contain or redistribute Rockstar APK, OBB, textures, models, sounds or other proprietary game assets. Use only a copy of the game the user is entitled to use.
+
+OpenStreetMap data is © OpenStreetMap contributors and licensed under ODbL. DragonFF is GPL-3.0; preserve its license notices when redistributing the exporter or derivative source.
+
+## Explicitly not completed
+
+- No complete district-wide OSM capture.
+- No exact per-building photo-based facade reconstruction or measured roof heights.
+- No custom TXD texture atlas.
+- No user OBB/installed-mod ID audit until the user provides/extracts the exact game DATA.
+- No confirmed spare IMG/IPL/atomic capacity in the user's installed game.
+- No Android runtime load test.
+- No APK build or signing.

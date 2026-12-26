@@ -26,12 +26,23 @@ jobs:
     env:
       BLENDER_VERSION: "4.3.2"
       DRAGONFF_COMMIT: "d17450e7b694044b3c23232f3d5300f9d5e2732a"
+      GTASA_ENGINE_COMMIT: "3522df1564fa94741cebb7b71bcb704e87d20e52"
     steps:
       - name: Checkout the mapping branch
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
+          submodules: recursive
           persist-credentials: false
+
+      - name: Verify pinned reconstructed GTA SA Android engine
+        run: |
+          set -euo pipefail
+          engine="third_party/gtasa-android-matching"
+          test -f "$engine/src/Code/ModelInfo/ModelInfo.h"
+          actual="$(git -C "$engine" rev-parse HEAD)"
+          test "$actual" = "$GTASA_ENGINE_COMMIT"
+          echo "GTA SA engine source pinned at $actual"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -92,6 +103,7 @@ jobs:
         run: |
           python tools/sunaynah/split_gtasa_col3_tiles.py \
             --source build/sunaynah/gtasa-source \
+            --engine-root third_party/gtasa-android-matching \
             --tile-size 160
 
       - name: Export RenderWare DFF and COL3 through Blender and DragonFF
@@ -103,28 +115,38 @@ jobs:
             --out build/sunaynah/gtasa-export \
             --dragonff "$RUNNER_TEMP/DragonFF"
 
-      - name: Validate model counts, IDE/IPL rows and COL3 records
+      - name: Build GTA SA IMG v2 archive from exported DFF models
+        run: |
+          python tools/sunaynah/build_gtasa_img.py \
+            --dff-dir build/sunaynah/gtasa-export/models \
+            --source build/sunaynah/gtasa-source \
+            --out build/sunaynah/package-input/TEXDB/SUNAYNAH.IMG
+
+      - name: Validate model IDs, IDE/IPL, COL3 records and IMG payloads
         run: |
           python tools/sunaynah/validate_gtasa_pack.py \
             --source build/sunaynah/gtasa-source \
-            --export build/sunaynah/gtasa-export
+            --export build/sunaynah/gtasa-export \
+            --img build/sunaynah/package-input/TEXDB/SUNAYNAH.IMG
 
       - name: Assemble the staging package
         run: |
           python tools/sunaynah/assemble_gtasa_package.py \
             --source build/sunaynah/gtasa-source \
             --export build/sunaynah/gtasa-export \
+            --img build/sunaynah/package-input/TEXDB/SUNAYNAH.IMG \
             --out build/sunaynah/package \
-            --zip build/sunaynah/sunaynah_gtasa_renderware.zip
+            --zip build/sunaynah/sunaynah-gtasa-android-staging.zip
 
       - name: Upload RenderWare models, metadata and package
         uses: actions/upload-artifact@v4
         with:
-          name: sunaynah-gtasa-renderware-${{ github.run_number }}
+          name: sunaynah-gtasa-android-${{ github.run_number }}
           path: |
             build/sunaynah/gtasa-source/
             build/sunaynah/gtasa-export/
+            build/sunaynah/package-input/
             build/sunaynah/package/
-            build/sunaynah/sunaynah_gtasa_renderware.zip
+            build/sunaynah/sunaynah-gtasa-android-staging.zip
           if-no-files-found: error
           retention-days: 14
