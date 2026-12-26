@@ -94,6 +94,7 @@ def main():
         if not geom.is_empty:
             overture.append((feature,geom,feature.get("properties",{}) or {}))
     parents={}
+    used_overture_ids=set()
     for part in load(args.parts):
         parent=str((part.get("properties",{}) or {}).get("building_id",""))
         if parent:
@@ -109,6 +110,8 @@ def main():
             continue
         best=None
         for feature,geom,props in overture:
+            if str(feature.get("id","")) in used_overture_ids:
+                continue
             if not footprint.buffer(6).intersects(geom) or geom.area<=0:
                 continue
             ratio=geom.area/footprint.area
@@ -133,6 +136,7 @@ def main():
             continue
         _,feature,props,iou,delta,ratio=best
         feature_id=str(feature.get("id",""))
+        used_overture_ids.add(feature_id)
         building["overture_match"]={"id":feature_id,"iou":round(iou,4),"centroid_distance_m":round(delta,2),"area_ratio":round(ratio,3),"sources":source_names(props)}
         report["matched_buildings"]+=1
         source=str(building.get("height_source",""))
@@ -168,7 +172,8 @@ def main():
             coverage=unary_union(part_shapes).intersection(footprint).area/footprint.area
             building["parts"]=part_records
             building["parts_coverage"]=round(coverage,4)
-            building["parts_complete"]=len(part_records)>=2 and coverage>=0.65
+            has_vertical_data=all(record["height"]>0 or record["num_floors"]>0 for record in part_records)
+            building["parts_complete"]=len(part_records)>=2 and coverage>=0.65 and has_vertical_data
             report["parts_attached"]+=len(part_records)
             report["parts_complete"]+=int(building["parts_complete"])
         else:
