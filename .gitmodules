@@ -1,0 +1,3 @@
+[submodule "third_party/gtasa-android-matching"]
+	path = third_party/gtasa-android-matching
+	url = https://github.com/Almamu/gtasa-android-matching.git
