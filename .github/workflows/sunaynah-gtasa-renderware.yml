@@ -129,6 +129,11 @@ jobs:
             --export build/sunaynah/gtasa-export \
             --img build/sunaynah/package-input/TEXDB/SUNAYNAH.IMG
 
+      - name: Syntax-check the exact-game install auditor
+        run: |
+          python -m py_compile tools/sunaynah/check_gtasa_install.py
+          python tools/sunaynah/check_gtasa_install.py --help >/dev/null
+
       - name: Assemble the staging package
         run: |
           python tools/sunaynah/assemble_gtasa_package.py \

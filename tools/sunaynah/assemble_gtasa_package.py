@@ -26,7 +26,7 @@ def main():
     models_out=a.out/"MODELS"; coll_out=models_out/"COLL"
     data_out=a.out/"DATA"/"MAPS"/"SUNAYNAH"; texdb_out=a.out/"TEXDB"; loose=models_out/"DFF_REFERENCE"
     for d in (coll_out,data_out,texdb_out,loose): d.mkdir(parents=True,exist_ok=True)
-    # The Android engine rewrites IMG MODELS\\... to TEXDB\\... while loading gta.dat.
+    # The Android engine rewrites IMG MODELS\... to TEXDB\... while loading gta.dat.
     shutil.copy2(a.img,texdb_out/"SUNAYNAH.IMG")
     for name in names: shutil.copy2(dff_dir/(name+".dff"),loose/(name+".dff"))
     combined=bytearray()
@@ -49,11 +49,11 @@ def main():
     fragment=(
       "# Merge these directives into the original data/gta.dat only after checking exact game data.\n"
       "# Keep order: IMG before IDE, IDE before COLFILE, and IPL last.\n"
-      "# The Android engine maps IMG MODELS\\\\... to TEXDB\\\\... internally.\n"
-      "IMG MODELS\\\\SUNAYNAH.IMG\n"
-      "IDE DATA\\\\MAPS\\\\SUNAYNAH\\\\SUNAYNAH.IDE\n"
-      "COLFILE 0 MODELS\\\\COLL\\\\SUNAYNAH.COL\n"
-      "IPL DATA\\\\MAPS\\\\SUNAYNAH\\\\SUNAYNAH.IPL\n"
+      "# The Android engine maps IMG MODELS\\... to TEXDB\\... internally.\n"
+      "IMG MODELS\\SUNAYNAH.IMG\n"
+      "IDE DATA\\MAPS\\SUNAYNAH\\SUNAYNAH.IDE\n"
+      "COLFILE 0 MODELS\\COLL\\SUNAYNAH.COL\n"
+      "IPL DATA\\MAPS\\SUNAYNAH\\SUNAYNAH.IPL\n"
     )
     (a.out/"GTA.DAT.FRAGMENT.TXT").write_text(fragment,encoding="ascii")
     readme="""# Al-Sunaynah GTA SA Android 2.10 map staging pack
@@ -83,7 +83,7 @@ Run tools/sunaynah/check_gtasa_install.py on the extracted DATA folder from the 
 6. Merge directives from GTA.DAT.FRAGMENT.TXT into the original data/gta.dat, maintaining order. IMG must be available before IDE resolves model streaming images; IDE definitions must exist before COLFILE records attach collision; IPL is last so placements resolve.
 7. Test only on the duplicate game copy. Verify startup, rendering, collisions, streaming, performance and driving before replacing any normal game installation.
 
-The IMG declaration is registered as MODELS\\SUNAYNAH.IMG because this engine maps it internally to TEXDB\\SUNAYNAH.IMG. No automatic patching of gta.dat or installed OBB is done.
+The IMG declaration is registered as MODELS\SUNAYNAH.IMG because this engine maps it internally to TEXDB\SUNAYNAH.IMG. No automatic patching of gta.dat or installed OBB is done.
 
 ## Geometry accuracy
 This pilot contains 217 OSM-mapped building footprints and 24 OSM road centre-lines, represented as individual building models and tiled shared road/terrain meshes. It covers the test zone, not all Al-Sunaynah. Building positions and footprints are mapped; heights, floor counts and façade details are estimates, not exact per-building photo reconstructions. Road widths are inferred. Survey elevation datum is unspecified.
