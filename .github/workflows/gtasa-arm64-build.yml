@@ -1,0 +1,42 @@
+name: GTA SA Android 2.10 - ARM64 native source check
+
+on:
+  push:
+    branches:
+      - feature/gtasa-native-engine-20261226
+    paths:
+      - ".gitmodules"
+      - "third_party/**"
+      - "games/cn-open-world/ENGINE_SOURCE.md"
+      - ".github/workflows/gtasa-arm64-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gtasa-native-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NIX_BUILD_SHELL: bash
+
+jobs:
+  build-arm64:
+    name: Build reconstructed libGTASA.so (ARM64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository and pinned upstream submodule
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v30
+
+      - name: Build and compare ARM64 native library
+        working-directory: third_party/gtasa-android-matching
+        run: nix-shell nix/ci-shell.nix --run 'make -j"$(nproc)" ARCH=arm64'
