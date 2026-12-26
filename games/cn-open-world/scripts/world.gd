@@ -49,6 +49,20 @@ func _load_map_features() -> void:
 			" POIs=", _map_features.get("pois", []).size(),
 			" | ", _map_features.get("attribution", "OpenStreetMap")
 		)
+		var evidence: Dictionary = _map_features.get("overture_enrichment", {})
+		if not evidence.is_empty():
+			print(
+				"Building evidence: matches=", evidence.get("matched_buildings", 0),
+				" measured heights=", evidence.get("height_enriched", 0),
+				" mapped parts=", evidence.get("parts_attached", 0),
+				" complete part groups=", evidence.get("parts_complete", 0)
+			)
+		var visual_coverage: Dictionary = _map_features.get("visual_coverage", {})
+		if not visual_coverage.is_empty():
+			print(
+				"Street imagery coverage: frames=", visual_coverage.get("photo_count", 0),
+				" buildings with candidate frames=", visual_coverage.get("buildings_with_candidate_frames", 0)
+			)
 
 func _create_environment() -> void:
 	var world_environment := WorldEnvironment.new()
