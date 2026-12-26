@@ -59,7 +59,7 @@ def main():
       "IPL DATA\\\\MAPS\\\\SUNAYNAH\\\\SUNAYNAH.IPL\\n"
     )
     (a.out/"GTA.DAT.FRAGMENT.TXT").write_text(fragment,encoding="ascii")
-    readme="""# Al-Sunaynah GTA SA Android 2.10 map staging pack
+    readme=f"""# Al-Sunaynah GTA SA Android 2.10 map staging pack
 
 This is a map-asset staging package, not an APK and not yet proven in the running game.
 
@@ -71,7 +71,7 @@ This is a map-asset staging package, not an APK and not yet proven in the runnin
 - GTA.DAT.FRAGMENT.TXT: proposed registration lines; the original weapon collision directive is preserved.
 
 ## Why the model count is smaller
-The exact user-supplied GTA SA Android 2.10 OBB audit reports 13,983 stock regular OBJ model definitions, an internal engine reserve of 8, and a regular atomic-model store capacity of 14,000. That leaves **9** additional regular atomic model definitions. This build consolidates 217 mapped building meshes, 16 road tiles and 8 terrain tiles into **${len(names)}** spatial streaming chunks. The chunking pass preserves the original source triangles, faces and per-face material assignments; it changes streaming granularity, not the mapped building footprints. See MODEL_MANIFEST.JSON and ENGINE_COMPATIBILITY_REPORT.JSON.
+The exact user-supplied GTA SA Android 2.10 OBB audit reports 13,983 stock regular OBJ model definitions, an internal engine reserve of 8, and a regular atomic-model store capacity of 14,000. That leaves **{manifest.get("atomic_store_audit",{}).get("available_regular_model_slots", "the audited available")}** additional regular atomic model definitions. This build consolidates 217 mapped building meshes, 16 road tiles and 8 terrain tiles into **{len(names)}** spatial streaming chunks. The chunking pass preserves the original source triangles, faces and per-face material assignments; it changes streaming granularity, not the mapped building footprints. See MODEL_MANIFEST.JSON and ENGINE_COMPATIBILITY_REPORT.JSON.
 
 Each chunk is constrained to at most 60,000 visual/collision vertices and faces, and its COL3 signed-coordinate half-span is kept below 245 metres. Android runtime behavior still needs testing.
 
