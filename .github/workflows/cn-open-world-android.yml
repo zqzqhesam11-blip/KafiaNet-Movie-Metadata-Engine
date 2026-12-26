@@ -219,6 +219,8 @@ jobs:
             games/cn-open-world/data/overture_sources.json
             games/cn-open-world/data/overture_enrichment_report.json
             games/cn-open-world/data/visual_coverage.json
+            games/cn-open-world/data/visual_sources_registry.json
+            games/cn-open-world/data/visual_source_audit.json
             games/cn-open-world/data/overture_building.geojson
             games/cn-open-world/data/overture_building_part.geojson
             games/cn-open-world/data/overture_segment.geojson
