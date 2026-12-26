@@ -6,10 +6,12 @@
     "no_unlocated_building_assignment": true,
     "no_photo_repackaging_without_rights_review": true,
     "building_assignment_requires": [
-      "verified camera capture GPS for the individual frame",
-      "verified camera heading and horizontal field of view",
+      "either verified per-frame capture GPS OR an accepted visual-landmark camera resection using at least four distinct mapped anchors",
+      "verified camera heading and horizontal field of view; visual resection must have RMS angular error <= 2.5 degrees and maximum error <= 5 degrees",
+      "a visible and unambiguous match to the mapped building footprint",
       "photo-specific reuse and attribution review before any image is distributed or baked into a texture"
-    ]
+    ],
+    "gps_independent_pose_method": "visual_landmark_triangulation; manually match visible landmark pixels to OSM local-map points, solve camera east/north/heading, and reject weak or collinear solutions"
   },
   "sources": [
     {

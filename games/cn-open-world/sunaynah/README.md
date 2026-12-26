@@ -93,3 +93,34 @@ Download the exact CI artifact: sunaynah-3d-pilot-3.zip at https://github.com/zq
 - The 20 m primary-road width, 4.5 m residential-road width and sidewalk widths are estimates because no road-width tags were supplied by OSM.
 
 These models are intentionally labelled approximate. Windows and doors are visual overlay geometry rather than individually photo-measured openings. The scene is not the entire Al-Sunaynah neighborhood, and it has not yet been converted to GTA RenderWare DFF / IDE / IPL or loaded into the reconstructed native GTA SA engine. The current CI output is a 3D asset prototype, not an installable APK.
+
+
+## GPS-independent placement from the user's own photographs
+
+A camera GPS tag is not mandatory. A private image may be spatially registered by manual visual correspondence against the mapped OSM geometry:
+
+1. Choose at least four distinct, unmistakable landmarks visible in one frame (for example, a building corner, a unique shopfront corner, or a road junction).
+2. Record each landmark's horizontal pixel coordinate in the image and its local east/north coordinate on the OSM map. A building centroid can be used only as a coarse anchor; a mapped corner or surveyed point is preferable.
+3. Run tools/solve_visual_camera_pose.py. The solver searches the map area for camera east/north/heading and reports per-anchor angular residuals.
+4. Only fit_status=accepted is eligible for building-view matching. Acceptance requires at least four distinct anchors, a spread across the frame and map, RMS angular error no greater than 2.5 degrees, and maximum error no greater than 5 degrees. Three-anchor solutions remain provisional and are not used to assign buildings.
+5. Transfer the accepted pose fields and pose_evidence into a private frame registry record, then run tools/audit_local_visual_sources.py against the OSM map. Its existing distance/FOV gate links only mapped buildings that could actually fall inside that camera view.
+
+Example observation structure (replace every placeholder with measurements; the values below are intentionally null and are not a runnable calibration):
+
+    {
+      "camera": {
+        "frame_id": "private-frame-001",
+        "image_width": 3840,
+        "image_height": 2160,
+        "horizontal_fov_degrees": 80.0,
+        "search_radius_m": 325
+      },
+      "anchors": [
+        {"id": "left-corner", "osm_ref": "way/OSM_ID_A", "map_point": {"x": null, "y": null}, "pixel_x": null},
+        {"id": "shop-corner", "osm_ref": "way/OSM_ID_B", "map_point": {"x": null, "y": null}, "pixel_x": null},
+        {"id": "junction", "osm_ref": "node/OSM_ID_C", "map_point": {"x": null, "y": null}, "pixel_x": null},
+        {"id": "right-corner", "osm_ref": "way/OSM_ID_D", "map_point": {"x": null, "y": null}, "pixel_x": null}
+      ]
+    }
+
+The derived latitude/longitude is a local-map resection result, not GPS metadata. A weak fit is rejected rather than forced onto the nearest building. Keep original images private; this repository stores the solver and evidence rules, not the user's photos, faces, or private file paths. Camera placement is only the first stage: exact facade dimensions and textures still require image measurement and source-rights review.

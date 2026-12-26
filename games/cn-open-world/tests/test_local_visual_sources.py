@@ -183,5 +183,92 @@ class LocalVisualSourceAuditTests(unittest.TestCase):
         self.assertEqual(report["summary"]["verified_camera_frames"], 0)
 
 
+
+    def test_visual_landmark_pose_is_eligible_without_exif_gps(self):
+        registry = {
+            "schema_version": 1,
+            "project": "test",
+            "sources": [
+                {
+                    "id": "private-user-photo-set",
+                    "title": "Private local street photographs",
+                    "source_url": "https://example.org/private-reference",
+                    "photo_count": 1,
+                    "building_assignment_allowed": True,
+                    "rights_status": "private source; do not redistribute",
+                    "frames": [
+                        {
+                            "id": "frame-resected-01",
+                            "latitude": CENTER["latitude"],
+                            "longitude": CENTER["longitude"],
+                            "heading_degrees": 0.0,
+                            "horizontal_fov_degrees": 80.0,
+                            "camera_pose_verified": True,
+                            "heading_verified": True,
+                            "pose_method": "visual_landmark_triangulation",
+                            "pose_evidence": {
+                                "method": "visual_landmark_triangulation",
+                                "fit_status": "accepted",
+                                "gps_metadata_used": False,
+                                "anchor_count": 4,
+                                "anchor_refs": [
+                                    "way/one", "way/two", "way/three", "way/four"
+                                ],
+                                "rms_angular_error_degrees": 1.1,
+                                "max_angular_error_degrees": 2.4
+                            },
+                            "max_distance_m": 55.0
+                        }
+                    ]
+                }
+            ]
+        }
+        report = audit(self.map_data, registry)
+        self.assertEqual(report["summary"]["verified_camera_frames"], 1)
+        self.assertEqual(report["summary"]["visually_triangulated_frames"], 1)
+        self.assertGreater(report["summary"]["building_frame_links"], 0)
+
+    def test_rejects_visual_pose_with_poor_reprojection_error(self):
+        registry = {
+            "schema_version": 1,
+            "project": "test",
+            "sources": [
+                {
+                    "id": "bad-visual-fit",
+                    "title": "Rejected visual fit",
+                    "source_url": "https://example.org/private-reference",
+                    "photo_count": 1,
+                    "building_assignment_allowed": True,
+                    "frames": [
+                        {
+                            "id": "frame-bad-fit",
+                            "latitude": CENTER["latitude"],
+                            "longitude": CENTER["longitude"],
+                            "heading_degrees": 0.0,
+                            "horizontal_fov_degrees": 80.0,
+                            "camera_pose_verified": True,
+                            "heading_verified": True,
+                            "pose_method": "visual_landmark_triangulation",
+                            "pose_evidence": {
+                                "method": "visual_landmark_triangulation",
+                                "fit_status": "accepted",
+                                "gps_metadata_used": False,
+                                "anchor_count": 4,
+                                "anchor_refs": [
+                                    "way/one", "way/two", "way/three", "way/four"
+                                ],
+                                "rms_angular_error_degrees": 8.0,
+                                "max_angular_error_degrees": 11.0
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        report = audit(self.map_data, registry)
+        self.assertEqual(report["summary"]["verified_camera_frames"], 0)
+        self.assertEqual(report["summary"]["building_frame_links"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

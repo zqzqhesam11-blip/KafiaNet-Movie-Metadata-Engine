@@ -102,6 +102,7 @@ def audit(map_data: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
 
     matches: dict[str, list[dict[str, Any]]] = {}
     verified_frame_count = 0
+    visually_triangulated_frame_count = 0
     source_summaries: list[dict[str, Any]] = []
     sources_with_anchors = 0
     context_only_sources = 0
@@ -147,11 +148,33 @@ def audit(map_data: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
         for frame in frames:
             if not isinstance(frame, dict):
                 continue
+            pose_method = str(frame.get("pose_method", "gps_or_manually_verified"))
+            pose_evidence = frame.get("pose_evidence", {})
+            visual_pose_valid = True
+            if pose_method == "visual_landmark_triangulation":
+                try:
+                    anchor_count = int(pose_evidence.get("anchor_count", 0))
+                    rms_error = float(pose_evidence.get("rms_angular_error_degrees", float("inf")))
+                    max_error = float(pose_evidence.get("max_angular_error_degrees", float("inf")))
+                    anchor_refs = pose_evidence.get("anchor_refs", [])
+                    visual_pose_valid = (
+                        pose_evidence.get("method") == "visual_landmark_triangulation"
+                        and pose_evidence.get("fit_status") == "accepted"
+                        and pose_evidence.get("gps_metadata_used") is False
+                        and anchor_count >= 4
+                        and isinstance(anchor_refs, list)
+                        and len(set(str(value) for value in anchor_refs)) >= 4
+                        and math.isfinite(rms_error) and rms_error <= 2.5
+                        and math.isfinite(max_error) and max_error <= 5.0
+                    )
+                except (AttributeError, TypeError, ValueError):
+                    visual_pose_valid = False
             pose_verified = (
                 source.get("building_assignment_allowed") is True
                 and frame.get("camera_pose_verified") is True
                 and frame.get("heading_verified") is True
                 and _valid_coordinate(frame.get("latitude"), frame.get("longitude"))
+                and visual_pose_valid
             )
             if not pose_verified:
                 continue
@@ -164,6 +187,8 @@ def audit(map_data: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
                 continue
             eligible_frame_count += 1
             verified_frame_count += 1
+            if frame.get("pose_method") == "visual_landmark_triangulation":
+                visually_triangulated_frame_count += 1
             max_distance = float(frame.get("max_distance_m", 55.0))
             frame_id = str(frame.get("id", "frame"))
             for building in buildings:
@@ -272,6 +297,7 @@ def audit(map_data: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
             "sources_with_place_or_project_anchors": sources_with_anchors,
             "context_only_sources": context_only_sources,
             "verified_camera_frames": verified_frame_count,
+            "visually_triangulated_frames": visually_triangulated_frame_count,
             "buildings_with_visual_frame_candidates": len(matches),
             "building_frame_links": sum(len(items) for items in matches.values()),
             "buildings_in_map": len(buildings)
