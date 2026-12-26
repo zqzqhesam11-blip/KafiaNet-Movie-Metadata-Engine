@@ -6,7 +6,7 @@
 
 - **Godot 4.8** هو محرك المشروع القابل للبناء ضمن بيئة التطوير الحالية.
 - محرر الكمبيوتر يستخدم **Forward+**، بينما APK أندرويد يستخدم **Mobile / Vulkan**، مع MSAA ‏2x وضغط خامات ETC2/ASTC.
-- حزمة Android تستهدف ARM64 فقط، ومعرّفها \`com.kafianet.cnopenworld\`.
+- حزمة Android تستهدف ARM64 فقط، ومعرّفها `com.kafianet.cnopenworld`.
 - هذا اختيار عملي لجودة عالية على الهاتف، وليس ادعاءً أن Godot هو أقوى محرك في السوق. محركات مثل Unreal Engine تتطلب محطة بناء أقوى بكثير من جهاز التطوير الحالي.
 
 ## العالم الحالي
@@ -40,16 +40,16 @@
 2. جلب شبكة الطرق ومضلعات المباني الحقيقية وتثبيتها داخل نسخة البناء.
 3. استيراد مشروع Godot وتشغيل اختبار المشهد دون واجهة.
 4. تصدير APK Android ARM64، وفحص الحزمة والتوقيع وحساب SHA-256.
-5. نشر APK وبيانات الخريطة في Artifact باسم \`CN-Open-World-Android-debug-<run>\`.
+5. نشر APK وبيانات الخريطة في Artifact باسم `CN-Open-World-Android-debug-<run>`.
 
 ملف APK الناتج نسخة Debug للاختبار، وليس إصدار متجر نهائيًا. يجب قياس الأداء على هاتف فعلي قبل اعتماد إعدادات الرسوم العالية.
 
 ## الاختبارات المحلية
 
-\`\`\`bash
+```bash
 python -m unittest discover -s games/cn-open-world/tests -v
 python games/cn-open-world/tools/fetch_osm_map.py --output games/cn-open-world/data/map_features.json --require-real-data
-\`\`\`
+```
 
 ## ترخيص بيانات الخريطة
 
@@ -67,15 +67,15 @@ https://www.openstreetmap.org/copyright
 
 ## Public local imagery and video evidence registry
 
-The researched public-reference inventory is maintained at \`data/visual_sources_registry.json\`. It records the World Bank/UNOPS/PWP sanitation-project photographs for the branch street from 60th Street toward Al-Fateh Mosque, the 2012 Yemen Times Al-Sonaina photo essay, market and Street 12 photographs, and local video/property/project leads.
+The researched public-reference inventory is maintained at `data/visual_sources_registry.json`. It records the World Bank/UNOPS/PWP sanitation-project photographs for the branch street from 60th Street toward Al-Fateh Mosque, the 2012 Yemen Times Al-Sonaina photo essay, market and Street 12 photographs, and local video/property/project leads.
 
-The build runs \`tools/audit_local_visual_sources.py\` and publishes \`data/visual_source_audit.json\` as an artifact. A neighborhood name, article caption, property-listing claim, market point or project coordinate is **not** treated as the camera position of a photograph. A frame can be linked to an individual OSM building only when its individual camera GPS, heading and horizontal field of view are verified. The current registry contains contextual references and place/project anchors, not per-frame camera poses, so it does not assert any individual building facade match.
+The build runs `tools/audit_local_visual_sources.py` and publishes `data/visual_source_audit.json` as an artifact. A neighborhood name, article caption, property-listing claim, market point or project coordinate is **not** treated as the camera position of a photograph. A frame can be linked to an individual OSM building only when its individual camera GPS, heading and horizontal field of view are verified. The current registry contains contextual references and place/project anchors, not per-frame camera poses, so it does not assert any individual building facade match.
 
 Source URLs are research references only. Images and video frames are not copied into the repository or APK by this workflow. Obtain and record photo-specific reuse permission and attribution before baking images into textures or distributing them.
 
 ## Itemized visual observations — first evidence pass
 
-The build now validates \`data/sunaynah_visual_observations.json\` as a separate, item-by-item evidence index. The initial index contains **16 contextual records**: the UNOPS/PWP aerial site plan and its two street photographs, the eight-photo Yemen Times 2012 essay, and five additional local press/property images. Two public video leads are listed separately as pending frame reviews.
+The build now validates `data/sunaynah_visual_observations.json` as a separate, item-by-item evidence index. The initial index contains **16 contextual records**: the UNOPS/PWP aerial site plan and its two street photographs, the eight-photo Yemen Times 2012 essay, and five additional local press/property images. Two public video leads are listed separately as pending frame reviews.
 
 The aerial plan is the report's page 15 and includes the published survey/control-point schedule; the two UNOPS street photographs appear on page 24. The descriptions record only what is visible and explicitly list what the source does not prove. The audit currently allows **zero individual-building assignments** from this collection because the photographs do not publish verified per-frame camera positions and headings. The videos are not yet frame-extracted.
 
