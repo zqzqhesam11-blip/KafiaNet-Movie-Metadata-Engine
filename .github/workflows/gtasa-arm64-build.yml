@@ -38,16 +38,25 @@ jobs:
       - name: Install Nix
         uses: cachix/install-nix-action@v30
 
+      - name: Stage Android API 24 ARM64 headers in the checkout
+        working-directory: third_party/gtasa-android-matching
+        run: |
+          nix-shell nix/ci-shell.nix --run '
+            set -eu
+            mkdir -p build/arm64/platform-headers
+            cp -aL "$ANDROID_NDK_HOME/platforms/android-24/arch-arm64/usr/include/." build/arm64/platform-headers/
+            test -f build/arm64/platform-headers/asm/types.h
+          '
+
       - name: Apply ARM64 NDK platform-header compatibility patch
         working-directory: third_party/gtasa-android-matching
         run: |
           git apply ../../games/cn-open-world/patches/gtasa-android-matching-arm64-platform-headers.patch
           git diff --check
 
-      - name: Verify Android API 24 ARM64 headers
+      - name: Verify staged ARM64 platform headers
         working-directory: third_party/gtasa-android-matching
-        run: |
-          nix-shell nix/ci-shell.nix --run 'test -f "$ANDROID_NDK_HOME/platforms/android-24/arch-arm64/usr/include/asm/types.h"'
+        run: test -f build/arm64/platform-headers/asm/types.h
 
       - name: Build and compare ARM64 native library
         working-directory: third_party/gtasa-android-matching
