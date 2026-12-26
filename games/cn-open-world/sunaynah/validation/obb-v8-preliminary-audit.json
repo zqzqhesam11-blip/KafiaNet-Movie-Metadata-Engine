@@ -1,42 +1,58 @@
 {
-  "report_type": "user_supplied_gta_sa_obb_data_audit",
-  "generated_utc": "2026-12-26T00:00:00Z",
-  "source": {
-    "obb_filename_version_code": 8,
-    "expected_version_code_for_android_2_10": 210,
-    "version_match": false,
-    "obb_archives": [
+  "report_type": "gta_sa_android_2_10_apk_and_obb_verified_static_audit",
+  "verification_date": "2026-12-26",
+  "source_apk": {
+    "path_on_user_pc": "D:\\games\\جراند ثفت اوتو (Grand Theft Auto)\\Grand Theft Auto San Andreas (2004)\\GTA_ SA_2.10.apk",
+    "file_size_bytes": 1924858917,
+    "sha256": "CEDBBE59F45E98D0D6457FE78A251AB9DC65CDF2B3EE7899D9DBCB31E427B6C1",
+    "package_name": "com.rockstargames.gtasa",
+    "version_name": "2.10",
+    "version_code": 34,
+    "min_sdk": 24,
+    "target_sdk": 30,
+    "native_abis": [
+      "armeabi-v7a"
+    ]
+  },
+  "expansion_files": {
+    "note": "The OBB filenames contain marker 8 while the APK manifest versionCode is 34. This difference is not treated as a payload mismatch because each OBB file was verified byte-for-byte against the corresponding embedded APK ZIP asset.",
+    "archives": [
       {
         "file": "main.8.com.rockstargames.gtasa.obb",
         "size_bytes": 1967561852,
         "sha256": "8D579EE9B2D1C53948B56DF46D9BC3846B9FF8D4E231B984C58DCACA154B797E",
-        "last_modified": "2014-10-26T07:22:04+03:00",
-        "data_files": 131,
-        "data_bytes": 12247936
+        "corresponding_apk_entry": "assets/obb0",
+        "apk_entry_size_bytes": 1967561852,
+        "apk_entry_sha256": "8D579EE9B2D1C53948B56DF46D9BC3846B9FF8D4E231B984C58DCACA154B797E",
+        "byte_for_byte_match": true,
+        "extracted_data_files": 131,
+        "extracted_data_bytes": 12247936
       },
       {
         "file": "patch.8.com.rockstargames.gtasa.obb",
         "size_bytes": 625313014,
         "sha256": "7B61D64CFFC3F2243E1C6EF3FDD3DC3BBAC3C739CEF25C740CF708E0D4A86DC5",
-        "last_modified": "2014-10-26T07:24:34+03:00",
-        "data_files": 42,
-        "data_bytes": 859478
+        "corresponding_apk_entry": "assets/obb1",
+        "apk_entry_size_bytes": 625313014,
+        "apk_entry_sha256": "7B61D64CFFC3F2243E1C6EF3FDD3DC3BBAC3C739CEF25C740CF708E0D4A86DC5",
+        "byte_for_byte_match": true,
+        "extracted_data_files": 42,
+        "extracted_data_bytes": 859478
       }
     ],
-    "extracted_data": {
+    "combined_extracted_data": {
       "files": 173,
-      "total_bytes": 13107414,
-      "local_audit_copy": "D:\\GTA_Mod_Audit\\Sunaynah_OBB8_DATA\\DATA",
-      "committed_to_public_repo": false
+      "bytes": 13107414,
+      "local_path": "D:\\GTA_Mod_Audit\\Sunaynah_OBB8_DATA\\DATA"
     },
-    "search_for_main_210_under_D_games": "no match"
+    "source_payload_verified_against_apk": true
   },
   "engine": {
     "repository": "Almamu/gtasa-android-matching",
     "pinned_commit": "3522df1564fa94741cebb7b71bcb704e87d20e52",
     "model_id_limit_exclusive": 20000,
-    "atomic_model_store_capacity": 14000,
-    "damage_atomic_model_store_capacity": 70,
+    "regular_atomic_store_capacity": 14000,
+    "damage_atomic_store_capacity": 70,
     "internal_atomic_reserve": 8,
     "img_file_slots": 8,
     "ipl_file_slots": 256,
@@ -51,7 +67,7 @@
     "damage_objs_count": 69,
     "img_directives_excluding_gta_int": 3,
     "unique_ipl_directives": 52,
-    "colfile_directives": [
+    "existing_colfile_directives": [
       "0 MODELS\\COLL\\WEAPONS.COL"
     ]
   },
@@ -62,8 +78,11 @@
       18871
     ],
     "stock_model_id_conflicts": [],
-    "model_id_conflict_check": "passed_for_this_v8_data",
-    "atomic_store": {
+    "model_id_conflict_check": "passed",
+    "regular_atomic_store": {
+      "current_regular_objs": 13983,
+      "engine_internal_reserve": 8,
+      "custom_regular_models": 241,
       "estimated_after_install": 14232,
       "capacity": 14000,
       "over_capacity_by": 232,
@@ -73,7 +92,8 @@
       "existing": 69,
       "capacity": 70,
       "custom_damageable_models": 0,
-      "fits": true
+      "fits": true,
+      "remaining": 1
     },
     "img_slots": {
       "estimated_used_after_install": 6,
@@ -86,23 +106,24 @@
       "fits": true
     },
     "collision_integration": {
-      "existing_slot_0_file": "MODELS\\COLL\\WEAPONS.COL",
-      "proposed_slot_0_file": "MODELS\\COLL\\SUNAYNAH.COL",
-      "status": "unresolved_same_generic_slot",
-      "action_required": "merge_or_chain_existing_and_custom_collision_data_before_runtime_test"
+      "current_generic_slot_0": "MODELS\\COLL\\WEAPONS.COL",
+      "proposed_sunaynah_file": "MODELS\\COLL\\SUNAYNAH.COL",
+      "status": "needs_combined_collision_archive_or_equivalent_preserving_both",
+      "must_not_drop_existing_weapons_collision": true
     }
   },
-  "final_status": "blocked",
   "blockers": [
-    "Source OBB filename version code is 8, not the required Android 2.10 code 210.",
-    "The 241 separate custom objs exceed the pinned engine atomic model store by 232 entries.",
-    "The existing WEAPONS.COL and proposed SUNAYNAH.COL both target generic collision slot 0; integration must preserve both."
+    "The current pilot exports 241 separate regular object models, exceeding the verified atomic model store by 232.",
+    "The existing WEAPONS.COL occupies generic collision slot 0; the Sunaynah collision data must be combined or integrated without replacing the existing collision data."
   ],
-  "next_steps": [
-    "Locate the genuine main.210.com.rockstargames.gtasa.obb and patch.210.com.rockstargames.gtasa.obb, then rerun the audit.",
-    "Batch the neighborhood geometry into no more than the available regular atomic model slots; the current v8 audit shows no practical room for 241 distinct objs.",
-    "Resolve generic collision slot 0 without dropping WEAPONS.COL.",
-    "Run an Android runtime load, render, collision, and streaming test."
+  "no_longer_blocked": [
+    "The previous assumption that OBB filename marker 8 must equal Android APK versionCode 210 was incorrect. The APK is versionName 2.10/versionCode 34 and embeds byte-identical copies of both local OBB files."
   ],
-  "android_runtime_tested": false
+  "next_required_work": [
+    "Regroup the 217 building meshes and road/terrain geometry into a maximum of 9 additional regular atomic model definitions, preferably spatially chunked.",
+    "Combine or otherwise preserve WEAPONS.COL while adding SUNAYNAH collision records.",
+    "Rebuild and rerun the exact-data capacity checks, then perform Android runtime rendering, collision and streaming tests."
+  ],
+  "runtime_tested": false,
+  "installation_performed": false
 }
