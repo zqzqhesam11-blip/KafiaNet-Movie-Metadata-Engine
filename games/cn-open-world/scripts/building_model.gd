@@ -281,10 +281,10 @@ func _build_facades(
 				var width := minf(1.48, spacing * 0.60)
 				if is_ground_floor and is_shop:
 					width = minf(spacing * 0.82, 2.55)
-				var arch := _style in ["ornate", "stone", "institutional"] and not is_ground_floor and (_id + floor_index + column) % 3 == 0
-				var balcony := not is_ground_floor and _levels >= 3 and (_id + floor_index * 3 + column) % 4 == 0
-				if _style == "commercial" and floor_index > 0:
-					balcony = (_id + column) % 5 == 0
+				var tags: Dictionary = building_data.get("tags", {})
+				var arch := not is_ground_floor and String(tags.get("window:arch", tags.get("building:window", ""))) == "arched"
+				var balcony_tag := String(tags.get("balcony", tags.get("building:balcony", "")))
+				var balcony := not is_ground_floor and _levels >= 2 and balcony_tag in ["yes", "true", "continuous"]
 				_add_window(trim, glass, metal, accent, center, direction, outward, width, window_height, arch, balcony, is_ground_floor and is_shop)
 
 				if column == 0:
@@ -467,7 +467,9 @@ func _add_rooftop_equipment(roof_material: Material, metal_material: Material) -
 		stair_head.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		add_child(stair_head)
 
-	if area_m2 >= 90.0 and _id % 3 != 1:
+	var roof_tags: Dictionary = building_data.get("tags", {})
+	var has_mapped_tank := String(roof_tags.get("man_made", "")) in ["water_tower", "storage_tank"] or String(roof_tags.get("building:water_tank", "")) == "yes"
+	if has_mapped_tank:
 		var tank := MeshInstance3D.new()
 		var tank_mesh := CylinderMesh.new()
 		tank_mesh.top_radius = 0.58
@@ -502,7 +504,8 @@ func _add_rooftop_equipment(roof_material: Material, metal_material: Material) -
 		tank_cap.material_override = roof_material
 		add_child(tank_cap)
 
-	if area_m2 >= 150.0 and _id % 4 == 0:
+	var has_mapped_solar := String(roof_tags.get("generator:source", "")) == "solar" or String(roof_tags.get("solar:panel", "")) == "yes"
+	if has_mapped_solar:
 		var solar_panel := MeshInstance3D.new()
 		var panel_mesh := BoxMesh.new()
 		panel_mesh.size = Vector3(1.6, 0.08, 0.9)
