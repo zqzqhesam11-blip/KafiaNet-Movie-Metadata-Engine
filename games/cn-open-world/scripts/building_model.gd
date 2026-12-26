@@ -4,8 +4,9 @@ extends StaticBody3D
 @export var building_data: Dictionary = {}
 
 var _id: int = 0
-var _levels: int = 3
-var _height: float = 9.6
+var _levels: int = 1
+var _height: float = 3.0
+var _base_height: float = 0.0
 var _style: String = "stone"
 var _base_color := Color(0.78, 0.72, 0.62)
 var _glass_color := Color(0.035, 0.075, 0.105)
@@ -15,11 +16,12 @@ func _ready() -> void:
 
 func _build() -> void:
 	_id = int(building_data.get("id", 0))
-	_levels = clampi(int(building_data.get("levels", 3)), 1, 9)
-	_height = clampf(float(building_data.get("height", float(_levels) * 3.1)), 3.2, 34.0)
+	_levels = clampi(int(building_data.get("levels", 1)), 1, 25)
+	_height = clampf(float(building_data.get("height", 3.0)), 3.0, 120.0)
+	_base_height = 0.0
 	_style = _choose_style()
 	_base_color = _choose_wall_color()
-	_glass_color = Color(0.045, 0.095, 0.13) if (_id % 4 != 0) else Color(0.10, 0.16, 0.18)
+	_glass_color = Color(0.045, 0.095, 0.13)
 
 	var polygon := PackedVector2Array()
 	var source_polygon: Array = building_data.get("polygon", [])
@@ -54,7 +56,9 @@ func _build() -> void:
 	glass_material.emission = Color(0.008, 0.018, 0.025)
 	var metal_material := _material(Color(0.22, 0.245, 0.25), 0.42)
 	metal_material.metallic = 0.62
-	var roof_material := _material(_base_color.darkened(0.12), 0.98)
+	var recorded_roof_color := String(building_data.get("overture_roof_color", ""))
+	var roof_tint := Color.from_string(recorded_roof_color, _base_color.darkened(0.12)) if not recorded_roof_color.is_empty() else _base_color.darkened(0.12)
+	var roof_material := _material(roof_tint, 0.98)
 	var accent_material := _material(_choose_accent_color(), 0.58)
 	accent_material.metallic = 0.12
 
@@ -68,12 +72,20 @@ func _build() -> void:
 	metal_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var accent_tool := SurfaceTool.new()
 	accent_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var roof_tool := SurfaceTool.new()
+	roof_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var collision_faces := PackedVector3Array()
 
-	_build_shell(polygon, roof_indices, wall_tool, collision_faces)
-	_build_facades(polygon, trim_tool, glass_tool, metal_tool, accent_tool)
-	_build_roof_parapet(polygon, trim_tool, collision_faces)
-	_add_mesh_surface(wall_tool, wall_material, "Stone and Concrete Shell")
+	var source_parts: Array = building_data.get("parts", [])
+	var use_measured_parts := bool(building_data.get("parts_complete", false)) and source_parts.size() >= 2
+	if use_measured_parts:
+		_build_overture_parts(source_parts, wall_tool, roof_tool, trim_tool, glass_tool, metal_tool, accent_tool, collision_faces)
+	else:
+		_build_shell(polygon, roof_indices, wall_tool, roof_tool, collision_faces)
+		_build_facades(polygon, trim_tool, glass_tool, metal_tool, accent_tool)
+		_build_roof_parapet(polygon, trim_tool, collision_faces)
+	_add_mesh_surface(wall_tool, wall_material, "Wall geometry — recorded footprint")
+	_add_mesh_surface(roof_tool, roof_material, "Roof geometry — recorded footprint")
 	_add_mesh_surface(trim_tool, trim_material, "Mouldings, Frames and Balconies")
 	_add_mesh_surface(glass_tool, glass_material, "Recessed Windows and Storefronts")
 	_add_mesh_surface(metal_tool, metal_material, "Metalwork and Shutters")
@@ -91,74 +103,124 @@ func _build() -> void:
 
 func _choose_style() -> String:
 	var poi: Dictionary = building_data.get("poi", {})
+	var tags: Dictionary = building_data.get("tags", {})
 	var kind := String(poi.get("kind", ""))
+	var building_kind := String(building_data.get("building", tags.get("building", "")))
+	var condition := String(tags.get("building:condition", tags.get("condition", "")))
+	if building_kind in ["construction", "ruins"] or condition in ["ruin", "unfinished", "under_construction"]:
+		return "unfinished"
 	if kind in ["mall", "convenience", "bakery", "restaurant", "fast_food", "pharmacy", "mobile_phone", "bureau_de_change", "internet_cafe", "fuel", "photo", "dentist"] or not String(building_data.get("shop", "")).is_empty():
 		return "commercial"
-	if kind == "university" or kind == "school":
+	if kind in ["university", "school"]:
 		return "institutional"
-	if kind == "hospital" or kind == "clinic":
+	if kind in ["hospital", "clinic"]:
 		return "medical"
 	if kind == "hotel":
 		return "hotel"
-	var area := float(building_data.get("area_m2", 90.0))
-	if area > 270.0:
-		return "corner_tower" if _id % 3 == 0 else "stone"
-	if _id % 7 == 0:
-		return "unfinished"
-	if _id % 5 == 0:
-		return "ornate"
 	return "stone"
 
 func _choose_accent_color() -> Color:
-	var palette: Array[Color] = [
-		Color(0.34, 0.12, 0.075), Color(0.10, 0.22, 0.20),
-		Color(0.12, 0.19, 0.31), Color(0.46, 0.27, 0.10),
-		Color(0.31, 0.17, 0.14)
-	]
-	return palette[posmod(_id, palette.size())]
-
+	var tags: Dictionary = building_data.get("tags", {})
+	var tagged := String(tags.get("shop:colour", tags.get("colour", "")))
+	return Color.from_string(tagged, Color(0.25, 0.18, 0.13)) if not tagged.is_empty() else Color(0.25, 0.18, 0.13)
 func _choose_wall_color() -> Color:
-	var palette: Array[Color] = [
-		Color(0.80, 0.75, 0.66),
-		Color(0.75, 0.69, 0.58),
-		Color(0.86, 0.82, 0.73),
-		Color(0.69, 0.65, 0.57),
-		Color(0.82, 0.78, 0.69),
-		Color(0.73, 0.72, 0.67),
-		Color(0.90, 0.85, 0.75)
-	]
-	if _style == "unfinished":
-		return Color(0.59, 0.57, 0.52) if _id % 2 == 0 else Color(0.67, 0.62, 0.54)
-	if _style == "commercial" or _style == "institutional":
-		return Color(0.87, 0.82, 0.72)
-	return palette[posmod(_id, palette.size())]
+	var recorded := String(building_data.get("overture_facade_color", ""))
+	if not recorded.is_empty():
+		return Color.from_string(recorded, Color(0.76, 0.70, 0.60))
+	var tags: Dictionary = building_data.get("tags", {})
+	var tagged := String(tags.get("building:colour", tags.get("colour", "")))
+	if not tagged.is_empty():
+		return Color.from_string(tagged, Color(0.76, 0.70, 0.60))
+	var material := String(building_data.get("overture_facade_material", tags.get("building:material", ""))).to_lower()
+	match material:
+		"stone", "limestone", "masonry":
+			return Color(0.77, 0.70, 0.58)
+		"brick":
+			return Color(0.55, 0.31, 0.23)
+		"concrete", "cement_block":
+			return Color(0.63, 0.62, 0.57)
+		"wood", "timber_framing":
+			return Color(0.40, 0.27, 0.16)
+		"metal":
+			return Color(0.40, 0.43, 0.43)
+	return Color(0.76, 0.70, 0.60)
 
 func _build_shell(
 	polygon: PackedVector2Array,
 	roof_indices: PackedInt32Array,
-	tool: SurfaceTool,
+	wall_tool: SurfaceTool,
+	roof_tool: SurfaceTool,
 	collision_faces: PackedVector3Array
 ) -> void:
+	var bottom := _base_height
+	var top := _base_height + _height
 	for index in range(polygon.size()):
 		var p1 := polygon[index]
 		var p2 := polygon[(index + 1) % polygon.size()]
-		var a := Vector3(p1.x, 0.0, -p1.y)
-		var b := Vector3(p2.x, 0.0, -p2.y)
-		var top_a := Vector3(p1.x, _height, -p1.y)
-		var top_b := Vector3(p2.x, _height, -p2.y)
-		_append_triangle(tool, collision_faces, a, b, top_b)
-		_append_triangle(tool, collision_faces, a, top_b, top_a)
+		var a := Vector3(p1.x, bottom, -p1.y)
+		var b := Vector3(p2.x, bottom, -p2.y)
+		var top_a := Vector3(p1.x, top, -p1.y)
+		var top_b := Vector3(p2.x, top, -p2.y)
+		_append_triangle(wall_tool, collision_faces, a, b, top_b)
+		_append_triangle(wall_tool, collision_faces, a, top_b, top_a)
 
 	for index in range(0, roof_indices.size(), 3):
 		var a2 := polygon[roof_indices[index]]
 		var b2 := polygon[roof_indices[index + 1]]
 		var c2 := polygon[roof_indices[index + 2]]
 		_append_triangle(
-			tool, collision_faces,
-			Vector3(a2.x, _height, -a2.y),
-			Vector3(b2.x, _height, -b2.y),
-			Vector3(c2.x, _height, -c2.y)
+			roof_tool, collision_faces,
+			Vector3(a2.x, top, -a2.y),
+			Vector3(b2.x, top, -b2.y),
+			Vector3(c2.x, top, -c2.y)
 		)
+
+func _build_overture_parts(
+	parts: Array,
+	wall_tool: SurfaceTool,
+	roof_tool: SurfaceTool,
+	trim_tool: SurfaceTool,
+	glass_tool: SurfaceTool,
+	metal_tool: SurfaceTool,
+	accent_tool: SurfaceTool,
+	collision_faces: PackedVector3Array
+) -> void:
+	var saved_height := _height
+	var saved_levels := _levels
+	var saved_base := _base_height
+	for part_variant in parts:
+		var part: Dictionary = part_variant
+		var part_points: Array = part.get("polygon", [])
+		var polygon := PackedVector2Array()
+		for point_variant in part_points:
+			var point: Dictionary = point_variant
+			polygon.append(Vector2(float(point.get("x", 0.0)), float(point.get("y", 0.0))))
+		if polygon.size() < 3:
+			continue
+		if _signed_area(polygon) < 0.0:
+			var reversed := PackedVector2Array()
+			for index in range(polygon.size() - 1, -1, -1):
+				reversed.append(polygon[index])
+			polygon = reversed
+		var roof_indices := Geometry2D.triangulate_polygon(polygon)
+		if roof_indices.size() < 3:
+			continue
+		_base_height = maxf(0.0, float(part.get("min_height", 0.0)))
+		var part_height := float(part.get("height", 0.0))
+		var part_floors := int(part.get("num_floors", 0))
+		if part_height <= 0.0:
+			part_height = float(part_floors) * 3.0
+		if part_height <= 0.0:
+			continue
+		_height = clampf(part_height, 3.0, 120.0)
+		_levels = clampi(part_floors if part_floors > 0 else int(round(_height / 3.0)), 1, 25)
+		_build_shell(polygon, roof_indices, wall_tool, roof_tool, collision_faces)
+		_build_facades(polygon, trim_tool, glass_tool, metal_tool, accent_tool)
+		_build_roof_parapet(polygon, trim_tool, collision_faces)
+	_height = saved_height
+	_levels = saved_levels
+	_base_height = saved_base
+
 
 func _build_facades(
 	polygon: PackedVector2Array,
@@ -203,7 +265,7 @@ func _build_facades(
 		var columns := clampi(int(edge_length / 3.45), 1, 9)
 		var spacing := edge_length / float(columns)
 		for floor_index in range(_levels):
-			var floor_bottom := float(floor_index) * floor_height
+			var floor_bottom := _base_height + float(floor_index) * floor_height
 			var is_ground_floor := floor_index == 0
 			var window_height := minf(1.85, floor_height * (0.60 if is_ground_floor else 0.58))
 			var window_y := floor_bottom + (floor_height * 0.50)
@@ -362,8 +424,8 @@ func _add_corner_pilaster(
 	outward: Vector3,
 	direction: Vector3
 ) -> void:
-	var base := Vector3(point.x, 0.65, -point.y)
-	var top := Vector3(point.x, height - 0.18, -point.y)
+	var base := Vector3(point.x, _base_height + 0.65, -point.y)
+	var top := Vector3(point.x, _base_height + height - 0.18, -point.y)
 	var offset := outward * 0.075
 	var half := 0.12
 	_append_quad(tool, base - direction * half + offset, base + direction * half + offset, top + direction * half + offset, top - direction * half + offset, outward)
@@ -378,8 +440,8 @@ func _build_roof_parapet(
 	for index in range(polygon.size()):
 		var a2 := polygon[index]
 		var b2 := polygon[(index + 1) % polygon.size()]
-		var a := Vector3(a2.x, _height, -a2.y)
-		var b := Vector3(b2.x, _height, -b2.y)
+		var a := Vector3(a2.x, _base_height + _height, -a2.y)
+		var b := Vector3(b2.x, _base_height + _height, -b2.y)
 		var top_a := a + Vector3.UP * 0.92
 		var top_b := b + Vector3.UP * 0.92
 		var normal := (b - a).cross(Vector3.UP).normalized()
@@ -392,7 +454,7 @@ func _add_rooftop_equipment(roof_material: Material, metal_material: Material) -
 		return
 	var center_data: Dictionary = building_data.get("center", {})
 	var center := Vector2(float(center_data.get("x", 0.0)), float(center_data.get("y", 0.0)))
-	var roof_y := _height + 0.94
+	var roof_y := _base_height + _height + 0.94
 	if _levels >= 3:
 		var stair_head := MeshInstance3D.new()
 		var stair_mesh := BoxMesh.new()
@@ -487,7 +549,7 @@ func _add_landmark_sign() -> void:
 	var sign := Label3D.new()
 	sign.name = "Real Place Name"
 	sign.text = name
-	sign.position = Vector3(float(center_data.get("x", 0.0)), _height + 2.4, -float(center_data.get("y", 0.0)))
+	sign.position = Vector3(float(center_data.get("x", 0.0)), _base_height + _height + 2.4, -float(center_data.get("y", 0.0)))
 	sign.font_size = 30
 	sign.pixel_size = 0.009
 	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
