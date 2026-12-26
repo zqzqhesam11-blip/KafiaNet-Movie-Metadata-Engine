@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "instructions": "One record per actual OSM way/relation building. Use photos that can be matched to the building location and viewing direction. Do not fill unknown fields by guessing.",
+  "observations": [
+    {
+      "building_ref": "way/OSM_ID",
+      "match_status": "awaiting_reference",
+      "location": {
+        "latitude": null,
+        "longitude": null
+      },
+      "camera": {
+        "view": "front",
+        "bearing_degrees": null,
+        "capture_date": null
+      },
+      "reference_images": [],
+      "measured_geometry": {
+        "ground_to_roof_height_m": null,
+        "floor_count": null,
+        "frontage_width_m": null,
+        "depth_m": null,
+        "measurement_method": null
+      },
+      "facade": {
+        "wall_material": null,
+        "wall_colour": null,
+        "finish": null,
+        "window_count_by_floor": [],
+        "window_shape": null,
+        "window_frame_material": null,
+        "entrance_count": null,
+        "entrance_style": null,
+        "shopfront_count": null,
+        "balconies": null,
+        "external_stairs": null,
+        "roof_shape": null,
+        "parapet_height_m": null,
+        "distinctive_details": []
+      },
+      "confidence": {
+        "footprint": "unknown",
+        "height": "unknown",
+        "facade": "unknown"
+      },
+      "notes": ""
+    }
+  ]
+}
