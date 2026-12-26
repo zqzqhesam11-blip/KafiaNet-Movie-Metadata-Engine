@@ -8,6 +8,7 @@ on:
       - ".gitmodules"
       - "third_party/**"
       - "games/cn-open-world/ENGINE_SOURCE.md"
+      - "games/cn-open-world/patches/**"
       - ".github/workflows/gtasa-arm64-build.yml"
   workflow_dispatch:
 
@@ -36,6 +37,17 @@ jobs:
 
       - name: Install Nix
         uses: cachix/install-nix-action@v30
+
+      - name: Apply ARM64 NDK platform-header compatibility patch
+        working-directory: third_party/gtasa-android-matching
+        run: |
+          git apply ../../games/cn-open-world/patches/gtasa-android-matching-arm64-platform-headers.patch
+          git diff --check
+
+      - name: Verify Android API 24 ARM64 headers
+        working-directory: third_party/gtasa-android-matching
+        run: |
+          nix-shell nix/ci-shell.nix --run 'test -f "$ANDROID_NDK_HOME/platforms/android-24/arch-arm64/usr/include/asm/types.h"'
 
       - name: Build and compare ARM64 native library
         working-directory: third_party/gtasa-android-matching
