@@ -75,7 +75,7 @@ Source URLs are research references only. Images and video frames are not copied
 
 ## Itemized visual observations — first evidence pass
 
-The build now validates `data/sunaynah_visual_observations.json` as a separate, item-by-item evidence index. The initial index contains **16 contextual records**: the UNOPS/PWP aerial site plan and its two street photographs, the eight-photo Yemen Times 2012 essay, and five additional local press/property images. Two public video leads are listed separately as pending frame reviews.
+The build now validates `data/sunaynah_visual_observations.json` as a separate, item-by-item evidence index. The initial index contains **16 contextual records**: the UNOPS/PWP aerial site plan and its two street photographs, the eight-photo Yemen Times 2012 essay, and five additional local press/property images. Three public video leads are listed separately as pending frame reviews, including a December 2024 title naming 50th Street in Al-Sunaynah.
 
 The aerial plan is the report's page 15 and includes the published survey/control-point schedule; the two UNOPS street photographs appear on page 24. The descriptions record only what is visible and explicitly list what the source does not prove. The audit currently allows **zero individual-building assignments** from this collection because the photographs do not publish verified per-frame camera positions and headings. The videos are not yet frame-extracted.
 
