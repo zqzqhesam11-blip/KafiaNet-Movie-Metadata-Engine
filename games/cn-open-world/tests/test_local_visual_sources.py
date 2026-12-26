@@ -1,19 +1,15 @@
 import math
+import sys
 import unittest
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parents[1] / "tools"
+sys.path.insert(0, str(TOOLS))
 
 from audit_local_visual_sources import audit
 
 
 CENTER = {"latitude": 15.35866, "longitude": 44.17268}
-
-
-def local_to_geo(east_m, north_m):
-    earth = 6_371_008.8
-    lat = CENTER["latitude"] + math.degrees(north_m / earth)
-    lon = CENTER["longitude"] + math.degrees(
-        east_m / (earth * math.cos(math.radians(CENTER["latitude"])))
-    )
-    return lat, lon
 
 
 class LocalVisualSourceAuditTests(unittest.TestCase):
@@ -64,7 +60,6 @@ class LocalVisualSourceAuditTests(unittest.TestCase):
         self.assertEqual(report["sources"][1]["status"], "neighborhood_context_only_no_camera_gps")
 
     def test_verified_frame_matches_only_the_building_in_its_view(self):
-        camera_lat, camera_lon = CENTER["latitude"], CENTER["longitude"]
         registry = {
             "schema_version": 1,
             "project": "test",
@@ -79,8 +74,8 @@ class LocalVisualSourceAuditTests(unittest.TestCase):
                     "frames": [
                         {
                             "id": "frame-001",
-                            "latitude": camera_lat,
-                            "longitude": camera_lon,
+                            "latitude": CENTER["latitude"],
+                            "longitude": CENTER["longitude"],
                             "heading_degrees": 0.0,
                             "horizontal_fov_degrees": 70.0,
                             "camera_pose_verified": True,
