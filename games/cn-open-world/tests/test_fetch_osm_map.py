@@ -20,10 +20,10 @@ class OSMMapBuilderTests(unittest.TestCase):
         self.assertAlmostEqual(clipped[0][0], -250.0, places=4)
         self.assertAlmostEqual(clipped[1][0], 250.0, places=4)
 
-    def test_missing_height_uses_footprint_estimate(self):
+    def test_missing_height_is_marked_unverified_not_guessed(self):
         levels, source = estimate_levels({}, 180.0, 31)
-        self.assertGreaterEqual(levels, 3)
-        self.assertEqual(source, "estimated_from_footprint")
+        self.assertEqual(levels, 1)
+        self.assertEqual(source, "unverified_single_storey_placeholder")
 
 
     def test_major_poi_is_attached_to_nearest_real_building(self):
@@ -38,7 +38,9 @@ class OSMMapBuilderTests(unittest.TestCase):
         pois = [{"id": 8, "name": "السنينة مول", "kind": "mall", "x": 5.0, "y": 4.0}]
         attach_major_pois(buildings, pois)
         self.assertEqual(buildings[0]["poi"]["name"], "السنينة مول")
-        self.assertGreaterEqual(buildings[0]["levels"], 5)
+        self.assertEqual(buildings[0]["levels"], 2)
+        self.assertEqual(buildings[0]["height_source"], "unverified_single_storey_placeholder")
+        self.assertEqual(buildings[0]["verification_status"], "unverified_placeholder")
 
     def test_spawn_avoids_building_footprints_near_the_map_center(self):
         roads = [
