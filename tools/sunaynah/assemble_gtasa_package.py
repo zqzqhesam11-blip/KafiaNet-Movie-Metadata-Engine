@@ -47,16 +47,16 @@ def main():
     img_report=a.img.with_suffix(".img_report.json")
     if img_report.exists(): shutil.copy2(img_report,a.out/"IMG_BUILD_REPORT.json")
     fragment=(
-      "# Merge these directives into the original data/gta.dat only after checking exact game data.\\n"
-      "# Keep order: IMG before IDE, IDE before COLFILE, and IPL last.\\n"
-      "# Do NOT remove or replace data/default.dat's existing WEAPONS.COL directive.\\n"
-      "# Android loader reads each COLFILE separately; COLL/COL2/COL3 records attach by model name.\\n"
-      "# SUNAYNAH uses unique snyc* names, so it is additive; original weapon collision stays untouched.\\n"
-      "# Android engine maps IMG MODELS\\\\... to TEXDB\\\\... internally.\\n"
-      "IMG MODELS\\\\SUNAYNAH.IMG\\n"
-      "IDE DATA\\\\MAPS\\\\SUNAYNAH\\\\SUNAYNAH.IDE\\n"
-      "COLFILE 0 MODELS\\\\COLL\\\\SUNAYNAH.COL\\n"
-      "IPL DATA\\\\MAPS\\\\SUNAYNAH\\\\SUNAYNAH.IPL\\n"
+      "# Merge these directives into the original data/gta.dat only after checking exact game data.\n"
+      "# Keep order: IMG before IDE, IDE before COLFILE, and IPL last.\n"
+      "# Do NOT remove or replace data/default.dat's existing WEAPONS.COL directive.\n"
+      "# Android loader reads each COLFILE separately; COLL/COL2/COL3 records attach by model name.\n"
+      "# SUNAYNAH uses unique snyc* names, so it is additive; original weapon collision stays untouched.\n"
+      "# Android engine maps IMG MODELS\\... to TEXDB\\... internally.\n"
+      "IMG MODELS\\SUNAYNAH.IMG\n"
+      "IDE DATA\\MAPS\\SUNAYNAH\\SUNAYNAH.IDE\n"
+      "COLFILE 0 MODELS\\COLL\\SUNAYNAH.COL\n"
+      "IPL DATA\\MAPS\\SUNAYNAH\\SUNAYNAH.IPL\n"
     )
     (a.out/"GTA.DAT.FRAGMENT.TXT").write_text(fragment,encoding="ascii")
     readme=f"""# Al-Sunaynah GTA SA Android 2.10 map staging pack
