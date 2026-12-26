@@ -14,6 +14,11 @@ var camera_yaw: float = 0.0
 var initial_heading: float = 0.0
 var camera_pitch: float = -0.22
 var current_vehicle: CharacterBody3D = null
+var left_arm_pivot: Node3D
+var right_arm_pivot: Node3D
+var left_leg_pivot: Node3D
+var right_leg_pivot: Node3D
+var _walk_phase: float = 0.0
 var _gravity: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
 
 func _ready() -> void:
@@ -28,7 +33,7 @@ func _ready() -> void:
 func _build_character() -> void:
 	var collision := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.39
+	capsule.radius = 0.34
 	capsule.height = 1.82
 	collision.shape = capsule
 	collision.position.y = 0.91
@@ -38,29 +43,134 @@ func _build_character() -> void:
 	visual_root.name = "PlayerVisual"
 	add_child(visual_root)
 
-	var body_mesh := MeshInstance3D.new()
-	var body := CapsuleMesh.new()
-	body.radius = 0.37
-	body.height = 1.72
-	body_mesh.mesh = body
-	body_mesh.position.y = 0.91
-	var clothing := StandardMaterial3D.new()
-	clothing.albedo_color = Color(0.10, 0.27, 0.43)
-	clothing.roughness = 0.88
-	body_mesh.material_override = clothing
-	visual_root.add_child(body_mesh)
+	var shirt := _make_character_material(Color(0.075, 0.19, 0.31), 0.78)
+	var shirt_trim := _make_character_material(Color(0.16, 0.29, 0.39), 0.72)
+	var trousers := _make_character_material(Color(0.52, 0.43, 0.31), 0.88)
+	var skin := _make_character_material(Color(0.62, 0.42, 0.30), 0.86)
+	var hair := _make_character_material(Color(0.075, 0.055, 0.045), 0.92)
+	var shoes := _make_character_material(Color(0.085, 0.09, 0.095), 0.94)
+
+	_add_capsule(visual_root, "Torso", 0.285, 0.88, Vector3(0.0, 1.22, 0.0), shirt)
+	_add_box(visual_root, "Shoulder Line", Vector3(0.62, 0.22, 0.31), Vector3(0.0, 1.55, 0.0), shirt)
+	_add_box(visual_root, "Waist Belt", Vector3(0.49, 0.075, 0.30), Vector3(0.0, 0.82, 0.0), hair)
+	_add_box(visual_root, "Shirt Collar", Vector3(0.20, 0.11, 0.12), Vector3(0.0, 1.67, -0.015), shirt_trim)
+	_add_capsule(visual_root, "Neck", 0.105, 0.20, Vector3(0.0, 1.77, 0.0), skin)
 
 	var head := MeshInstance3D.new()
 	var head_mesh := SphereMesh.new()
 	head_mesh.radius = 0.205
 	head_mesh.height = 0.41
+	head_mesh.radial_segments = 24
+	head_mesh.rings = 16
 	head.mesh = head_mesh
-	head.position.y = 1.88
-	var skin := StandardMaterial3D.new()
-	skin.albedo_color = Color(0.64, 0.44, 0.31)
-	skin.roughness = 0.9
+	head.position = Vector3(0.0, 1.98, 0.0)
 	head.material_override = skin
 	visual_root.add_child(head)
+	var hair_cap := MeshInstance3D.new()
+	var hair_mesh := SphereMesh.new()
+	hair_mesh.radius = 0.207
+	hair_mesh.height = 0.22
+	hair_mesh.radial_segments = 20
+	hair_mesh.rings = 8
+	hair_cap.mesh = hair_mesh
+	hair_cap.position = Vector3(0.0, 2.105, 0.018)
+	hair_cap.material_override = hair
+	visual_root.add_child(hair_cap)
+	var eye_material := _make_character_material(Color(0.035, 0.045, 0.05), 0.35)
+	for eye_x in [-0.073, 0.073]:
+		var eye := MeshInstance3D.new()
+		var eye_mesh := SphereMesh.new()
+		eye_mesh.radius = 0.026
+		eye_mesh.height = 0.052
+		eye.mesh = eye_mesh
+		eye.position = Vector3(eye_x, 2.005, -0.184)
+		eye.material_override = eye_material
+		visual_root.add_child(eye)
+	_add_sphere(visual_root, "Nose", 0.038, Vector3(0.0, 1.94, -0.202), skin)
+
+	left_arm_pivot = _make_arm(Vector3(-0.34, 1.48, 0.0), shirt, skin, "Left")
+	right_arm_pivot = _make_arm(Vector3(0.34, 1.48, 0.0), shirt, skin, "Right")
+	left_leg_pivot = _make_leg(Vector3(-0.145, 0.72, 0.0), trousers, shoes, "Left")
+	right_leg_pivot = _make_leg(Vector3(0.145, 0.72, 0.0), trousers, shoes, "Right")
+
+func _make_arm(pivot_position: Vector3, sleeve_material: Material, skin_material: Material, side: String) -> Node3D:
+	var pivot := Node3D.new()
+	pivot.name = side + " Arm Pivot"
+	pivot.position = pivot_position
+	visual_root.add_child(pivot)
+	_add_capsule(pivot, side + " Sleeve", 0.105, 0.64, Vector3(0.0, -0.31, 0.0), sleeve_material)
+	_add_capsule(pivot, side + " Hand", 0.078, 0.19, Vector3(0.0, -0.67, -0.005), skin_material)
+	return pivot
+
+func _make_leg(pivot_position: Vector3, leg_material: Material, shoe_material: Material, side: String) -> Node3D:
+	var pivot := Node3D.new()
+	pivot.name = side + " Leg Pivot"
+	pivot.position = pivot_position
+	visual_root.add_child(pivot)
+	_add_capsule(pivot, side + " Trousers", 0.125, 0.70, Vector3(0.0, -0.34, 0.0), leg_material)
+	_add_box(pivot, side + " Shoe", Vector3(0.24, 0.15, 0.36), Vector3(0.0, -0.72, -0.055), shoe_material)
+	return pivot
+
+func _add_capsule(parent: Node3D, node_name: String, radius: float, height: float, position: Vector3, material: Material) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	instance.name = node_name
+	var mesh := CapsuleMesh.new()
+	mesh.radius = radius
+	mesh.height = height
+	mesh.radial_segments = 16
+	mesh.rings = 8
+	instance.mesh = mesh
+	instance.position = position
+	instance.material_override = material
+	parent.add_child(instance)
+	return instance
+
+func _add_sphere(parent: Node3D, node_name: String, radius: float, position: Vector3, material: Material) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	instance.name = node_name
+	var mesh := SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = radius * 2.0
+	mesh.radial_segments = 16
+	mesh.rings = 8
+	instance.mesh = mesh
+	instance.position = position
+	instance.material_override = material
+	parent.add_child(instance)
+	return instance
+
+func _add_box(parent: Node3D, node_name: String, size: Vector3, position: Vector3, material: Material) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	instance.name = node_name
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	instance.mesh = mesh
+	instance.position = position
+	instance.material_override = material
+	parent.add_child(instance)
+	return instance
+
+func _make_character_material(color: Color, roughness: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = roughness
+	material.metallic = 0.0
+	return material
+
+func _animate_character(delta: float) -> void:
+	var horizontal_speed := Vector2(velocity.x, velocity.z).length()
+	var intensity := clampf(horizontal_speed / RUN_SPEED, 0.0, 1.0)
+	if intensity > 0.04:
+		_walk_phase += delta * lerpf(5.0, 10.0, intensity)
+	var swing := sin(_walk_phase) * 0.52 * intensity
+	if left_leg_pivot != null:
+		left_leg_pivot.rotation.x = move_toward(left_leg_pivot.rotation.x, swing, delta * 9.0)
+	if right_leg_pivot != null:
+		right_leg_pivot.rotation.x = move_toward(right_leg_pivot.rotation.x, -swing, delta * 9.0)
+	if left_arm_pivot != null:
+		left_arm_pivot.rotation.x = move_toward(left_arm_pivot.rotation.x, -swing * 0.78, delta * 9.0)
+	if right_arm_pivot != null:
+		right_arm_pivot.rotation.x = move_toward(right_arm_pivot.rotation.x, swing * 0.78, delta * 9.0)
 
 func _build_camera() -> void:
 	camera_pivot = Node3D.new()
@@ -70,12 +180,12 @@ func _build_camera() -> void:
 
 	camera = Camera3D.new()
 	camera.name = "FollowCamera"
-	camera.position = Vector3(0.0, 3.15, 7.8)
+	camera.position = Vector3(0.0, 3.05, 7.25)
 	camera.rotation_degrees.x = -18.0
 	camera.current = true
-	camera.fov = 70.0
-	camera.near = 0.08
-	camera.far = 520.0
+	camera.fov = 68.0
+	camera.near = 0.06
+	camera.far = 420.0
 	camera_pivot.add_child(camera)
 
 func _physics_process(delta: float) -> void:
@@ -116,6 +226,7 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 	_clamp_to_play_area()
+	_animate_character(delta)
 
 func _movement_axes() -> Vector2:
 	var x := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")

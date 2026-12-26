@@ -53,24 +53,59 @@ func _load_map_features() -> void:
 func _create_environment() -> void:
 	var world_environment := WorldEnvironment.new()
 	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.50, 0.66, 0.78)
+	var sky := Sky.new()
+	var sky_material := ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color(0.12, 0.28, 0.48)
+	sky_material.sky_horizon_color = Color(0.67, 0.77, 0.84)
+	sky_material.sky_curve = 0.24
+	sky_material.ground_bottom_color = Color(0.29, 0.27, 0.23)
+	sky_material.ground_horizon_color = Color(0.66, 0.62, 0.54)
+	sky_material.ground_curve = 0.18
+	sky_material.sun_angle_max = 12.0
+	sky_material.sun_curve = 0.12
+	sky.sky_material = sky_material
+	environment.background_mode = Environment.BG_SKY
+	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.73, 0.70, 0.64)
-	environment.ambient_light_energy = 0.58
+	environment.ambient_light_color = Color(0.68, 0.72, 0.75)
+	environment.ambient_light_energy = 0.64
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.tonemap_exposure = 0.92
+	environment.tonemap_white = 1.7
 	environment.fog_enabled = true
-	environment.fog_light_color = Color(0.68, 0.75, 0.78)
-	environment.fog_density = 0.0010
+	environment.fog_light_color = Color(0.69, 0.77, 0.82)
+	environment.fog_density = 0.00065
+	environment.fog_sky_affect = 0.22
+	environment.ssao_enabled = true
+	environment.ssao_radius = 1.05
+	environment.ssao_intensity = 1.45
+	environment.ssao_power = 1.28
+	environment.ssao_detail = 0.48
+	environment.ssao_horizon = 0.055
+	environment.ssao_sharpness = 0.78
+	environment.glow_enabled = true
+	environment.glow_intensity = 0.12
+	environment.adjustment_enabled = true
+	environment.adjustment_contrast = 1.06
+	environment.adjustment_saturation = 1.04
 	world_environment.environment = environment
 	add_child(world_environment)
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sana'a Daylight"
 	sun.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
-	sun.light_color = Color(1.0, 0.94, 0.84)
-	sun.light_energy = 0.86
+	sun.light_color = Color(1.0, 0.95, 0.86)
+	sun.light_energy = 0.94
 	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 175.0
+	sun.directional_shadow_split_1 = 0.08
+	sun.directional_shadow_split_2 = 0.19
+	sun.directional_shadow_split_3 = 0.43
+	sun.directional_shadow_blend_splits = true
+	sun.shadow_bias = 0.035
+	sun.shadow_normal_bias = 1.2
+	sun.shadow_blur = 1.25
 	add_child(sun)
 
 func _create_ground() -> void:
@@ -92,9 +127,7 @@ func _create_ground() -> void:
 	cylinder_mesh.radial_segments = 96
 	ground_mesh.mesh = cylinder_mesh
 	ground_mesh.position.y = -0.5
-	var ground_material := StandardMaterial3D.new()
-	ground_material.albedo_color = Color(0.56, 0.50, 0.40)
-	ground_material.roughness = 1.0
+	var ground_material := _make_surface_material(Color(0.52, 0.47, 0.38), 0.98, 0)
 	ground_mesh.material_override = ground_material
 	ground.add_child(ground_mesh)
 	add_child(ground)
@@ -139,8 +172,8 @@ func _create_roads() -> void:
 					if highway in ["primary", "secondary", "tertiary", "trunk"]:
 						_append_center_dashes(marking_tool, a, b, side, length)
 
-	_commit_surface(road_tool, _make_material(Color(0.105, 0.115, 0.12), 0.98), "OSM Asphalt Network")
-	_commit_surface(sidewalk_tool, _make_material(Color(0.55, 0.53, 0.48), 0.94), "Roadside Walkways")
+	_commit_surface(road_tool, _make_surface_material(Color(0.105, 0.112, 0.118), 0.98, 1), "OSM Asphalt Network")
+	_commit_surface(sidewalk_tool, _make_surface_material(Color(0.57, 0.55, 0.50), 0.95, 2), "Roadside Walkways")
 	_commit_surface(marking_tool, _make_material(Color(0.91, 0.82, 0.58), 0.82), "Road Markings")
 
 func _append_strip(
@@ -240,16 +273,19 @@ func _create_university_marker() -> void:
 	label.name = "Al Nasser University Map Anchor"
 	label.text = "جامعة الناصر"
 	label.position = Vector3(0.0, 3.0, -8.0)
-	label.font_size = 48
-	label.pixel_size = 0.012
+	label.font_size = 54
+	label.pixel_size = 0.010
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.modulate = Color(0.12, 0.14, 0.17)
+	label.outline_size = 8
+	label.outline_modulate = Color(0.90, 0.85, 0.75)
 	add_child(label)
 
 func _create_poi_markers() -> void:
 	var pois: Array = _map_features.get("pois", [])
 	var shown := 0
 	for poi_variant in pois:
-		if shown >= 60:
+		if shown >= 42:
 			break
 		var poi: Dictionary = poi_variant
 		var name := String(poi.get("name", ""))
@@ -271,9 +307,15 @@ func _create_poi_markers() -> void:
 		var label := Label3D.new()
 		label.text = name
 		label.position = Vector3(east, 2.0, -north)
-		label.font_size = 22
-		label.pixel_size = 0.010
+		label.font_size = 26
+		label.pixel_size = 0.009
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.modulate = Color(0.12, 0.13, 0.15)
+		label.outline_size = 6
+		label.outline_modulate = Color(0.92, 0.87, 0.77)
+		label.visibility_range_end = 125.0
+		label.visibility_range_end_margin = 16.0
+		label.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		add_child(label)
 		shown += 1
 
@@ -351,6 +393,14 @@ func _add_box(
 	instance.rotation.y = rotation_y
 	instance.material_override = material
 	parent.add_child(instance)
+
+func _make_surface_material(color: Color, roughness_value: float, surface_kind: int) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = load("res://shaders/sanaa_ground.gdshader") as Shader
+	material.set_shader_parameter("base_tint", color)
+	material.set_shader_parameter("base_roughness", roughness_value)
+	material.set_shader_parameter("surface_kind", surface_kind)
+	return material
 
 func _make_material(color: Color, roughness_value: float) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()

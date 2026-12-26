@@ -13,12 +13,19 @@ window/size/viewport_height=720
 window/handheld/orientation=0
 window/stretch/mode="canvas_items"
 
+[application/run]
+max_fps=60
+
 [rendering]
 ; Desktop/editor: full Forward+ renderer.
 renderer/rendering_method="forward_plus"
 ; Android/mobile: Godot's Vulkan-based Mobile renderer.
 renderer/rendering_method.mobile="mobile"
 anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/use_debanding=true
+textures/default_filters/anisotropic_filtering_level=4
+textures/default_filters/texture_mipmap_bias=-0.10
+scaling_3d/scale=1.0
 textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0.47, 0.66, 0.79, 1)
 

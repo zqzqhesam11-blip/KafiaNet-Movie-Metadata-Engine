@@ -8,7 +8,7 @@ var _levels: int = 3
 var _height: float = 9.6
 var _style: String = "stone"
 var _base_color := Color(0.78, 0.72, 0.62)
-var _glass_color := Color(0.055, 0.115, 0.15)
+var _glass_color := Color(0.035, 0.075, 0.105)
 
 func _ready() -> void:
 	_build()
@@ -38,14 +38,25 @@ func _build() -> void:
 	if roof_indices.size() < 3:
 		return
 
-	var wall_material := _material(_base_color, 0.93)
-	wall_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var trim_material := _material(_base_color.lightened(0.105), 0.86)
-	var dark_material := _material(Color(0.18, 0.19, 0.18), 0.9)
-	var glass_material := _material(_glass_color, 0.2)
-	glass_material.metallic = 0.18
-	var metal_material := _material(Color(0.19, 0.22, 0.22), 0.55)
-	var roof_material := _material(_base_color.darkened(0.10), 1.0)
+	var wall_material := ShaderMaterial.new()
+	wall_material.shader = load("res://shaders/sanaa_stone.gdshader") as Shader
+	wall_material.set_shader_parameter("base_tint", _base_color)
+	wall_material.set_shader_parameter("block_width", 0.82 if _style != "unfinished" else 1.05)
+	wall_material.set_shader_parameter("block_height", 0.38 if _style != "unfinished" else 0.50)
+	wall_material.set_shader_parameter("weathering", 0.20 if _style == "unfinished" else 0.12)
+	wall_material.set_shader_parameter("base_roughness", 0.94 if _style == "unfinished" else 0.87)
+	var trim_material := _material(_base_color.lightened(0.13), 0.82)
+	var dark_material := _material(Color(0.105, 0.12, 0.125), 0.78)
+	var glass_material := _material(_glass_color, 0.14)
+	glass_material.metallic = 0.22
+	glass_material.specular = 0.88
+	glass_material.emission_enabled = true
+	glass_material.emission = Color(0.008, 0.018, 0.025)
+	var metal_material := _material(Color(0.22, 0.245, 0.25), 0.42)
+	metal_material.metallic = 0.62
+	var roof_material := _material(_base_color.darkened(0.12), 0.98)
+	var accent_material := _material(_choose_accent_color(), 0.58)
+	accent_material.metallic = 0.12
 
 	var wall_tool := SurfaceTool.new()
 	wall_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -55,15 +66,18 @@ func _build() -> void:
 	glass_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var metal_tool := SurfaceTool.new()
 	metal_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var accent_tool := SurfaceTool.new()
+	accent_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var collision_faces := PackedVector3Array()
 
 	_build_shell(polygon, roof_indices, wall_tool, collision_faces)
-	_build_facades(polygon, trim_tool, glass_tool, metal_tool)
+	_build_facades(polygon, trim_tool, glass_tool, metal_tool, accent_tool)
 	_build_roof_parapet(polygon, trim_tool, collision_faces)
 	_add_mesh_surface(wall_tool, wall_material, "Stone and Concrete Shell")
 	_add_mesh_surface(trim_tool, trim_material, "Mouldings, Frames and Balconies")
 	_add_mesh_surface(glass_tool, glass_material, "Recessed Windows and Storefronts")
-	_add_mesh_surface(metal_tool, dark_material, "Metalwork and Shutters")
+	_add_mesh_surface(metal_tool, metal_material, "Metalwork and Shutters")
+	_add_mesh_surface(accent_tool, accent_material, "Storefront Signs and Sun Awnings")
 
 	if collision_faces.size() >= 9:
 		var collision := CollisionShape3D.new()
@@ -94,6 +108,14 @@ func _choose_style() -> String:
 	if _id % 5 == 0:
 		return "ornate"
 	return "stone"
+
+func _choose_accent_color() -> Color:
+	var palette: Array[Color] = [
+		Color(0.34, 0.12, 0.075), Color(0.10, 0.22, 0.20),
+		Color(0.12, 0.19, 0.31), Color(0.46, 0.27, 0.10),
+		Color(0.31, 0.17, 0.14)
+	]
+	return palette[posmod(_id, palette.size())]
 
 func _choose_wall_color() -> Color:
 	var palette: Array[Color] = [
@@ -142,7 +164,8 @@ func _build_facades(
 	polygon: PackedVector2Array,
 	trim: SurfaceTool,
 	glass: SurfaceTool,
-	metal: SurfaceTool
+	metal: SurfaceTool,
+	accent: SurfaceTool
 ) -> void:
 	var floor_height := _height / float(_levels)
 	var is_shop := _style in ["commercial", "medical", "hotel"] or not String(building_data.get("shop", "")).is_empty()
@@ -200,7 +223,7 @@ func _build_facades(
 				var balcony := not is_ground_floor and _levels >= 3 and (_id + floor_index * 3 + column) % 4 == 0
 				if _style == "commercial" and floor_index > 0:
 					balcony = (_id + column) % 5 == 0
-				_add_window(trim, glass, metal, center, direction, outward, width, window_height, arch, balcony, is_ground_floor and is_shop)
+				_add_window(trim, glass, metal, accent, center, direction, outward, width, window_height, arch, balcony, is_ground_floor and is_shop)
 
 				if column == 0:
 					var pier_center := Vector3(p1.x, window_y, -p1.y) + direction * (spacing * 0.08)
@@ -221,6 +244,7 @@ func _add_window(
 	trim: SurfaceTool,
 	glass: SurfaceTool,
 	metal: SurfaceTool,
+	accent: SurfaceTool,
 	center: Vector3,
 	direction: Vector3,
 	outward: Vector3,
@@ -271,6 +295,17 @@ func _add_window(
 			var a := center - direction * (half_width * 0.88) + Vector3.UP * y + inset * 1.12
 			var b := center + direction * (half_width * 0.88) + Vector3.UP * y + inset * 1.12
 			_append_quad(metal, a, b, b + Vector3.UP * 0.025, a + Vector3.UP * 0.025, outward)
+
+	if shop_front:
+		var sign_left := center - direction * (half_width + 0.10) + Vector3.UP * (half_height + 0.18) + inset * 1.65
+		var sign_right := center + direction * (half_width + 0.10) + Vector3.UP * (half_height + 0.18) + inset * 1.65
+		_append_quad(accent, sign_left - Vector3.UP * 0.15, sign_right - Vector3.UP * 0.15, sign_right + Vector3.UP * 0.18, sign_left + Vector3.UP * 0.18, outward)
+		var awning_left := center - direction * (half_width + 0.12) + Vector3.UP * (half_height + 0.02)
+		var awning_right := center + direction * (half_width + 0.12) + Vector3.UP * (half_height + 0.02)
+		_append_quad(accent, awning_left, awning_right, awning_right + outward * 0.38 - Vector3.UP * 0.10, awning_left + outward * 0.38 - Vector3.UP * 0.10, Vector3.UP)
+		for support_x in [-0.78, 0.78]:
+			var support := center + direction * (support_x * half_width) + outward * 0.34
+			_append_quad(metal, support - direction * 0.025, support + direction * 0.025, support + direction * 0.025 - Vector3.UP * 0.36, support - direction * 0.025 - Vector3.UP * 0.36, outward)
 
 	if balcony:
 		_add_balcony(trim, metal, center, direction, outward, width, half_height)
@@ -365,6 +400,9 @@ func _add_rooftop_equipment(roof_material: Material, metal_material: Material) -
 		stair_head.mesh = stair_mesh
 		stair_head.position = Vector3(center.x - 1.6, roof_y + 0.9, -center.y + 1.1)
 		stair_head.material_override = roof_material
+		stair_head.visibility_range_end = 150.0
+		stair_head.visibility_range_end_margin = 18.0
+		stair_head.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		add_child(stair_head)
 
 	if area_m2 >= 90.0 and _id % 3 != 1:
@@ -376,7 +414,22 @@ func _add_rooftop_equipment(roof_material: Material, metal_material: Material) -
 		tank.mesh = tank_mesh
 		tank.position = Vector3(center.x + 1.3, roof_y + 0.68, -center.y - 1.0)
 		tank.material_override = metal_material
+		tank.visibility_range_end = 155.0
+		tank.visibility_range_end_margin = 18.0
+		tank.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		add_child(tank)
+		for support_x in [-0.38, 0.38]:
+			for support_z in [-0.38, 0.38]:
+				var support := MeshInstance3D.new()
+				var support_mesh := BoxMesh.new()
+				support_mesh.size = Vector3(0.09, 0.46, 0.09)
+				support.mesh = support_mesh
+				support.position = tank.position + Vector3(support_x, -0.92, support_z)
+				support.material_override = metal_material
+				support.visibility_range_end = 155.0
+				support.visibility_range_end_margin = 18.0
+				support.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+				add_child(support)
 		var tank_cap := MeshInstance3D.new()
 		var cap_mesh := CylinderMesh.new()
 		cap_mesh.top_radius = 0.42
@@ -394,8 +447,36 @@ func _add_rooftop_equipment(roof_material: Material, metal_material: Material) -
 		solar_panel.mesh = panel_mesh
 		solar_panel.position = Vector3(center.x + 2.2, roof_y + 0.28, -center.y + 1.5)
 		solar_panel.rotation_degrees.x = -18.0
-		solar_panel.material_override = _material(Color(0.075, 0.12, 0.16), 0.28)
+		solar_panel.material_override = _material(Color(0.055, 0.105, 0.16), 0.22)
+		solar_panel.visibility_range_end = 150.0
+		solar_panel.visibility_range_end_margin = 18.0
+		solar_panel.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		add_child(solar_panel)
+		var cell_material := _material(Color(0.25, 0.37, 0.43), 0.30)
+		cell_material.metallic = 0.55
+		for cell_x in range(1, 5):
+			var divider := MeshInstance3D.new()
+			var divider_mesh := BoxMesh.new()
+			divider_mesh.size = Vector3(0.018, 0.018, 0.82)
+			divider.mesh = divider_mesh
+			divider.position = solar_panel.position + Vector3(-0.8 + float(cell_x) * 0.32, 0.052, 0.0)
+			divider.rotation = solar_panel.rotation
+			divider.material_override = cell_material
+			divider.visibility_range_end = 150.0
+			divider.visibility_range_end_margin = 18.0
+			divider.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			add_child(divider)
+		var panel_leg := MeshInstance3D.new()
+		var panel_leg_mesh := BoxMesh.new()
+		panel_leg_mesh.size = Vector3(0.10, 0.32, 0.10)
+		panel_leg.mesh = panel_leg_mesh
+		panel_leg.position = solar_panel.position - Vector3(0.0, 0.20, 0.0)
+		panel_leg.rotation.x = -0.14
+		panel_leg.material_override = metal_material
+		panel_leg.visibility_range_end = 150.0
+		panel_leg.visibility_range_end_margin = 18.0
+		panel_leg.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		add_child(panel_leg)
 
 func _add_landmark_sign() -> void:
 	var poi: Dictionary = building_data.get("poi", {})
@@ -407,8 +488,12 @@ func _add_landmark_sign() -> void:
 	sign.name = "Real Place Name"
 	sign.text = name
 	sign.position = Vector3(float(center_data.get("x", 0.0)), _height + 2.4, -float(center_data.get("y", 0.0)))
-	sign.font_size = 24
-	sign.pixel_size = 0.011
+	sign.font_size = 30
+	sign.pixel_size = 0.009
+	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sign.visibility_range_end = 150.0
+	sign.visibility_range_end_margin = 18.0
+	sign.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	sign.modulate = Color(0.19, 0.12, 0.065)
 	sign.outline_size = 5
 	sign.outline_modulate = Color(0.9, 0.84, 0.71)
@@ -457,12 +542,17 @@ func _add_mesh_surface(tool: SurfaceTool, material: Material, node_name: String)
 	instance.mesh = mesh
 	instance.material_override = material
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	if node_name == "Mouldings, Frames and Balconies" or node_name == "Recessed Windows and Storefronts" or node_name == "Metalwork and Shutters" or node_name == "Storefront Signs and Sun Awnings":
+		instance.visibility_range_end = 190.0
+		instance.visibility_range_end_margin = 22.0
+		instance.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(instance)
 
 func _material(color: Color, roughness: float) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
 	material.roughness = roughness
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	return material
 
 func _signed_area(polygon: PackedVector2Array) -> float:
