@@ -44,9 +44,17 @@ The output includes source.osm.json, buildings.geojson, roads.geojson, building_
 
 Public maps can provide real road alignments and many building footprints, and this ESMP provides a site aerial plan plus a limited set of photographs. They do not provide a current photographic survey of every facade. Exact matching of each building requires identifiable street-level views from multiple directions (or photogrammetry / LiDAR), plus height measurements. Until then, the project must visibly distinguish mapped footprint, explicitly tagged height and photo-verified facade.
 
-## GTA SA integration is a later step
+## GTA SA integration status — staging assets generated
 
-This data is not yet converted into the GTA SA RenderWare world format and is not yet present in the game's live world. After extraction, footprints must be reconciled with the survey aerial; verified building meshes, collision, roads, terrain slopes and streaming sectors must then be generated for the native engine. No Rockstar proprietary assets are bundled by this branch.
+The pilot has now been exported into a GTA SA Android 2.10 staging package on the existing project branch. GitHub Actions run [#15](https://github.com/zqzqhesam11-blip/KafiaNet-Movie-Metadata-Engine/actions/runs/51961076938) completed successfully.
+
+The export keeps all 217 OSM building footprint meshes and the road/terrain source geometry as 241 source components, but consolidates them into seven spatial streaming models to fit the audited Android engine atomic-model store. The final package contains seven DFF models, seven COL3 records, seven IDE definitions, seven IPL placements and one IMG v2 archive. It uses model IDs 18631–18637. The exact OBB DATA preflight passed: 13,983 stock regular OBJ entries + 8 engine reservations + 7 map chunks = 13,998 / 14,000, leaving two regular atomic slots free.
+
+The existing WEAPONS.COL file and its default.dat directive are preserved unchanged. The new map collision is a separate additive COLFILE in gta.dat, with seven unique snyc0001–snyc0007 record names.
+
+This is still a staging asset package, not an APK or live game install. Third-party mods outside the extracted OBB DATA tree have not been audited, and Android startup/rendering/collision/streaming/performance tests remain to be done. No Rockstar proprietary assets are bundled by this branch.
+
+Full export notes: [GTASA_EXPORT.md](GTASA_EXPORT.md).
 
 ## First verified extraction run (26 December 2026)
 

@@ -72,23 +72,38 @@
     ]
   },
   "sunaynah_package_audit": {
-    "models": 241,
+    "models": 7,
+    "source_component_models": 241,
+    "building_footprints_preserved": 217,
+    "source_road_tiles": 16,
+    "source_terrain_tiles": 8,
+    "streamed_chunk_model_names": [
+      "snyc0001",
+      "snyc0002",
+      "snyc0003",
+      "snyc0004",
+      "snyc0005",
+      "snyc0006",
+      "snyc0007"
+    ],
     "model_id_range": [
       18631,
-      18871
+      18637
     ],
+    "engine_model_id_limit_exclusive": 20000,
     "stock_model_id_conflicts": [],
-    "model_id_conflict_check": "passed",
-    "regular_atomic_store": {
+    "stock_model_id_check": "passed against 58 IDE files from the user's extracted Android 2.10 OBB DATA tree",
+    "regular_atomic_model_store": {
       "current_regular_objs": 13983,
       "engine_internal_reserve": 8,
-      "custom_regular_models": 241,
-      "estimated_after_install": 14232,
+      "custom_regular_models": 7,
+      "estimated_after_install": 13998,
       "capacity": 14000,
-      "over_capacity_by": 232,
-      "fits": false
+      "available_before_sunaynah": 9,
+      "free_after_install": 2,
+      "fits": true
     },
-    "damage_atomic_store": {
+    "damage_atomic_model_store": {
       "existing": 69,
       "capacity": 70,
       "custom_damageable_models": 0,
@@ -96,21 +111,116 @@
       "remaining": 1
     },
     "img_slots": {
-      "estimated_used_after_install": 6,
+      "engine_builtin_slots": 2,
+      "existing_counted_game_directives": 3,
+      "estimated_used_before_sunaynah": 5,
+      "one_additional_archive": 1,
+      "estimated_after_install": 6,
       "capacity": 8,
-      "fits": true
+      "fits_for_original_obb_data": true,
+      "installed_third_party_img_mods_checked": false
     },
     "ipl_slots": {
-      "estimated_used_after_install": 54,
+      "generic_slot": 1,
+      "unique_existing_ipl_directives": 52,
+      "estimated_after_install": 54,
       "capacity": 256,
       "fits": true
     },
+    "geometry_limits": {
+      "chunk_grid_cell_size_m": 236,
+      "max_visual_vertices_in_one_chunk": 58122,
+      "max_visual_faces_in_one_chunk": 19374,
+      "max_abs_col3_local_coordinate_m": 203.52569,
+      "configured_vertex_limit": 60000,
+      "configured_face_limit": 60000,
+      "col3_signed_coordinate_half_span_limit_m": 245,
+      "source_triangle_and_face_material_preservation": true,
+      "building_footprints_preserved_without_mesh_simplification": 217
+    },
+    "renderware_package": {
+      "dff_files": 7,
+      "img_v2_entries": 7,
+      "img_archive_bytes": 8314880,
+      "col3_records": 7,
+      "combined_col_archive_bytes": 204860,
+      "ide_records": 7,
+      "ipl_records": 7,
+      "package_status": "passed",
+      "artifact_run_id": 51961076938,
+      "artifact_name": "sunaynah-gtasa-android-15",
+      "artifact_sha256": "ab47bc64ee3244539cf44a0acf4a1d7207a45c202175f9c9a984653c847abaf4",
+      "package_zip_name": "sunaynah-gtasa-android-staging.zip",
+      "package_zip_sha256": "75e2b31146b4858c597d4dd637bcec08bc22ce505ab8f9b43f4606da36337633"
+    },
     "collision_integration": {
-      "current_generic_slot_0": "MODELS\\COLL\\WEAPONS.COL",
-      "proposed_sunaynah_file": "MODELS\\COLL\\SUNAYNAH.COL",
-      "status": "needs_combined_collision_archive_or_equivalent_preserving_both",
-      "must_not_drop_existing_weapons_collision": true
-    }
+      "strategy": "separate additive COLFILE archives; do not concatenate or replace the stock WEAPONS.COL",
+      "existing_default_dat_directive": "COLFILE 0 MODELS\\COLL\\WEAPONS.COL",
+      "additional_gta_dat_directive": "COLFILE 0 MODELS\\COLL\\SUNAYNAH.COL",
+      "pinned_engine_route": "LoadLevel sends each COLFILE to CFileLoader::LoadCollisionFile at LEVEL_GENERIC; the loader accepts COLL, COL2 and COL3 records and resolves records by model name",
+      "existing_weapons_col": {
+        "file": "models/coll/weapons.col",
+        "size_bytes": 560,
+        "sha256": "389A5656E0496486E1C546E1E8FFD5399C1563C717F8238DCFDEE3B6756903E6",
+        "record_count": 5,
+        "record_tag": "COLL",
+        "record_names": [
+          "molotov",
+          "grenade",
+          "TearGas",
+          "missile",
+          "satchel"
+        ],
+        "retained_unchanged": true
+      },
+      "sunaynah_col": {
+        "file": "MODELS/COLL/SUNAYNAH.COL",
+        "size_bytes": 204860,
+        "sha256": "362208e3cd7e47053a837118b1f159f333231b0f1923fb9e3a82a83812994216",
+        "record_count": 7,
+        "record_tag": "COL3",
+        "record_names": [
+          "snyc0001",
+          "snyc0002",
+          "snyc0003",
+          "snyc0004",
+          "snyc0005",
+          "snyc0006",
+          "snyc0007"
+        ],
+        "model_ids_match_ide": true
+      },
+      "model_name_conflicts_with_weapons_col": [],
+      "stock_weapons_col_preserved": true,
+      "custom_records_additive": true,
+      "static_collision_archive_check": "passed"
+    },
+    "exact_data_preflight": {
+      "status": "passed",
+      "game_data_root": "D:\\GTA_Mod_Audit\\Sunaynah_OBB8_DATA\\DATA",
+      "ide_files_checked": 58,
+      "stock_model_ids": 14832,
+      "stock_model_id_conflicts": [],
+      "candidate_chunk_ids": [
+        18631,
+        18637
+      ],
+      "regular_atomic_store_free_after_install": 2,
+      "damage_atomic_store_fits": true,
+      "img_table_fits_for_original_obb": true,
+      "ipl_capacity_fits": true,
+      "weapons_col_records_parsed": 5,
+      "candidate_model_names_match_final_package": true,
+      "note": "The checker ran on the actual extracted DATA tree with a candidate IDE/manifest containing the exact seven model IDs/names emitted by the successfully validated package. Third-party mods outside the extracted OBB DATA tree were not audited."
+    },
+    "remaining_blockers": [
+      "Installed third-party mods were not included in the extracted OBB DATA audit; check their IDE/IMG changes before installation.",
+      "Android runtime launch, rendering, collision, streaming, performance and driving have not been tested."
+    ],
+    "previous_blockers_resolved": [
+      "241 separate model definitions exceeded the atomic store; spatial chunking now uses 7 definitions and leaves 2 regular atomic slots free.",
+      "WEAPONS.COL no longer needs to be merged or replaced; a second additive COLFILE uses distinct model names and preserves the stock archive."
+    ]
   },
   "blockers": [
     "The current pilot exports 241 separate regular object models, exceeding the verified atomic model store by 232.",
@@ -125,5 +235,6 @@
     "Rebuild and rerun the exact-data capacity checks, then perform Android runtime rendering, collision and streaming tests."
   ],
   "runtime_tested": false,
-  "installation_performed": false
+  "installation_performed": false,
+  "final_status": "passed_static_package_and_original_obb_preflight; runtime_pending"
 }
