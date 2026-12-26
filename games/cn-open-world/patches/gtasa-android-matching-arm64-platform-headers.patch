@@ -1,0 +1,12 @@
+diff --git a/tools/cc.sh b/tools/cc.sh
+--- a/tools/cc.sh
++++ b/tools/cc.sh
+@@ -45,6 +45,7 @@
+       -target aarch64-none-linux-android
+       -gcc-toolchain "$ANDROID_NDK_HOME/toolchains/aarch64-linux-android-4.9/prebuilt/linux-x86_64"
+       --sysroot="$ANDROID_NDK_HOME/sysroot"
+       -isystem "$ANDROID_NDK_HOME/sysroot/usr/include/aarch64-linux-android"
++      -isystem "$ANDROID_NDK_HOME/platforms/android-24/arch-arm64/usr/include"
+       -D__ANDROID_API__=24
+       -O2 -g -fpic -fno-strict-aliasing -fstack-protector -funwind-tables -fno-math-errno -ffp-contract=fast
+     ) ;;
