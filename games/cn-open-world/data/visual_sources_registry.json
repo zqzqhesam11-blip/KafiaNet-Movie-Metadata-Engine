@@ -1,0 +1,249 @@
+{
+  "schema_version": 1,
+  "project": "KafiaNet Open World — Al-Sunaynah, Ma'een, Sana'a, Yemen",
+  "purpose": "Reference-only inventory of publicly discoverable local photographs, photo reports and videos. It is not a licensed texture pack or a source of assumed building geometry.",
+  "policy": {
+    "no_unlocated_building_assignment": true,
+    "no_photo_repackaging_without_rights_review": true,
+    "building_assignment_requires": [
+      "verified camera capture GPS for the individual frame",
+      "verified camera heading and horizontal field of view",
+      "photo-specific reuse and attribution review before any image is distributed or baked into a texture"
+    ]
+  },
+  "sources": [
+    {
+      "id": "worldbank-unops-pwp-sunaina-street-2023",
+      "title": "YIUSEP-II — Environmental and Social Management Plan, Sanitation Network Sub-projects in Urban Areas",
+      "publisher": [
+        "World Bank Group",
+        "UNOPS",
+        "Public Works Project (Yemen)"
+      ],
+      "published_date": "2023-03-12",
+      "field_visit_period": "2022-06 to 2022-08",
+      "media_type": "pdf_photo_set",
+      "source_url": "https://documents1.worldbank.org/curated/en/099233003122341318/pdf/P17579104f2eb7010be0804673b19e918b.pdf#page=24",
+      "page_number": 24,
+      "photo_count": 2,
+      "coverage_type": "street_corridor",
+      "description": "Two street photographs captioned as rehabilitation of the branching street from al-Siteen Road to Al-Fateh Mosque in Al-Sunina neighborhood, Ma'een district.",
+      "location": {
+        "latitude": 15.35773056,
+        "longitude": 44.171975,
+        "role": "published_subproject_anchor_not_camera_position",
+        "confidence": "published_project_coordinate",
+        "note": "Coordinate in the report's subproject table; it is not the GPS position of either photograph."
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "publicly_disclosed_document; photo-specific reuse permission and attribution terms not verified",
+      "modeling_use": "street and neighborhood context; not an individual building facade match"
+    },
+    {
+      "id": "yementimes-life-struggle-al-sonaina-2012",
+      "title": "Life a struggle in Al-Sonaina",
+      "publisher": [
+        "Yemen Times"
+      ],
+      "photographer": [
+        "Ashraf Al-Muraqab",
+        "Ahmed Dawood"
+      ],
+      "published_date": "2012-10-18",
+      "media_type": "pdf_photo_essay",
+      "source_url": "https://yementimes.com/wp-content/uploads/2022/12/20121018_issue_1617_vol_XXII_8pages.pdf#page=8",
+      "page_number": 8,
+      "photo_count": 8,
+      "coverage_type": "neighborhood_context",
+      "description": "Photo essay with an elevated panorama and seven street/neighborhood scenes, including roads, shops, tightly packed buildings, an entrance and a sewer excavation.",
+      "location": {
+        "role": "named_neighborhood_no_capture_gps",
+        "confidence": "article_explicitly_names_al_sonaina"
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "copyright status and photo reuse permission not verified",
+      "modeling_use": "historic neighborhood layout and street-character context; not precise current facade geometry"
+    },
+    {
+      "id": "mazpress-souq-al-sunaynah-market",
+      "title": "Report accompanying a photograph of Souq Al-Sunaynah",
+      "publisher": [
+        "Maz Press"
+      ],
+      "media_type": "single_photo",
+      "source_url": "https://mazpress.com/news401.html",
+      "image_url": "https://mazpress.com/user_images/news/28-11-20-278787243.jpg",
+      "photo_count": 1,
+      "coverage_type": "market_context",
+      "location": {
+        "latitude": 15.35912,
+        "longitude": 44.17352,
+        "role": "named_market_place_anchor_not_camera_position",
+        "confidence": "named_market_map_listing",
+        "note": "Map point for the named Souq Al-Sunaynah place; not verified as the exact camera position."
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "copyright status and image reuse permission not verified",
+      "modeling_use": "market frontage, awnings, shopfront rhythm and street activity context; do not bind to a specific OSM footprint"
+    },
+    {
+      "id": "21sep-street-12-al-sanina-2022",
+      "title": "خبر سار لسكان حي السنينة في العاصمة صنعاء",
+      "publisher": [
+        "21 September"
+      ],
+      "published_date": "2022-08",
+      "media_type": "single_photo",
+      "source_url": "https://www.21sep.net/145919",
+      "image_url": "https://www.21sep.net/wp-content/uploads/2022/08/fdgdfgdf1_medium-750x405.jpg",
+      "photo_count": 1,
+      "coverage_type": "street_12_roadworks",
+      "description": "Photograph accompanying a report about opening and levelling Street 12 in southern Al-Sanina.",
+      "location": {
+        "role": "named_street_no_capture_gps",
+        "confidence": "article_names_street_12_and_al_sanina"
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "copyright status and image reuse permission not verified",
+      "modeling_use": "street surface, roadworks and surrounding-neighborhood context"
+    },
+    {
+      "id": "yemenpress-al-saniniyah-student-housing-2015",
+      "title": "Report concerning student housing in Al-Saniniyah",
+      "publisher": [
+        "Yemen Press"
+      ],
+      "published_date": "2015-08-31",
+      "media_type": "single_photo",
+      "source_url": "https://yemen-press.net/news53730.html",
+      "image_url": "https://media.alfanwahlah.net/yemen_press/news/yp31-08-2015-147238.jpg",
+      "photo_count": 1,
+      "coverage_type": "alley_context_low_confidence",
+      "description": "An alley/building photograph accompanying a report about an incident in the neighborhood; the image's exact capture location is not established.",
+      "location": {
+        "role": "article_context_only",
+        "confidence": "low_exact_photo_location_unverified"
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "copyright status and image reuse permission not verified",
+      "modeling_use": "low-confidence alley architecture reference only; do not assign to a named building"
+    },
+    {
+      "id": "alkhabar-al-sunaina-fire-report-2020",
+      "title": "صنعاء| الدفاع المدني يكشف حجم خسائر حريق السنينة وأسبابه (صور)",
+      "publisher": [
+        "Al-Khabar Al-Yemeni"
+      ],
+      "published_date": "2020-06-23",
+      "media_type": "single_photo",
+      "source_url": "https://alkhabaralyemeni.net/2020/06/23/92124/",
+      "image_url": "https://alkhabaralyemeni.net/wp-content/uploads/2020/06/105278351_399307981027940_4625138611473587126_n.jpg",
+      "photo_count": 1,
+      "coverage_type": "street_context_incident",
+      "description": "Street/building view included with a report explicitly about a fire in Al-Sunaina; it documents an incident scene, not a clean facade survey.",
+      "location": {
+        "role": "article_context_only",
+        "confidence": "neighborhood_named_exact_photo_location_unverified"
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "copyright status and image reuse permission not verified",
+      "modeling_use": "broad road/building context only; exclude incident damage from baseline geometry"
+    },
+    {
+      "id": "aqar-yemen-sunaina-building-listing",
+      "title": "Residential/investment building listing near Al-Sanina and 60th Street",
+      "publisher": [
+        "Aqar Yemen"
+      ],
+      "media_type": "property_listing_photo",
+      "source_url": "https://aqaralyemen.com/properties/sanaa-governorate/building/aamar-skny-oastthmary-llbyaa-shmal-alaaasm-snaaaaa-fy-alsnyn-kryb-sharaa-alstyn-alryysy-mkabl-sharaa-alrbat",
+      "image_url": "https://aqaralyemen.ams3.digitaloceanspaces.com/2501/conversions/6c0dbd46-e780-4d98-8e52-d09d787e1244-large.jpg",
+      "photo_count": 1,
+      "coverage_type": "candidate_building_typology",
+      "description": "A listing image for a multi-storey residential/investment building claimed to be near Al-Sanina, 60th Street and Al-Rabat Street. The exact plot is not geolocated.",
+      "location": {
+        "role": "listing_claim_no_verified_plot",
+        "confidence": "neighborhood_claim_only"
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "listing image reuse permission not verified",
+      "modeling_use": "typology reference only; not a specific OSM building match"
+    },
+    {
+      "id": "youtube-west-60th-to-sunaynah-bridge-2023",
+      "title": "استكشاف شارع الستين في اليمن - جولة في قلب صنعاء",
+      "publisher": [
+        "Yemen Land"
+      ],
+      "published_date": "2023-09-07",
+      "media_type": "video",
+      "source_url": "https://www.youtube.com/watch?v=pZVvAzV4YH4",
+      "photo_count": 0,
+      "coverage_type": "route_context",
+      "description": "Drive/walk-through style route along western 60th Street toward Jisr Al-Sunaynah; useful for the approach and entrance, not a complete survey of internal alleys.",
+      "location": {
+        "role": "route_endpoint_named_bridge",
+        "confidence": "video_description_names_sunaynah_bridge"
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "video copyright and frame reuse permission not verified",
+      "modeling_use": "main-road and entrance context; frame extraction and timestamp review still required"
+    },
+    {
+      "id": "youtube-rabat-road-near-sunaynah-bridge-2022",
+      "title": "صنعاء برع شعبي ابتهاجا بافتتاح مطعم بيت المندي شارع الرباط مقابل البنك قرب جسر السنينة",
+      "publisher": [
+        "Public YouTube upload"
+      ],
+      "published_date": "2022-02-13",
+      "media_type": "video",
+      "source_url": "https://www.youtube.com/watch?v=yW6e2pnTZpc",
+      "photo_count": 0,
+      "coverage_type": "local_event_context",
+      "description": "Video of an event near the Sunaynah bridge and Rabat Street; exact camera route and building identities are not verified.",
+      "location": {
+        "role": "near_bridge_named_place",
+        "confidence": "video_title_names_bridge_and_rabat_street"
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "video copyright and frame reuse permission not verified",
+      "modeling_use": "possible entrance/Rabat Street context after frame-by-frame location review"
+    },
+    {
+      "id": "exudras-sunaynah-entrance-bridge-project",
+      "title": "مشروع الجسر السطحي مدخل حي السنينة",
+      "publisher": [
+        "Executive Unit for Urban Roads and Projects"
+      ],
+      "media_type": "project_reference_page",
+      "source_url": "https://www.exudras.com/projects/مشروع-الجسر-السطحي-مدخل-حي-السنينة",
+      "photo_count": 0,
+      "coverage_type": "bridge_and_entrance_context",
+      "location": {
+        "role": "named_entrance_project_no_camera_gps",
+        "confidence": "project_title_names_sunaynah_entrance"
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "project page terms and any embedded media reuse permission not verified",
+      "modeling_use": "bridge/entrance location lead; verify project drawings and media separately"
+    },
+    {
+      "id": "telegram-ezzaldeen-hospital-public-channel",
+      "title": "قناة مستشفى الدكتور عز الدين الشيباني",
+      "publisher": [
+        "Dr. Ezzaldeen Al-Shaibani Hospital"
+      ],
+      "media_type": "public_channel_discovery_lead",
+      "source_url": "https://t.me/s/EzShibani",
+      "photo_count": 0,
+      "coverage_type": "near_bridge_discovery_lead",
+      "location": {
+        "role": "hospital_location_near_sunaynah_bridge",
+        "confidence": "public_channel_location_description"
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "channel posts and media rights not reviewed",
+      "modeling_use": "search lead only; most visible posts are medical and not neighborhood street imagery"
+    }
+  ]
+}
