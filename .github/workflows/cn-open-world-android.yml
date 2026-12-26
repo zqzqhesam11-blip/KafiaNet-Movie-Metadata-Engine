@@ -39,6 +39,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Install geospatial enrichment clients
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "shapely>=2.0,<3" overturemaps
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
@@ -78,6 +85,29 @@ jobs:
           assert data["radius_m"] == 250
           print("OSM snapshot:", counts, "source timestamp:", data.get("osm_base"))
           PY
+
+      - name: Fetch latest Overture buildings, building parts and road attributes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python games/cn-open-world/tools/fetch_overture_data.py \
+            --config games/cn-open-world/data/map_config.json \
+            --output-dir games/cn-open-world/data
+          python games/cn-open-world/tools/enrich_overture.py \
+            --map games/cn-open-world/data/map_features.json \
+            --buildings games/cn-open-world/data/overture_building.geojson \
+            --parts games/cn-open-world/data/overture_building_part.geojson \
+            --segments games/cn-open-world/data/overture_segment.geojson \
+            --report games/cn-open-world/data/overture_enrichment_report.json
+
+      - name: Audit public KartaView street image coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          python games/cn-open-world/tools/audit_kartaview_coverage.py \
+            --map games/cn-open-world/data/map_features.json \
+            --output games/cn-open-world/data/visual_coverage.json \
+            --radius-m 330
 
       - name: Download Godot 4.8 stable and matching Android templates
         shell: bash
@@ -165,5 +195,11 @@ jobs:
             games/cn-open-world/build/CN-Open-World-Android-debug.apk
             games/cn-open-world/build/SHA256SUMS.txt
             games/cn-open-world/data/map_features.json
+            games/cn-open-world/data/overture_sources.json
+            games/cn-open-world/data/overture_enrichment_report.json
+            games/cn-open-world/data/visual_coverage.json
+            games/cn-open-world/data/overture_building.geojson
+            games/cn-open-world/data/overture_building_part.geojson
+            games/cn-open-world/data/overture_segment.geojson
           if-no-files-found: error
           retention-days: 14
