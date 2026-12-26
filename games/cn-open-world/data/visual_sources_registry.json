@@ -311,6 +311,26 @@
       "building_assignment_allowed": false,
       "rights_status": "channel posts and media rights not reviewed",
       "modeling_use": "search lead only; most visible posts are medical and not neighborhood street imagery"
+    },
+    {
+      "id": "youtube-sunaynah-50th-street-surveillance-2024",
+      "title": "بكيمره مراقبه منتزه اجواء صنعاء هذا ماحصل بصناء في شارع الخمسين حي السنينه يتبع المقطع التالي",
+      "publisher": [
+        "Public YouTube upload"
+      ],
+      "published_date": "2024-12-07",
+      "media_type": "video",
+      "source_url": "https://www.youtube.com/watch?v=cD1-3_qnUjY",
+      "photo_count": 0,
+      "coverage_type": "street_50th_surveillance_video_lead",
+      "description": "The public video title explicitly mentions 50th Street in Al-Sunaynah and a surveillance-camera context. The recording's actual camera position, visible street span and building identities have not been reviewed frame by frame.",
+      "location": {
+        "role": "street_name_only_no_camera_gps",
+        "confidence": "video_title_names_50th_street_and_al_sunaynah"
+      },
+      "building_assignment_allowed": false,
+      "rights_status": "video copyright and frame reuse permission not verified",
+      "modeling_use": "Additional internal-street video review lead only; do not assign its frames to individual OSM buildings without verified camera pose and visible footprint match."
     }
   ]
 }
