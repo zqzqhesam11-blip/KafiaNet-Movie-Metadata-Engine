@@ -1,0 +1,63 @@
+name: Al-Sunaynah - approximate 3D buildings and streets
+
+on:
+  push:
+    branches:
+      - feature/sunaynah-true-buildings-20261226
+    paths:
+      - "games/cn-open-world/sunaynah/**"
+      - "tools/sunaynah/**"
+      - "requirements-sunaynah-3d.txt"
+      - ".github/workflows/sunaynah-3d-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sunaynah-3d-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Extract real footprints and build approximate 3D scene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout mapping branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install geometry dependencies
+        run: python -m pip install -r requirements-sunaynah-3d.txt
+      - name: Extract actual OpenStreetMap footprints and roads
+        run: |
+          python tools/sunaynah/extract_osm.py \
+            --config games/cn-open-world/sunaynah/area.json \
+            --output-dir build/sunaynah \
+            --strict
+      - name: Add published survey control points
+        run: cp games/cn-open-world/sunaynah/survey_control_points.geojson build/sunaynah/
+      - name: Generate approximate 3D buildings, roads and terrain
+        run: |
+          python tools/sunaynah/build_sunaynah_3d.py \
+            --data build/sunaynah \
+            --area-config games/cn-open-world/sunaynah/area.json \
+            --out build/sunaynah/models
+      - name: Upload 3D scene and audit metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: sunaynah-3d-pilot-${{ github.run_number }}
+          path: |
+            build/sunaynah/models/
+            build/sunaynah/quality_report.json
+            build/sunaynah/building_inventory.csv
+            build/sunaynah/buildings.geojson
+            build/sunaynah/roads.geojson
+          if-no-files-found: error
+          retention-days: 14
