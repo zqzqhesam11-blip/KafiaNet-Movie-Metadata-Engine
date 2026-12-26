@@ -70,27 +70,33 @@ out body geom;"""
 def fetch_tile(query: str, endpoints: list[str], timeout: int) -> dict[str, Any]:
     body = urllib.parse.urlencode({"data": query}).encode("utf-8")
     last_error: Exception | None = None
-    for endpoint in endpoints:
-        request = urllib.request.Request(
-            endpoint,
-            data=body,
-            headers={
-                "User-Agent": USER_AGENT,
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Accept": "application/json",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                payload = response.read()
-            result = json.loads(payload.decode("utf-8"))
-            if not isinstance(result.get("elements"), list):
-                raise ValueError("Overpass response has no elements array")
-            return result
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
-            last_error = exc
-    raise RuntimeError(f"All configured Overpass endpoints failed: {last_error}")
+    # Public Overpass instances occasionally return 429/502/504 under load.
+    # Retry all configured instances with bounded exponential backoff instead
+    # of silently accepting an incomplete tile.
+    for attempt in range(3):
+        for endpoint in endpoints:
+            request = urllib.request.Request(
+                endpoint,
+                data=body,
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Accept": "application/json",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=timeout) as response:
+                    payload = response.read()
+                result = json.loads(payload.decode("utf-8"))
+                if not isinstance(result.get("elements"), list):
+                    raise ValueError("Overpass response has no elements array")
+                return result
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
+                last_error = exc
+        if attempt < 2:
+            time.sleep(2 ** (attempt + 1))
+    raise RuntimeError(f"All configured Overpass retries failed after 3 rounds: {last_error}")
 
 
 def way_coordinates(element: dict[str, Any]) -> list[list[float]]:
