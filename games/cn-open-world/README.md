@@ -53,3 +53,11 @@ python games/cn-open-world/tools/fetch_osm_map.py --output games/cn-open-world/d
 
 © OpenStreetMap contributors — Open Database License (ODbL 1.0):
 https://www.openstreetmap.org/copyright
+
+## Public local imagery and video evidence registry
+
+The researched public-reference inventory is maintained at `data/visual_sources_registry.json`. It records the World Bank/UNOPS/PWP sanitation-project photographs for the branch street from 60th Street toward Al-Fateh Mosque, the 2012 Yemen Times Al-Sonaina photo essay, market and Street 12 photographs, and local video/property/project leads.
+
+The build runs `tools/audit_local_visual_sources.py` and publishes `data/visual_source_audit.json` as an artifact. A neighborhood name, article caption, property-listing claim, market point or project coordinate is **not** treated as the camera position of a photograph. A frame can be linked to an individual OSM building only when its individual camera GPS, heading and horizontal field of view are verified. The current registry contains contextual references and place/project anchors, not per-frame camera poses, so it does not assert any individual building facade match.
+
+Source URLs are research references only. Images and video frames are not copied into the repository or APK by this workflow. Obtain and record photo-specific reuse permission and attribution before baking images into textures or distributing them.
