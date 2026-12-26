@@ -144,18 +144,45 @@ func _create_roads() -> void:
 		_create_preview_roads()
 		return
 
-	var road_tool := SurfaceTool.new()
-	road_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var sidewalk_tool := SurfaceTool.new()
-	sidewalk_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var marking_tool := SurfaceTool.new()
-	marking_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var asphalt_tool := SurfaceTool.new()
+	asphalt_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var paved_tool := SurfaceTool.new()
+	paved_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var unsealed_tool := SurfaceTool.new()
+	unsealed_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var unknown_tool := SurfaceTool.new()
+	unknown_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var metal_tool := SurfaceTool.new()
+	metal_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var roads: Array = _map_features.get("roads", [])
+	var measured_widths := 0
+	var estimated_widths := 0
+	var tagged_asphalt := 0
+	var unknown_surfaces := 0
 	for road_variant in roads:
 		var road: Dictionary = road_variant
 		var width := clampf(float(road.get("width", 5.5)), 1.2, 18.0)
-		var highway := String(road.get("highway", "residential"))
+		if String(road.get("width_source", "")) == "osm_width":
+			measured_widths += 1
+		else:
+			estimated_widths += 1
+		var surface := String(road.get("surface", "unknown")).to_lower()
+		var road_tool: SurfaceTool = unknown_tool
+		match surface:
+			"asphalt":
+				road_tool = asphalt_tool
+				tagged_asphalt += 1
+			"paved", "concrete", "paving_stones", "sett", "cobblestone", "bricks":
+				road_tool = paved_tool
+			"unpaved", "ground", "dirt", "earth", "gravel", "fine_gravel", "compacted", "sand":
+				road_tool = unsealed_tool
+			"metal":
+				road_tool = metal_tool
+			_:
+				road_tool = unknown_tool
+				unknown_surfaces += 1
+
 		var fragments: Array = road.get("segments", [])
 		for fragment_variant in fragments:
 			var fragment: Array = fragment_variant
@@ -173,15 +200,23 @@ func _create_roads() -> void:
 				var direction := Vector3(segment.x, 0.0, segment.z).normalized()
 				var side := Vector3(-direction.z, 0.0, direction.x)
 				_append_strip(road_tool, a, b, side, width)
-				if highway not in ["footway", "path", "steps", "cycleway", "pedestrian"]:
-					_append_strip(sidewalk_tool, a, b, side, 1.1, width * 0.5 + 0.68)
-					_append_strip(sidewalk_tool, a, b, side, 1.1, -width * 0.5 - 0.68)
-					if highway in ["primary", "secondary", "tertiary", "trunk"]:
-						_append_center_dashes(marking_tool, a, b, side, length)
 
-	_commit_surface(road_tool, _make_surface_material(Color(0.105, 0.112, 0.118), 0.98, 1), "OSM Asphalt Network")
-	_commit_surface(sidewalk_tool, _make_surface_material(Color(0.57, 0.55, 0.50), 0.95, 2), "Roadside Walkways")
-	_commit_surface(marking_tool, _make_material(Color(0.91, 0.82, 0.58), 0.82), "Road Markings")
+	_commit_surface(asphalt_tool, _make_surface_material(Color(0.105, 0.112, 0.118), 0.98, 1), "OSM roads tagged asphalt; width may be estimated")
+	_commit_surface(paved_tool, _make_surface_material(Color(0.46, 0.45, 0.41), 0.98, 2), "OSM roads tagged paved or concrete; width may be estimated")
+	_commit_surface(unsealed_tool, _make_surface_material(Color(0.48, 0.42, 0.34), 0.99, 0), "OSM roads tagged unsealed; width may be estimated")
+	_commit_surface(unknown_tool, _make_surface_material(Color(0.43, 0.40, 0.35), 0.99, 0), "Road surface unknown; neutral placeholder")
+	var metal_material := _make_material(Color(0.34, 0.36, 0.36), 0.82)
+	metal_material.metallic = 0.28
+	_commit_surface(metal_tool, metal_material, "OSM roads tagged metal")
+
+	print(
+		"Road evidence: total=", roads.size(),
+		" explicit widths=", measured_widths,
+		" highway-class width estimates=", estimated_widths,
+		" explicitly asphalt=", tagged_asphalt,
+		" unknown surface tags=", unknown_surfaces,
+		" | sidewalks and lane markings omitted unless separately surveyed"
+	)
 
 func _append_strip(
 	tool: SurfaceTool, a: Vector3, b: Vector3, side: Vector3,
