@@ -70,7 +70,15 @@ class OSMMapBuilderTests(unittest.TestCase):
         self.assertFalse(_point_in_polygon(car, polygon))
         self.assertGreaterEqual(_building_clearance(player, [polygon]), 3.0)
         self.assertGreaterEqual(_building_clearance(car, [polygon]), 1.8)
-        self.assertEqual(spawn["source"], "nearest drivable OSM road; building-safe spawn")
+        self.assertEqual(spawn["source"], "nearest drivable OSM road; side-parked car; building-safe spawn")
+        heading = spawn["heading_rad"]
+        tangent = (-math.sin(heading), math.cos(heading))
+        dx, dy = car[0] - player[0], car[1] - player[1]
+        longitudinal = dx * tangent[0] + dy * tangent[1]
+        lateral = abs(dx * -tangent[1] + dy * tangent[0])
+        self.assertLessEqual(abs(longitudinal), 2.1)
+        self.assertGreaterEqual(lateral, 4.9)
+        self.assertLessEqual(math.hypot(dx, dy), 8.1)
 
     def test_real_roads_and_building_footprints_are_converted(self):
         def geo(east, north):

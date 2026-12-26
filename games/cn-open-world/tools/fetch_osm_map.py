@@ -231,13 +231,13 @@ def _building_clearance(point: tuple[float, float], polygons: list[list[tuple[fl
 
 
 def choose_spawn(roads: list[dict[str, Any]], buildings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Choose a road-side player point and a car point that avoid OSM footprints."""
+    """Choose a safe roadside player point and park the starter car beside, not in front of, the camera."""
     building_polygons = [
         [(float(point["x"]), float(point["y"])) for point in building.get("polygon", [])]
         for building in (buildings or [])
         if len(building.get("polygon", [])) >= 3
     ]
-    best: tuple[float, float, float, float, float, float, float, float] | None = None
+    best: tuple[float, float, float, float, float, float, float, float, float] | None = None
     non_drivable = {"footway", "path", "steps", "cycleway", "pedestrian"}
     for road in roads:
         if str(road.get("highway", "")) in non_drivable:
@@ -261,19 +261,7 @@ def choose_spawn(roads: list[dict[str, Any]], buildings: list[dict[str, Any]] | 
                 tx, ty = dx / length, dy / length
                 nx, ny = -ty, tx
                 player_offset = width * 0.5 + 2.2
-                car_choice: tuple[float, float, float] | None = None
-                for car_along in (6.0, -6.0, 9.0, -9.0):
-                    car_point = (px + tx * car_along, py + ty * car_along)
-                    if math.hypot(*car_point) > RADIUS_M - 5.0:
-                        continue
-                    car_clearance = _building_clearance(car_point, building_polygons)
-                    if car_clearance >= 1.8:
-                        car_choice = (car_point[0], car_point[1], car_clearance)
-                        break
-                if car_choice is None:
-                    continue
 
-                car_x, car_y, car_clearance = car_choice
                 for side in (1.0, -1.0):
                     player_point = (
                         px + nx * player_offset * side,
@@ -284,27 +272,66 @@ def choose_spawn(roads: list[dict[str, Any]], buildings: list[dict[str, Any]] | 
                     player_clearance = _building_clearance(player_point, building_polygons)
                     if player_clearance < 3.0:
                         continue
+
+                    # Park the starter car laterally beside the player. A car placed
+                    # along the road axis can sit directly between the third-person
+                    # camera and the character, hiding the character on first launch.
+                    car_choice: tuple[float, float, float, float, float] | None = None
+                    for car_side in (1.0, -1.0):
+                        for lateral_offset in (5.0, 6.0, 7.0, 8.0):
+                            for along_offset in (0.0, -2.0, 2.0):
+                                car_point = (
+                                    player_point[0] + nx * car_side * lateral_offset + tx * along_offset,
+                                    player_point[1] + ny * car_side * lateral_offset + ty * along_offset,
+                                )
+                                if math.hypot(*car_point) > RADIUS_M - 5.0:
+                                    continue
+                                separation = distance(player_point, car_point)
+                                if not 4.5 <= separation <= 10.0:
+                                    continue
+                                car_clearance = _building_clearance(car_point, building_polygons)
+                                if car_clearance < 1.8:
+                                    continue
+                                # Prefer a clear side parking spot, close enough to enter,
+                                # and with almost no component along the camera forward axis.
+                                car_score = (
+                                    abs(along_offset) * 0.35
+                                    + abs(lateral_offset - 6.0) * 0.18
+                                    + max(0.0, 4.0 - car_clearance) * 0.20
+                                )
+                                if car_choice is None or car_score < car_choice[0]:
+                                    car_choice = (
+                                        car_score, car_point[0], car_point[1],
+                                        car_clearance, along_offset,
+                                    )
+                    if car_choice is None:
+                        continue
+
+                    _, car_x, car_y, car_clearance, car_along = car_choice
                     score = (
                         road_distance
                         + max(0.0, 10.0 - player_clearance) * 0.12
                         + max(0.0, 5.0 - car_clearance) * 0.10
+                        + abs(car_along) * 0.05
                     )
                     if best is None or score < best[0]:
                         heading = math.atan2(-tx, ty)
                         best = (
                             score, player_point[0], player_point[1],
-                            car_x, car_y, heading, player_clearance, car_clearance,
+                            car_x, car_y, heading, player_clearance,
+                            car_clearance, car_along,
                         )
 
     if best is not None:
-        _, player_x, player_y, car_x, car_y, heading, player_clearance, car_clearance = best
+        _, player_x, player_y, car_x, car_y, heading, player_clearance, car_clearance, car_along = best
         return {
             "player": {"x": round(player_x, 3), "y": round(player_y, 3)},
             "car": {"x": round(car_x, 3), "y": round(car_y, 3)},
             "heading_rad": round(heading, 6),
             "player_clearance_m": round(player_clearance, 2),
             "car_clearance_m": round(car_clearance, 2),
-            "source": "nearest drivable OSM road; building-safe spawn",
+            "car_longitudinal_offset_m": round(car_along, 2),
+            "source": "nearest drivable OSM road; side-parked car; building-safe spawn",
         }
 
     # Last resort: search open ground rather than placing the player inside a building.
@@ -316,8 +343,8 @@ def choose_spawn(roads: list[dict[str, Any]], buildings: list[dict[str, Any]] | 
                 continue
             for heading in (0.0, math.pi * 0.5, math.pi, math.pi * 1.5):
                 car_point = (
-                    player_point[0] - math.sin(heading) * 6.0,
-                    player_point[1] + math.cos(heading) * 6.0,
+                    player_point[0] + math.cos(heading) * 6.0,
+                    player_point[1] + math.sin(heading) * 6.0,
                 )
                 if _building_clearance(car_point, building_polygons) >= 1.8:
                     return {
@@ -326,16 +353,15 @@ def choose_spawn(roads: list[dict[str, Any]], buildings: list[dict[str, Any]] | 
                         "heading_rad": round(heading, 6),
                         "player_clearance_m": round(_building_clearance(player_point, building_polygons), 2),
                         "car_clearance_m": round(_building_clearance(car_point, building_polygons), 2),
+                        "car_longitudinal_offset_m": 0.0,
                         "source": "safe open-ground fallback; no clear drivable-road spawn",
                     }
     return {
         "player": {"x": 20.0, "y": 30.0},
-        "car": {"x": 20.0, "y": 36.0},
+        "car": {"x": 26.0, "y": 30.0},
         "heading_rad": 0.0,
         "source": "last-resort fallback; open-ground search exhausted",
     }
-
-
 
 
 def attach_major_pois(buildings: list[dict[str, Any]], pois: list[dict[str, Any]]) -> None:
