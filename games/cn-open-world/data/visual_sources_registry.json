@@ -90,7 +90,21 @@
       "control_point_count": 12,
       "building_assignment_allowed": false,
       "rights_status": "Publicly disclosed ESMP; reuse terms for the embedded aerial imagery and plan sheet require separate review.",
-      "modeling_use": "Use to cross-check broad block/road arrangement and compare published control points with the extracted OSM geometry. Do not infer exact roof outlines or assign individual image pixels to buildings without georeferencing."
+      "modeling_use": "Use to cross-check broad block/road arrangement and compare published control points with the extracted OSM geometry. Do not infer exact roof outlines or assign individual image pixels to buildings without georeferencing.",
+      "reference_assets": [
+        {
+          "id": "01-4-13411-aerial-plan",
+          "asset_type": "aerial_plan",
+          "page_number": 15,
+          "pdf_page_index_zero_based": 14,
+          "caption": "Plan for the targeted area (SP ID: 01-4-13411), including the aerial image, marked control points and 12-row survey-control table.",
+          "visual_observations": "The sheet shows the settlement and road/block arrangement around the project corridor, the 60th Street edge and the plotted survey control points. It is a scanned project plan and has not been independently georeferenced as a current orthophoto.",
+          "reference_url": "https://documents1.worldbank.org/curated/en/099233003122341318/pdf/P17579104f2eb7010be0804673b19e918b.pdf#page=15",
+          "camera_pose_applicable": false,
+          "location_status": "project_plan_with_survey_controls_not_camera_imagery",
+          "building_assignment_allowed": false
+        }
+      ]
     },
     {
       "id": "yementimes-life-struggle-al-sonaina-2012",
