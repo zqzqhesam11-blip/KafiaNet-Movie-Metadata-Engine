@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "place": {
+    "name": "Al-Sunaynah / السنينة",
+    "district": "Ma'een",
+    "city": "Sana'a",
+    "country": "Yemen"
+  },
+  "reconstruction_zone": {
+    "id": "al-sunaynah-al-fateh-branch-01-4-13411",
+    "description": "Pilot acquisition envelope around the official UNOPS/PWP subproject 01-4-13411: branching street from Al-Siteen Road toward Al-Fateh Mosque.",
+    "bbox_wgs84": {
+      "south": 15.3563,
+      "west": 44.1694,
+      "north": 15.359,
+      "east": 44.1741
+    },
+    "bbox_is_administrative_boundary": false
+  },
+  "survey": {
+    "source": "UNOPS/PWP YIUSEP-II ESMP No. 1, 2023-03-12",
+    "subproject_id": "01-4-13411",
+    "utm_crs": "EPSG:32638",
+    "official_location_wgs84": {
+      "latitude": 15.35773056,
+      "longitude": 44.171975,
+      "coordinate_source": "Table 3: E 44°10'19.11\", N 15°21'27.83\""
+    },
+    "control_points": "survey_control_points.geojson",
+    "vertical_datum": "Not specified in the source; preserve published values but do not treat as verified orthometric heights."
+  },
+  "osm": {
+    "attribution": "© OpenStreetMap contributors",
+    "license": "Open Database License (ODbL)",
+    "source_url": "https://www.openstreetmap.org/",
+    "overpass_endpoints": [
+      "https://overpass-api.de/api/interpreter",
+      "https://overpass.kumi.systems/api/interpreter"
+    ],
+    "tile_degrees": 0.003
+  },
+  "evidence_policy": {
+    "no_random_building_heights": true,
+    "no_unobserved_facade_details": true,
+    "missing_height": "Keep null; retain any building:levels tag separately.",
+    "missing_facade": "Mark awaiting_reference; do not create an exact-looking facade without photographic evidence.",
+    "evidence_states": [
+      "surveyed",
+      "photo_verified",
+      "map_footprint_only",
+      "height_tagged",
+      "awaiting_reference"
+    ]
+  }
+}
