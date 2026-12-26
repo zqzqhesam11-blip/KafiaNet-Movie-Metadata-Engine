@@ -1,10 +1,10 @@
-; CN Open World — Godot 4 project
+; KafiaNet Open World — independent 3D Android game
 config_version=5
 
 [application]
-config/name="CN Open World"
+config/name="KafiaNet Open World"
 config/icon="res://icon.svg"
-config/description="Android open-world 3D prototype — Al-Sunainah, Sana'a"
+config/description="Independent open-world 3D game set in Al-Sunaynah, Sana'a — KafiaNet"
 run/main_scene="res://scenes/main.tscn"
 
 [display]
@@ -14,11 +14,13 @@ window/handheld/orientation=0
 window/stretch/mode="canvas_items"
 
 [rendering]
-renderer/rendering_method="gl_compatibility"
-renderer/rendering_method.mobile="gl_compatibility"
+; Desktop/editor: full Forward+ renderer.
+renderer/rendering_method="forward_plus"
+; Android/mobile: Godot's Vulkan-based Mobile renderer.
+renderer/rendering_method.mobile="mobile"
+anti_aliasing/quality/msaa_3d=2
 textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0.47, 0.66, 0.79, 1)
 
 [physics]
 3d/default_gravity=9.8
-

@@ -1,9 +1,10 @@
-name: CN Open World - Android APK
+name: KafiaNet Open World - Android ARM64 APK
 
 on:
   push:
     branches:
       - feature/cn-open-world-android-20261226
+      - feature/cn-open-world-mobile-engine-20261226
     paths:
       - "games/cn-open-world/**"
       - ".github/workflows/cn-open-world-android.yml"
@@ -18,7 +19,7 @@ concurrency:
 
 jobs:
   build-android:
-    name: Fetch OSM map and export Android APK
+    name: Fetch real Al-Sunaynah map and export Vulkan-ready Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -59,7 +60,7 @@ jobs:
       - name: Run OSM conversion unit tests
         run: python -m unittest discover -s games/cn-open-world/tests -v
 
-      - name: Fetch and convert real OSM roads and building footprints
+      - name: Fetch and validate real OSM roads and building footprints
         shell: bash
         run: |
           set -euo pipefail
@@ -133,14 +134,14 @@ jobs:
           GAME_DIR="$GITHUB_WORKSPACE/games/cn-open-world"
           "$GODOT_BIN" --headless --editor --path "$GAME_DIR" --quit
 
-      - name: Smoke-test the detailed Al-Sunainah scene
+      - name: Smoke-test the Al-Sunaynah world scene
         shell: bash
         run: |
           set -euo pipefail
           GAME_DIR="$GITHUB_WORKSPACE/games/cn-open-world"
           "$GODOT_BIN" --headless --path "$GAME_DIR" --quit-after 12
 
-      - name: Export arm64 Android debug APK
+      - name: Export Android ARM64 debug APK
         shell: bash
         run: |
           set -euo pipefail
@@ -156,7 +157,7 @@ jobs:
             > "$GAME_DIR/build/SHA256SUMS.txt"
           cat "$GAME_DIR/build/SHA256SUMS.txt"
 
-      - name: Upload APK and exact OSM map snapshot
+      - name: Upload Android APK, checksum and exact OSM snapshot
         uses: actions/upload-artifact@v4
         with:
           name: CN-Open-World-Android-debug-${{ github.run_number }}
