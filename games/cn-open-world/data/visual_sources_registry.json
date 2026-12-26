@@ -27,7 +27,7 @@
       "page_number": 24,
       "photo_count": 2,
       "coverage_type": "street_corridor",
-      "description": "Two street photographs captioned as rehabilitation of the branching street from al-Siteen Road to Al-Fateh Mosque in Al-Sunina neighborhood, Ma'een district.",
+      "description": "Two photographs on the page explicitly captioned for subproject 01-4-13411: the branching street from Al-Siteen Road to Al-Fateh Mosque in Al-Sunina neighborhood, Ma'een. The same ESMP includes a separate aerial target-area plan and a 12-row survey-control schedule for this subproject.",
       "location": {
         "latitude": 15.35773056,
         "longitude": 44.171975,
@@ -37,7 +37,60 @@
       },
       "building_assignment_allowed": false,
       "rights_status": "publicly_disclosed_document; photo-specific reuse permission and attribution terms not verified",
-      "modeling_use": "street and neighborhood context; not an individual building facade match"
+      "modeling_use": "The two captioned photographs are street-character references for this named project corridor only. The matching project plan is useful for block arrangement and control-point context. None of these pages provides individual photo-camera GPS/heading, so no photo is assigned to an OSM building.",
+      "reference_assets": [
+        {
+          "id": "01-4-13411-photo-01",
+          "asset_type": "photo",
+          "page_number": 24,
+          "pdf_page_index_zero_based": 23,
+          "caption": "Photograph 1 under project 1: rehabilitation of the branching street from Al-Siteen Road to Al-Fateh Mosque (Al-Sunina neighborhood), Ma'een district.",
+          "visual_observations": "Street-level view down a narrow neighborhood street, with multi-storey street-front buildings, shopfronts and parked vehicles. Use as corridor context; the exact camera point and facade identities are not published.",
+          "reference_url": "https://documents1.worldbank.org/curated/en/099233003122341318/pdf/P17579104f2eb7010be0804673b19e918b.pdf#page=24",
+          "camera_pose_verified": false,
+          "heading_verified": false,
+          "location_status": "project_corridor_caption_only_no_camera_gps",
+          "building_assignment_allowed": false
+        },
+        {
+          "id": "01-4-13411-photo-02",
+          "asset_type": "photo",
+          "page_number": 24,
+          "pdf_page_index_zero_based": 23,
+          "caption": "Photograph 2 under project 1: rehabilitation of the branching street from Al-Siteen Road to Al-Fateh Mosque (Al-Sunina neighborhood), Ma'een district.",
+          "visual_observations": "Closer street-level view of a frontage/entrance area with a parked vehicle, a doorway or gate and steps. It is not possible to identify a specific mapped building from the caption alone.",
+          "reference_url": "https://documents1.worldbank.org/curated/en/099233003122341318/pdf/P17579104f2eb7010be0804673b19e918b.pdf#page=24",
+          "camera_pose_verified": false,
+          "heading_verified": false,
+          "location_status": "project_corridor_caption_only_no_camera_gps",
+          "building_assignment_allowed": false
+        }
+      ]
+    },
+    {
+      "id": "worldbank-unops-pwp-sunaina-site-plan-2023",
+      "title": "YIUSEP-II ESMP No. 1 — target-area aerial plan and survey-control schedule for subproject 01-4-13411",
+      "publisher": [
+        "World Bank Group",
+        "UNOPS",
+        "Public Works Project (Yemen)"
+      ],
+      "published_date": "2023-03-12",
+      "media_type": "aerial_plan_and_survey_control_sheet",
+      "source_url": "https://documents1.worldbank.org/curated/en/099233003122341318/pdf/P17579104f2eb7010be0804673b19e918b.pdf#page=15",
+      "photo_count": 0,
+      "coverage_type": "target_area_aerial_context_and_control_points",
+      "description": "Aerial plan explicitly titled for subproject 01-4-13411. The sheet shows the target settlement pattern, the main 60th Street corridor and a 12-row UTM survey/control schedule. It is a project plan, not a current orthophoto survey with per-building facade identities.",
+      "location": {
+        "latitude": 15.35773056,
+        "longitude": 44.171975,
+        "role": "published_subproject_coordinate_not_camera_position",
+        "confidence": "project_coordinate_from_ESMP_table_3"
+      },
+      "control_point_count": 12,
+      "building_assignment_allowed": false,
+      "rights_status": "Publicly disclosed ESMP; reuse terms for the embedded aerial imagery and plan sheet require separate review.",
+      "modeling_use": "Use to cross-check broad block/road arrangement and compare published control points with the extracted OSM geometry. Do not infer exact roof outlines or assign individual image pixels to buildings without georeferencing."
     },
     {
       "id": "yementimes-life-struggle-al-sonaina-2012",
