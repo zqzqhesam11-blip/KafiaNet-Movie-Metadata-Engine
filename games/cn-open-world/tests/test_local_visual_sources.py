@@ -93,6 +93,58 @@ class LocalVisualSourceAuditTests(unittest.TestCase):
         self.assertNotIn("202", report["building_matches"])
         self.assertEqual(report["summary"]["verified_camera_frames"], 1)
 
+
+    def test_world_bank_project_photos_are_catalogued_but_not_assigned_to_buildings(self):
+        registry = {
+            "schema_version": 1,
+            "project": "Al-Sunaynah",
+            "sources": [
+                {
+                    "id": "worldbank-01-4-13411",
+                    "title": "Two captioned project photos",
+                    "source_url": "https://example.org/esmp.pdf#page=24",
+                    "photo_count": 2,
+                    "building_assignment_allowed": False,
+                    "location": {
+                        "latitude": CENTER["latitude"],
+                        "longitude": CENTER["longitude"],
+                        "role": "published_subproject_coordinate_not_camera_position",
+                    },
+                    "reference_assets": [
+                        {
+                            "id": "photo-01",
+                            "asset_type": "photo",
+                            "page_number": 24,
+                            "camera_pose_verified": False,
+                            "heading_verified": False,
+                            "location_status": "project_corridor_caption_only_no_camera_gps",
+                            "building_assignment_allowed": False,
+                        },
+                        {
+                            "id": "photo-02",
+                            "asset_type": "photo",
+                            "page_number": 24,
+                            "camera_pose_verified": False,
+                            "heading_verified": False,
+                            "location_status": "project_corridor_caption_only_no_camera_gps",
+                            "building_assignment_allowed": False,
+                        },
+                    ],
+                    "frames": [],
+                }
+            ],
+        }
+        report = audit(self.map_data, registry)
+        summary = report["summary"]
+        self.assertEqual(summary["catalogued_visual_assets"], 2)
+        self.assertEqual(summary["photo_assets_without_verified_camera_pose"], 2)
+        self.assertEqual(summary["verified_camera_frames"], 0)
+        self.assertEqual(summary["buildings_with_visual_frame_candidates"], 0)
+        self.assertEqual(summary["building_frame_links"], 0)
+        assets = report["sources"][0]["reference_assets"]
+        self.assertEqual([asset["id"] for asset in assets], ["photo-01", "photo-02"])
+        self.assertEqual(report["building_matches"], {})
+
     def test_frame_without_verified_heading_is_not_linked(self):
         registry = {
             "schema_version": 1,
