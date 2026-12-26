@@ -106,6 +106,8 @@ def audit(map_data: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
     sources_with_anchors = 0
     context_only_sources = 0
     total_photo_assets = 0
+    catalogued_visual_assets = 0
+    photo_assets_without_verified_camera_pose = 0
     warnings: list[str] = []
 
     for source in registry["sources"]:
@@ -121,6 +123,20 @@ def audit(map_data: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
             )
             anchor_in_aoi = anchor_distance <= radius_m
 
+        reference_assets = source.get("reference_assets", [])
+        if not isinstance(reference_assets, list):
+            raise ValueError(f"{source_id}: reference_assets must be an array")
+        catalogued_visual_assets += len(reference_assets)
+        photo_assets_without_verified_camera_pose += sum(
+            1 for asset in reference_assets
+            if isinstance(asset, dict)
+            and asset.get("asset_type") == "photo"
+            and not (
+                asset.get("camera_pose_verified") is True
+                and asset.get("heading_verified") is True
+                and _valid_coordinate(asset.get("latitude"), asset.get("longitude"))
+            )
+        )
         frames = source.get("frames", [])
         if not isinstance(frames, list):
             raise ValueError(f"{source_id}: frames must be an array")
@@ -202,6 +218,23 @@ def audit(map_data: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
             "image_url": source.get("image_url", ""),
             "page_number": source.get("page_number"),
             "photo_count": int(source.get("photo_count", 0)),
+            "catalogued_visual_assets": len(reference_assets),
+            "reference_assets": [
+                {
+                    "id": str(asset.get("id", "")),
+                    "asset_type": str(asset.get("asset_type", "unknown")),
+                    "page_number": asset.get("page_number"),
+                    "pdf_page_index_zero_based": asset.get("pdf_page_index_zero_based"),
+                    "caption": str(asset.get("caption", "")),
+                    "visual_observations": str(asset.get("visual_observations", "")),
+                    "reference_url": str(asset.get("reference_url", source.get("source_url", ""))),
+                    "camera_pose_verified": asset.get("camera_pose_verified") is True,
+                    "heading_verified": asset.get("heading_verified") is True,
+                    "location_status": str(asset.get("location_status", "not_recorded")),
+                    "building_assignment_allowed": asset.get("building_assignment_allowed") is True,
+                }
+                for asset in reference_assets if isinstance(asset, dict)
+            ],
             "coverage_type": source.get("coverage_type", ""),
             "anchor_role": location.get("role", "none"),
             "anchor_distance_from_map_center_m": (
@@ -234,6 +267,8 @@ def audit(map_data: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
         "summary": {
             "registered_sources": len(source_summaries),
             "photo_assets_referenced": total_photo_assets,
+            "catalogued_visual_assets": catalogued_visual_assets,
+            "photo_assets_without_verified_camera_pose": photo_assets_without_verified_camera_pose,
             "sources_with_place_or_project_anchors": sources_with_anchors,
             "context_only_sources": context_only_sources,
             "verified_camera_frames": verified_frame_count,
