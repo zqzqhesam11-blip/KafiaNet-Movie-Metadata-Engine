@@ -505,7 +505,7 @@ func _audit_runtime_geometry() -> void:
 		print("MAP_RUNTIME_OK | ", summary)
 	else:
 		_runtime_map_status = "خطأ في عرض الخريطة"
-		var failure_text := PackedStringArray(failures).join("; ")
+		var failure_text: String = "; ".join(PackedStringArray(failures))
 		push_error("MAP_RUNTIME_FAIL | " + failure_text + " | " + summary)
 		if DisplayServer.get_name() == "headless":
 			get_tree().quit(71)
