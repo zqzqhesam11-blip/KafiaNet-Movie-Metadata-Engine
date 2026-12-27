@@ -484,7 +484,7 @@ func _audit_runtime_geometry() -> void:
 		failures.append("nearest OSM building center is more than 35m from player spawn")
 
 	_runtime_map_status = "الطرق: %d | المباني: %d/%d" % [
-		_runtime_road_mesh_surfaces,
+		roads.size(),
 		_runtime_building_nodes_with_mesh,
 		buildings.size()
 	]
