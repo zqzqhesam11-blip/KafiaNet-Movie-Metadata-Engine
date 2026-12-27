@@ -23,6 +23,29 @@ class LocalVisualSourceAuditTests(unittest.TestCase):
             ],
         }
 
+    def test_private_user_upload_can_be_catalogued_without_fabricating_a_public_url(self):
+        registry = {
+            "schema_version": 1,
+            "project": "test",
+            "sources": [
+                {
+                    "id": "private-upload",
+                    "title": "Private photo archive",
+                    "private_upload": True,
+                    "photo_count": 7,
+                    "building_assignment_allowed": False,
+                    "rights_status": "private source; do not redistribute",
+                    "modeling_use": "area context only",
+                    "frames": [],
+                }
+            ],
+        }
+        report = audit(self.map_data, registry)
+        self.assertEqual(report["summary"]["registered_sources"], 1)
+        self.assertEqual(report["summary"]["building_frame_links"], 0)
+        self.assertEqual(report["sources"][0]["source_url"], "")
+        self.assertEqual(report["sources"][0]["status"], "neighborhood_context_only_no_camera_gps")
+
     def test_project_and_place_anchors_are_not_camera_positions(self):
         registry = {
             "schema_version": 1,

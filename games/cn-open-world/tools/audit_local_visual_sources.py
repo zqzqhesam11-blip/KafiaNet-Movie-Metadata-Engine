@@ -68,7 +68,15 @@ def validate_registry(registry: dict[str, Any]) -> None:
         if not source_id or source_id in seen:
             raise ValueError(f"source id is blank or duplicated: {source_id!r}")
         seen.add(source_id)
-        if not str(source.get("source_url", "")).startswith(("https://", "http://")):
+        source_url = str(source.get("source_url", "")).strip()
+        if source.get("private_upload") is True:
+            if source_url:
+                raise ValueError(f"{source_id}: private upload must not expose a public source_url")
+            if source.get("building_assignment_allowed") is not False:
+                raise ValueError(f"{source_id}: private upload cannot authorize building assignment")
+            if source.get("frames", []) or source.get("reference_assets", []):
+                raise ValueError(f"{source_id}: private upload must remain context-only without public frame assets")
+        elif not source_url.startswith(("https://", "http://")):
             raise ValueError(f"{source_id}: source_url must be an HTTP(S) URL")
         photo_count = source.get("photo_count", 0)
         if not isinstance(photo_count, int) or photo_count < 0:

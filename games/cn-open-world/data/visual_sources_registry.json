@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "project": "KafiaNet Open World — Al-Sunaynah, Ma'een, Sana'a, Yemen",
-  "purpose": "Reference-only inventory of publicly discoverable local photographs, photo reports and videos. It is not a licensed texture pack or a source of assumed building geometry.",
+  "purpose": "Reference-only inventory of publicly discoverable local visual sources and private user-supplied image context. It is not a licensed texture pack or a source of assumed building geometry.",
   "policy": {
     "no_unlocated_building_assignment": true,
     "no_photo_repackaging_without_rights_review": true,
@@ -342,7 +342,6 @@
       "publisher": [
         "User-provided private upload"
       ],
-      "published_date": "2026-12-27",
       "media_type": "user_uploaded_image_archive",
       "photo_count": 7,
       "coverage_type": "candidate_commercial_street_context_near_al_nasser",
@@ -355,7 +354,9 @@
       "camera_pose_verified": false,
       "building_assignment_allowed": false,
       "rights_status": "User-provided private images; source files are deliberately not committed to the public repository or embedded in the APK.",
-      "modeling_use": "Area-level visual prior only. Do not bind any facade to an OSM building until camera position, heading, field of view and footprint are verified."
+      "modeling_use": "Area-level visual prior only. Do not bind any facade to an OSM building until camera position, heading, field of view and footprint are verified.",
+      "private_upload": true,
+      "received_date": "2026-12-27"
     }
   ]
 }
