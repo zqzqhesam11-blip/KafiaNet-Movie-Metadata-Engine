@@ -86,6 +86,15 @@ jobs:
           print("OSM snapshot:", counts, "source timestamp:", data.get("osm_base"))
           PY
 
+      - name: Verify roads and buildings are within 250m of the player spawn
+        shell: bash
+        run: |
+          set -euo pipefail
+          python games/cn-open-world/tools/audit_runtime_map_geometry.py \
+            --map games/cn-open-world/data/map_features.json \
+            --report games/cn-open-world/data/map_runtime_geometry_report.json \
+            --radius-m 250
+
       - name: Fetch latest Overture buildings, building parts and road attributes
         shell: bash
         run: |
@@ -229,7 +238,12 @@ jobs:
         run: |
           set -euo pipefail
           GAME_DIR="$GITHUB_WORKSPACE/games/cn-open-world"
-          "$GODOT_BIN" --headless --path "$GAME_DIR" --quit-after 12
+          "$GODOT_BIN" --headless --path "$GAME_DIR" --quit-after 12 2>&1 | tee "$RUNNER_TEMP/world-smoke.log"
+          grep -q "MAP_RUNTIME_OK" "$RUNNER_TEMP/world-smoke.log"
+          if grep -q "MAP_RUNTIME_FAIL" "$RUNNER_TEMP/world-smoke.log"; then
+            echo "Runtime map geometry validation failed."
+            exit 1
+          fi
 
       - name: Export Android ARM64 debug APK
         shell: bash
@@ -247,6 +261,24 @@ jobs:
             > "$GAME_DIR/build/SHA256SUMS.txt"
           cat "$GAME_DIR/build/SHA256SUMS.txt"
 
+      - name: Verify APK contains the audited OSM geometry resource
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import zipfile
+          from pathlib import Path
+          apk = Path("games/cn-open-world/build/CN-Open-World-Android-debug.apk")
+          with zipfile.ZipFile(apk) as bundle:
+              resource = "assets/data/map_features.json"
+              assert resource in bundle.namelist(), f"missing {resource} in APK"
+              data = json.loads(bundle.read(resource).decode("utf-8"))
+          assert data["counts"]["roads"] >= 10, data["counts"]
+          assert data["counts"]["buildings"] >= 20, data["counts"]
+          print("APK_MAP_RESOURCE_OK:", data["counts"], "spawn:", data["spawn"]["player"])
+          PY
+
       - name: Upload Android APK, checksum, map and visual evidence audit
         uses: actions/upload-artifact@v4
         with:
@@ -255,6 +287,7 @@ jobs:
             games/cn-open-world/build/CN-Open-World-Android-debug.apk
             games/cn-open-world/build/SHA256SUMS.txt
             games/cn-open-world/data/map_features.json
+            games/cn-open-world/data/map_runtime_geometry_report.json
             games/cn-open-world/data/overture_sources.json
             games/cn-open-world/data/overture_enrichment_report.json
             games/cn-open-world/data/visual_coverage.json

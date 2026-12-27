@@ -9,6 +9,12 @@ const MAP_RADIUS: float = 300.0
 var _rng := RandomNumberGenerator.new()
 var _map_features: Dictionary = {}
 var _has_osm_map := false
+var _runtime_road_mesh_surfaces := 0
+var _runtime_road_vertices := 0
+var _runtime_building_nodes := 0
+var _runtime_building_nodes_with_mesh := 0
+var _runtime_building_mesh_surfaces := 0
+var _runtime_map_status := "جاري فحص الخريطة"
 
 func _ready() -> void:
 	_rng.seed = 26122026
@@ -21,6 +27,7 @@ func _ready() -> void:
 	_create_poi_markers()
 	_create_boundary()
 	_spawn_player_and_car()
+	_audit_runtime_geometry()
 	_spawn_hud()
 
 func _load_map_features() -> void:
@@ -245,6 +252,12 @@ func _commit_surface(tool: SurfaceTool, material: Material, node_name: String) -
 	var mesh := tool.commit()
 	if mesh == null or mesh.get_surface_count() == 0:
 		return
+	for surface_index in range(mesh.get_surface_count()):
+		var arrays: Array = mesh.surface_get_arrays(surface_index)
+		if arrays.size() > Mesh.ARRAY_VERTEX:
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			_runtime_road_vertices += vertices.size()
+	_runtime_road_mesh_surfaces += mesh.get_surface_count()
 	var instance := MeshInstance3D.new()
 	instance.name = node_name
 	instance.mesh = mesh
@@ -274,6 +287,20 @@ func _create_osm_building(building: Dictionary) -> void:
 	model.set_script(BUILDING_SCRIPT)
 	model.set("building_data", building)
 	add_child(model)
+	_runtime_building_nodes += 1
+	var model_surfaces := 0
+	var has_visible_mesh := false
+	for child in model.get_children():
+		if child is MeshInstance3D:
+			var mesh_instance := child as MeshInstance3D
+			if mesh_instance.visible and mesh_instance.mesh != null:
+				var bounds := mesh_instance.mesh.get_aabb()
+				if bounds.size.length_squared() > 0.0001:
+					has_visible_mesh = true
+					model_surfaces += mesh_instance.mesh.get_surface_count()
+	_runtime_building_mesh_surfaces += model_surfaces
+	if has_visible_mesh:
+		_runtime_building_nodes_with_mesh += 1
 
 func _create_preview_buildings() -> void:
 	var material := _make_material(Color(0.78, 0.72, 0.62), 0.94)
@@ -393,11 +420,113 @@ func _spawn_player_and_car() -> void:
 	car.rotation.y = heading
 	add_child(car)
 
+
+func _audit_runtime_geometry() -> void:
+	var failures: Array[String] = []
+	var roads: Array = _map_features.get("roads", [])
+	var buildings: Array = _map_features.get("buildings", [])
+	var spawn: Dictionary = _map_features.get("spawn", {})
+	var player_spawn: Dictionary = spawn.get("player", {})
+	var player_point := Vector2(
+		float(player_spawn.get("x", 20.0)),
+		float(player_spawn.get("y", 30.0))
+	)
+	var nearby_buildings := 0
+	var nearest_building_center := 1.0e20
+	for building_variant in buildings:
+		var building: Dictionary = building_variant
+		var center: Dictionary = building.get("center", {})
+		var center_point := Vector2(
+			float(center.get("x", 0.0)),
+			float(center.get("y", 0.0))
+		)
+		var center_distance := center_point.distance_to(player_point)
+		nearest_building_center = minf(nearest_building_center, center_distance)
+		if center_distance <= 250.0:
+			nearby_buildings += 1
+
+	var nearby_road_segments := 0
+	var nearest_road_distance := 1.0e20
+	for road_variant in roads:
+		var road: Dictionary = road_variant
+		var fragments: Array = road.get("segments", [])
+		for fragment_variant in fragments:
+			var fragment: Array = fragment_variant
+			for index in range(fragment.size() - 1):
+				var a_data: Dictionary = fragment[index]
+				var b_data: Dictionary = fragment[index + 1]
+				var a := Vector2(float(a_data.get("x", 0.0)), float(a_data.get("y", 0.0)))
+				var b := Vector2(float(b_data.get("x", 0.0)), float(b_data.get("y", 0.0)))
+				var segment_distance := _point_segment_distance(player_point, a, b)
+				nearest_road_distance = minf(nearest_road_distance, segment_distance)
+				if segment_distance <= 250.0:
+					nearby_road_segments += 1
+
+	if not _has_osm_map:
+		failures.append("OSM map file missing or contains empty road/building arrays")
+	if String(_map_features.get("units", "")).find("x=east") < 0:
+		failures.append("map coordinate metadata does not declare local east/north metres")
+	if String(_map_features.get("units", "")).find("Godot world z=-y") < 0:
+		failures.append("map coordinate metadata does not declare Godot z=-north conversion")
+	if roads.is_empty() or _runtime_road_mesh_surfaces == 0 or _runtime_road_vertices < 60:
+		failures.append("OSM roads did not produce visible mesh surfaces")
+	if buildings.is_empty() or _runtime_building_nodes < 10:
+		failures.append("OSM building nodes were not instantiated")
+	if _runtime_building_nodes_with_mesh < 10 or _runtime_building_mesh_surfaces < 20:
+		failures.append("OSM building footprints did not produce visible mesh surfaces")
+	if nearby_buildings < 20:
+		failures.append("fewer than 20 building footprints are within 250m of player spawn")
+	if nearby_road_segments < 10:
+		failures.append("fewer than 10 road segments are within 250m of player spawn")
+	if nearest_road_distance > 20.0:
+		failures.append("nearest OSM road is more than 20m from player spawn")
+	if nearest_building_center > 35.0:
+		failures.append("nearest OSM building center is more than 35m from player spawn")
+
+	_runtime_map_status = "الطرق: %d | المباني: %d/%d" % [
+		_runtime_road_mesh_surfaces,
+		_runtime_building_nodes_with_mesh,
+		buildings.size()
+	]
+	var summary := (
+		"roads=%d road_mesh_surfaces=%d road_vertices=%d "
+		+ "road_segments_250m=%d buildings=%d building_nodes=%d "
+		+ "building_nodes_with_mesh=%d building_mesh_surfaces=%d "
+		+ "buildings_250m=%d nearest_road_m=%.2f nearest_building_center_m=%.2f "
+		+ "player_spawn=(%.3f,%.3f)"
+	) % [
+		roads.size(), _runtime_road_mesh_surfaces, _runtime_road_vertices,
+		nearby_road_segments, buildings.size(), _runtime_building_nodes,
+		_runtime_building_nodes_with_mesh, _runtime_building_mesh_surfaces,
+		nearby_buildings, nearest_road_distance, nearest_building_center,
+		player_point.x, player_point.y
+	]
+	if failures.is_empty():
+		print("MAP_RUNTIME_OK | ", summary)
+	else:
+		_runtime_map_status = "خطأ في عرض الخريطة"
+		var failure_text := "; ".join(failures)
+		push_error("MAP_RUNTIME_FAIL | " + failure_text + " | " + summary)
+		if DisplayServer.get_name() == "headless":
+			get_tree().quit(71)
+		else:
+			print("MAP_RUNTIME_FAIL | ", failure_text, " | ", summary)
+
+
+func _point_segment_distance(point: Vector2, a: Vector2, b: Vector2) -> float:
+	var segment := b - a
+	var length_squared := segment.length_squared()
+	if length_squared < 0.0001:
+		return point.distance_to(a)
+	var t := clampf((point - a).dot(segment) / length_squared, 0.0, 1.0)
+	return point.distance_to(a + segment * t)
+
 func _spawn_hud() -> void:
 	var canvas := CanvasLayer.new()
 	canvas.name = "MobileHUD"
 	var hud := Control.new()
 	hud.set_script(HUD_SCRIPT)
+	hud.set("map_status", _runtime_map_status)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	canvas.add_child(hud)
 	add_child(canvas)

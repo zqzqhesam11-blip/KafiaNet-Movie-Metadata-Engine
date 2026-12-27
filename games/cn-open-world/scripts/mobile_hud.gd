@@ -2,6 +2,8 @@ extends Control
 
 const BUTTON_SIZE := Vector2(66.0, 66.0)
 
+@export var map_status: String = "الخريطة لم تُفحص"
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -33,6 +35,29 @@ func _ready() -> void:
 	location_label.add_theme_constant_override("shadow_offset_y", 2)
 	location_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(location_label)
+
+	var geometry_label := Label.new()
+	geometry_label.name = "Runtime Map Geometry Status"
+	geometry_label.text = map_status
+	geometry_label.anchor_left = 0.5
+	geometry_label.anchor_right = 0.5
+	geometry_label.anchor_top = 0.0
+	geometry_label.anchor_bottom = 0.0
+	geometry_label.offset_left = -170.0
+	geometry_label.offset_right = 170.0
+	geometry_label.offset_top = 42.0
+	geometry_label.offset_bottom = 64.0
+	geometry_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	geometry_label.add_theme_font_size_override("font_size", 13)
+	geometry_label.add_theme_color_override(
+		"font_color",
+		Color(1.0, 0.35, 0.28) if map_status.begins_with("خطأ") else Color(0.91, 0.96, 0.91)
+	)
+	geometry_label.add_theme_color_override("font_shadow_color", Color(0.04, 0.05, 0.06, 0.95))
+	geometry_label.add_theme_constant_override("shadow_offset_x", 1)
+	geometry_label.add_theme_constant_override("shadow_offset_y", 2)
+	geometry_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(geometry_label)
 
 	var attribution := Label.new()
 	attribution.text = "© OpenStreetMap contributors — ODbL 1.0"
