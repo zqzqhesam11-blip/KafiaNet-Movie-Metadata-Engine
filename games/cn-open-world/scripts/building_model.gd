@@ -157,7 +157,7 @@ func _build_context_facade(
 	frame_tool: SurfaceTool,
 	data: Dictionary
 ) -> void:
-	var building_id := abs(int(data.get("id", 0)))
+	var building_id: int = abs(int(data.get("id", 0)))
 	var longest_edge := -1
 	var longest_length := 0.0
 	for index in range(polygon.size()):
