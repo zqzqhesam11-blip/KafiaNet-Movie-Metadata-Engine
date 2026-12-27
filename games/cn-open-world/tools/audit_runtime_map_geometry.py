@@ -69,6 +69,7 @@ def audit_map(data: dict[str, Any], radius_m: float = 250.0) -> dict[str, Any]:
     buildings_near = 0
     valid_buildings = 0
     max_building_radius = 0.0
+    max_building_center_radius = 0.0
     for building in buildings:
         polygon = building.get("polygon", [])
         if len(polygon) < 3:
@@ -79,13 +80,28 @@ def audit_map(data: dict[str, Any], radius_m: float = 250.0) -> dict[str, Any]:
                 raise ValueError(f"building {building.get('id')} contains non-finite coordinates")
             max_building_radius = max(max_building_radius, math.hypot(x, y))
         center = building.get("center") or dict(zip(("x", "y"), polygon_center(polygon)))
-        distance = math.hypot(float(center["x"]) - player[0], float(center["y"]) - player[1])
+        center_x, center_y = float(center["x"]), float(center["y"])
+        if not math.isfinite(center_x) or not math.isfinite(center_y):
+            raise ValueError(f"building {building.get('id')} contains a non-finite center")
+        max_building_center_radius = max(
+            max_building_center_radius, math.hypot(center_x, center_y)
+        )
+        distance = math.hypot(center_x - player[0], center_y - player[1])
         nearest_building_center = min(nearest_building_center, distance)
         valid_buildings += 1
         if distance <= radius_m:
             buildings_near += 1
-    if max_building_radius > map_radius + 5.0:
-        raise ValueError(f"building coordinates exceed map radius: {max_building_radius:.2f}m")
+    # Overpass selects ways intersecting its radius but returns their complete
+    # polygons; building outlines are not clipped to the query circle. Permit
+    # a small, explicit edge margin while still rejecting stray map geometry.
+    if max_building_center_radius > map_radius + 15.0:
+        raise ValueError(
+            f"building centers exceed the Overpass edge margin: {max_building_center_radius:.2f}m"
+        )
+    if max_building_radius > map_radius + 35.0:
+        raise ValueError(
+            f"building polygon vertices exceed the Overpass edge margin: {max_building_radius:.2f}m"
+        )
     if valid_buildings == 0:
         raise ValueError("no valid building polygons were found")
     if road_segments_near < 10 or nearest_road > 20.0:
@@ -114,6 +130,7 @@ def audit_map(data: dict[str, Any], radius_m: float = 250.0) -> dict[str, Any]:
         "nearest_building_center_m": round(nearest_building_center, 3),
         "max_road_coordinate_radius_m": round(max_road_radius, 3),
         "max_building_coordinate_radius_m": round(max_building_radius, 3),
+        "max_building_center_radius_m": round(max_building_center_radius, 3),
         "coordinate_conversion": "world=(east, elevation, -north)",
     }
 
