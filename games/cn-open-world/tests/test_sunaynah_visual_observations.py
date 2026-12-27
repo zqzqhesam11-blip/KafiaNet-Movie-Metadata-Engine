@@ -56,6 +56,22 @@ class SunaynahVisualObservationTests(unittest.TestCase):
         self.assertEqual(report["summary"]["pending_video_reviews"], 1)
         self.assertEqual(report["observations"][0]["building_refs"], [])
 
+    def test_private_upload_archive_is_counted_but_never_assigned_to_a_building(self):
+        self.registry["sources"].append({"id": "private-upload"})
+        self.index["observations"].append({
+            "id": "private-photo-pack",
+            "source_id": "private-upload",
+            "media_reference": {"kind": "user_upload_archive", "archive_filename": "555.rar", "image_count": 7},
+            "camera_pose_verified": False,
+            "building_assignment_allowed": False,
+            "building_refs": [],
+            "visible_evidence": ["A pale tower and arched street facade are visible."],
+            "not_proven": ["No camera pose or individual building match is verified."],
+        })
+        report = validate(self.index, self.registry)
+        self.assertEqual(report["summary"]["building_specific_observations"], 0)
+        self.assertEqual(report["summary"]["user_uploaded_photos"], 7)
+
     def test_unknown_source_is_rejected(self):
         self.index["observations"][0]["source_id"] = "not-in-registry"
         with self.assertRaisesRegex(ValueError, "unknown source_id"):

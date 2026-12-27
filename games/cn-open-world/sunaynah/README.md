@@ -124,3 +124,14 @@ Example observation structure (replace every placeholder with measurements; the 
     }
 
 The derived latitude/longitude is a local-map resection result, not GPS metadata. A weak fit is rejected rather than forced onto the nearest building. Keep original images private; this repository stores the solver and evidence rules, not the user's photos, faces, or private file paths. Camera placement is only the first stage: exact facade dimensions and textures still require image measurement and source-rights review.
+
+
+## User-supplied street screenshots — reviewed 27 December 2026
+
+The private archive `555.rar` contains seven JPG screenshots. The original image files are deliberately not stored in this public repository or embedded in the APK. One screenshot shows a media player with a video frame; it is not the original MP4.
+
+The images show a paved, dense commercial street; a pale multi-storey tower with a narrow blue/green glazed strip and stacked hotel/shop signs; a nearby beige/stone-clad facade with repeated arched blue-framed windows; overhead utility cables; ground-floor shops; passenger vehicles, motorcycles and small three-wheel utility vehicles. A visible `AL-NASSER` sign is a locality clue only.
+
+The screenshots have no GPS camera coordinates or verified heading/FOV. Their tower and arched facade are **not yet assigned to any OSM building ID**. Filename times are screenshot times, not proven original capture times.
+
+For the playable Godot world, missing-height OSM buildings now receive **contextual visual estimates**: one to four floors based on footprint/use classes, cream/beige local palette, blue-toned upper windows, pale floor bands, sparse ground-floor shopfronts and occasional roof water tanks. These are clearly separate from tagged or remote-sensing heights. OSM footprint locations remain source geometry; estimated floor counts and facade details are not measured facts. Building-specific photo geometry still requires accepted camera resection and an unambiguous OSM footprint match.

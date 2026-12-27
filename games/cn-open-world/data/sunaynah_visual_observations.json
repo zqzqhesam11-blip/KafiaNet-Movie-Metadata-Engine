@@ -12,7 +12,8 @@
     ],
     "source_media_downloaded": false,
     "source_media_embedded_in_apk": false,
-    "unknown_geometry_must_remain_unknown": true
+    "unknown_geometry_must_remain_unknown": true,
+    "local_user_uploads_committed": false
   },
   "observations": [
     {
@@ -545,6 +546,38 @@
       ],
       "modeling_use": "Typology lead only; do not use as an individual building model or texture for an unverified footprint.",
       "rights_status": "Listing image reuse permission not verified."
+    },
+    {
+      "id": "user-555-pack-commercial-corridor-context",
+      "source_id": "user-private-555-photo-pack-2026-12-27",
+      "media_reference": {
+        "kind": "user_upload_archive",
+        "archive_filename": "555.rar",
+        "image_count": 7,
+        "note": "Seven JPG screenshots; one item shows a video player displaying a frame, not the original MP4."
+      },
+      "content_type": "multi_view_commercial_street_context",
+      "capture_time_status": "Filename timestamps describe screenshot creation; original camera capture date is unknown.",
+      "locality_confidence": "candidate_al_nasser_area_from_visible_signage_no_camera_gps",
+      "camera_pose_verified": false,
+      "building_assignment_allowed": false,
+      "building_refs": [],
+      "visible_evidence": [
+        "A visible sign reads AL-NASSER; it is a candidate locality clue, not a surveyed control point.",
+        "A pale multi-storey tower has a narrow vertical blue/green glazed strip and stacked hotel/shop signs.",
+        "A nearby beige or stone-clad multi-storey facade has repeated arched window openings with blue-toned frames.",
+        "The street is a paved commercial corridor with ground-floor shopfronts and passenger vehicles.",
+        "Overhead utility cables cross the street; motorcycles and small three-wheel utility vehicles are visible."
+      ],
+      "not_proven": [
+        "No GPS coordinates, camera heading or field of view are available.",
+        "The tower and arched facade have not been matched to unique OSM building IDs.",
+        "Individual heights, floor counts, dimensions, roof plans and hidden elevations are not measured.",
+        "The media-player screenshot is not the original MP4 and cannot establish motion or a route.",
+        "Screenshot timestamps do not prove when the original photographs or video were captured."
+      ],
+      "modeling_use": "Private area-level style reference for commercial frontage, beige/cream facades, blue-toned glazing, roof water tanks and overhead wires. These cues remain contextual estimates until camera pose and footprint matches are accepted.",
+      "rights_status": "Private user upload. Original archive and image pixels are kept out of the public repository and APK."
     }
   ],
   "pending_video_reviews": [

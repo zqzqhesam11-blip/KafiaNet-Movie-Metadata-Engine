@@ -18,6 +18,7 @@ ALLOWED_MEDIA_KINDS = {
     "pdf_aerial_site_plan",
     "pdf_embedded_photo",
     "external_photo",
+    "user_upload_archive",
 }
 
 
@@ -63,7 +64,13 @@ def validate(index: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{observation_id}: invalid media_reference kind")
         if media["kind"] == "external_photo" and not str(media.get("image_url", "")).startswith("https://"):
             raise ValueError(f"{observation_id}: external photo requires an HTTPS image_url")
-        if media["kind"] != "external_photo":
+        if media["kind"] == "user_upload_archive":
+            if not str(media.get("archive_filename", "")).lower().endswith(".rar"):
+                raise ValueError(f"{observation_id}: private upload archive requires a .rar filename")
+            image_count = media.get("image_count")
+            if not isinstance(image_count, int) or image_count < 1:
+                raise ValueError(f"{observation_id}: private upload archive requires a positive image_count")
+        if media["kind"] not in {"external_photo", "user_upload_archive"}:
             page = media.get("pdf_page_index_zero_based")
             if not isinstance(page, int) or page < 0:
                 raise ValueError(f"{observation_id}: PDF reference requires a zero-based page index")
@@ -110,6 +117,11 @@ def validate(index: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{review_id}: reason is required")
 
     photo_count = media_counts["pdf_embedded_photo"] + media_counts["external_photo"]
+    user_uploaded_photo_count = sum(
+        int(item["media_reference"].get("image_count", 0))
+        for item in observations
+        if item.get("media_reference", {}).get("kind") == "user_upload_archive"
+    )
     return {
         "schema_version": 1,
         "project": index.get("project", ""),
@@ -117,6 +129,7 @@ def validate(index: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
         "summary": {
             "documented_observations": len(observations),
             "photo_observations": photo_count,
+            "user_uploaded_photos": user_uploaded_photo_count,
             "aerial_site_plans": media_counts["pdf_aerial_site_plan"],
             "registered_sources_used": len(observations_by_source),
             "pending_video_reviews": len(pending),
