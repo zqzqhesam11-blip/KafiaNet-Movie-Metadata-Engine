@@ -135,3 +135,5 @@ The images show a paved, dense commercial street; a pale multi-storey tower with
 The screenshots have no GPS camera coordinates or verified heading/FOV. Their tower and arched facade are **not yet assigned to any OSM building ID**. Filename times are screenshot times, not proven original capture times.
 
 For the playable Godot world, missing-height OSM buildings now receive **contextual visual estimates**: one to four floors based on footprint/use classes, cream/beige local palette, blue-toned upper windows, pale floor bands, sparse ground-floor shopfronts and occasional roof water tanks. These are clearly separate from tagged or remote-sensing heights. OSM footprint locations remain source geometry; estimated floor counts and facade details are not measured facts. Building-specific photo geometry still requires accepted camera resection and an unambiguous OSM footprint match.
+
+The source audit accepts private user-upload records without requiring or inventing a public URL; such records cannot contain public frame assets or building assignments.
