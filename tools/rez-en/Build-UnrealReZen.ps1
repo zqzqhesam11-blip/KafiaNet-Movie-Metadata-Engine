@@ -19,10 +19,10 @@ $cue4ParseRoot = Join-Path $sourceRoot "external\CUE4Parse"
 $project = Join-Path $sourceRoot "UnrealReZen\UnrealReZen.csproj"
 
 if (!(Test-Path $project)) {
-    throw "UnrealReZen source submodule is missing. Run: git submodule update --init --recursive"
+    throw "UnrealReZen source submodule is missing. Run: git submodule update --init --depth 1 tools/vendor/UnrealReZen"
 }
 if (!(Test-Path (Join-Path $cue4ParseRoot "CUE4Parse\CUE4Parse.csproj"))) {
-    throw "CUE4Parse nested submodule is missing. Run: git submodule update --init --recursive"
+    throw "CUE4Parse source submodule is missing. Initialize external/CUE4Parse inside tools/vendor/UnrealReZen."
 }
 
 $rezenCommit = (& git -C $sourceRoot rev-parse HEAD).Trim()
@@ -49,7 +49,7 @@ Write-Host "UnrealReZen source: $rezenCommit"
 Write-Host "CUE4Parse source:   $cueCommit"
 Write-Host "Output:             $outputPath"
 
-& dotnet restore $project
+& dotnet restore $project --runtime win-x64
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet restore failed with exit code $LASTEXITCODE"
 }
@@ -102,6 +102,7 @@ $sourceInfo = @(
     "License: UnrealReZen is GPL-3.0; see LICENSE-GPL-3.0.txt."
     "Build: Windows x64, .NET 8, self-contained."
     "CLI smoke test: --help; required options checked: $($requiredOptions -join ', ')."
+    "The CUE4Parse native acceleration submodules are intentionally not cloned; the CUE4Parse project treats that native build as optional."
     "The game-specific oo2core_9_win64.dll is not redistributed in this package."
 )
 $sourceInfo | Set-Content -LiteralPath (Join-Path $outputPath "SOURCE_INFO.txt") -Encoding UTF8

@@ -17,20 +17,22 @@ Open **Actions → Build UnrealReZen (Windows) → Run workflow** on branch `fea
 
 The workflow:
 
-1. Checks out both pinned source repositories recursively.
-2. Installs the .NET 8 SDK on a GitHub-hosted Windows runner.
-3. Publishes a self-contained Windows x64 build.
-4. Runs `UnrealReZen.exe --help` and verifies `--encrypt-output`, `--container-id`, and `--game-dir-top-only`.
-5. Uploads `UnrealReZen-win-x64.zip` as a 14-day Actions artifact.
+1. Checks out the KafiaNet repository without recursively cloning every optional native test dependency.
+2. Fetches the pinned UnrealReZen and CUE4Parse source submodules.
+3. Leaves CUE4Parse's nested ACL/benchmark/test submodules out; its project marks native acceleration as optional and continues without it if that optional native build cannot be configured.
+4. Installs the .NET 8 SDK on a GitHub-hosted Windows runner.
+5. Publishes a self-contained Windows x64 build and verifies the relevant CLI options.
+6. Uploads `UnrealReZen-win-x64.zip` as a 14-day Actions artifact.
 
 The artifact is a tool build, not a game patch. It contains the GPL-3.0 license and source commit identifiers. It does not contain any APK, game archives, AES keys, user media, or proprietary Oodle DLL.
 
 ## Local build
 
-After cloning this repository, initialize nested source repositories:
+After cloning this repository, initialize the two required source repositories (not all optional nested native test modules):
 
 ~~~powershell
-git submodule update --init --recursive
+git submodule update --init --depth 1 tools/vendor/UnrealReZen
+git -C tools/vendor/UnrealReZen submodule update --init --depth 1 external/CUE4Parse
 .\tools\rez-en\Build-UnrealReZen.ps1
 ~~~
 

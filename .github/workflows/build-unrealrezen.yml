@@ -19,10 +19,21 @@ jobs:
     name: Build pinned UnrealReZen source
     runs-on: windows-latest
     steps:
-      - name: Check out repository and pinned submodules
+      - name: Check out repository
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
+
+      - name: Fetch only required pinned source submodules
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+          git submodule update --init --depth 1 tools/vendor/UnrealReZen
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to fetch the pinned UnrealReZen source submodule"
+          }
+          git -C tools/vendor/UnrealReZen submodule update --init --depth 1 external/CUE4Parse
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to fetch the pinned CUE4Parse source submodule"
+          }
 
       - name: Set up .NET 8 SDK
         uses: actions/setup-dotnet@v4
