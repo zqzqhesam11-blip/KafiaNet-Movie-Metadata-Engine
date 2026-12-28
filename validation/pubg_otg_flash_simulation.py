@@ -129,6 +129,15 @@ def main():
     assert "validation\\pubg_otg_flash_simulation.py" in workflow
     assert "feature/pubg-otg-flash-source-20261228" in workflow
 
+    assert "$isPubgOtgFlashFeatureBranch" in workflow
+    assert "$isPubgOtgFlashFeatureBranch" in workflow and "$isExperimentalFeatureBranch" in workflow
+    assert "PUBG OTG FLASH PRE-RELEASE REPAIR" in workflow
+    assert "cn-playhub-windows-ba463351a54a-52306312952-1" in workflow
+    assert "CN PlayHub - PUBG OTG FLASH Experimental" in workflow
+    assert "This is a feature-branch pre-release, not a stable release" in workflow
+    assert "versionCode='24' versionName='1.9.0'" in workflow
+    assert "Bundled CN PlayHub Shizuku/FLASH helper identity/version mismatch" in workflow
+
     print("PASS: FLASH button placement, wireless-only ADB selection, OTG SAF validation,")
     print("      phone-only streaming, Sync skip rules, Pause/Resume, atomic Shizuku writer,")
     print("      permission-triggered Shizuku preparation, and helper build version.")

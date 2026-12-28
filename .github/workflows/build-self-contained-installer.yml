@@ -688,6 +688,10 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $bundledReceiverBadging -notmatch "package: name='com.kafianet.wifireceiver' versionCode='8' versionName='0.7.1'") {
             throw "Bundled CN PlayHub Wi-Fi Receiver identity/version mismatch: $bundledReceiverBadging"
           }
+          $bundledShizukuHelperBadging = (& $aapt dump badging (Join-Path $androidSupport 'CNPlayHubShizukuBridge.apk') | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $bundledShizukuHelperBadging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='24' versionName='1.9.0'") {
+            throw "Bundled CN PlayHub Shizuku/FLASH helper identity/version mismatch: $bundledShizukuHelperBadging"
+          }
           $gtaApk = Join-Path $androidSupport 'KafiaNetGTAIV.apk'
           $gtaHashLine = (Get-Content -LiteralPath ($gtaApk + '.sha256') -Raw).Trim()
           $gtaExpectedHash = ($gtaHashLine -split '\s+')[0].ToLowerInvariant()
@@ -1148,9 +1152,42 @@ jobs:
           $isFifaFc27FeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-fc27-private-storage-20261219' -or $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-fc27-private-storage-20261220'
           $isUnifiedAndroidStorageBranch = $env:GITHUB_REF -eq 'refs/heads/feature/unified-android-game-storage-20261220'
           $isPrivateGameDirectIngestBranch = $env:GITHUB_REF -eq 'refs/heads/feature/game-private-direct-ingest-20261220'
-          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch -or $isFifaFc27FeatureBranch -or $isUnifiedAndroidStorageBranch -or $isPrivateGameDirectIngestBranch
+          $isPubgOtgFlashFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/pubg-otg-flash-source-20261228'
+          $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch -or $isFifaFc27FeatureBranch -or $isUnifiedAndroidStorageBranch -or $isPrivateGameDirectIngestBranch -or $isPubgOtgFlashFeatureBranch
           $prereleaseValue = $isExperimentalFeatureBranch.ToString().ToLowerInvariant()
           $makeLatestValue = if ($isExperimentalFeatureBranch) { 'false' } else { 'true' }
+
+          # Run #741 initially published this PUBG OTG FLASH feature build as stable.
+          # Repair that exact historical release once, then verify it no longer
+          # owns the repository's stable /releases/latest pointer.
+          if ($isPubgOtgFlashFeatureBranch) {
+            $misclassifiedPubgFlashReleaseTag = 'cn-playhub-windows-ba463351a54a-52306312952-1'
+            $misclassifiedPubgFlashReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$misclassifiedPubgFlashReleaseTag"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read the previous PUBG OTG FLASH feature release for classification repair.' }
+            $misclassifiedPubgFlashRelease = $misclassifiedPubgFlashReleaseRaw | ConvertFrom-Json
+            if ([string]$misclassifiedPubgFlashRelease.target_commitish -ne 'ba463351a54a79b3d0fbe70c1f4688c794eb9301' -or
+                [string]$misclassifiedPubgFlashRelease.tag_name -ne $misclassifiedPubgFlashReleaseTag) {
+              throw 'The historical PUBG OTG FLASH release tag points to an unexpected build; refusing to change it.'
+            }
+            $misclassifiedPubgFlashReleaseId = [string]$misclassifiedPubgFlashRelease.id
+            if (-not [bool]$misclassifiedPubgFlashRelease.prerelease) {
+              gh api --silent --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/$misclassifiedPubgFlashReleaseId" -F prerelease=true -F make_latest=false
+              if ($LASTEXITCODE -ne 0) { throw 'Could not mark the previous PUBG OTG FLASH feature release as a pre-release.' }
+            }
+            $repairedPubgFlashReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/$misclassifiedPubgFlashReleaseId"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not verify the repaired PUBG OTG FLASH feature release.' }
+            $repairedPubgFlashRelease = $repairedPubgFlashReleaseRaw | ConvertFrom-Json
+            if (-not [bool]$repairedPubgFlashRelease.prerelease -or [bool]$repairedPubgFlashRelease.draft) {
+              throw 'The historical PUBG OTG FLASH release is not correctly marked as a published pre-release.'
+            }
+            $stableLatestRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not verify the stable latest release after PUBG FLASH repair.' }
+            $stableLatest = $stableLatestRaw | ConvertFrom-Json
+            if ([string]$stableLatest.id -eq $misclassifiedPubgFlashReleaseId) {
+              throw 'The PUBG OTG FLASH experimental release still owns the stable latest pointer.'
+            }
+            Write-Host "PUBG OTG FLASH PRE-RELEASE REPAIR: verified; stable latest is $($stableLatest.tag_name)." -ForegroundColor Green
+          }
 
           # Run #521 accidentally published this FC 27 feature build as stable.
           # Repair that exact historical release once, then verify it no longer
@@ -1198,6 +1235,8 @@ jobs:
             $releaseTitle = "CN PlayHub - Unified Android Game Storage Experimental $shortSha"
           } elseif ($isPrivateGameDirectIngestBranch) {
             $releaseTitle = "CN PlayHub - In-App Private Game Direct Transfer Experimental $shortSha"
+          } elseif ($isPubgOtgFlashFeatureBranch) {
+            $releaseTitle = "CN PlayHub - PUBG OTG FLASH Experimental $shortSha"
           } else {
             $releaseTitle = "CN PlayHub - Windows $shortSha"
           }
@@ -1245,6 +1284,8 @@ jobs:
             $releaseNotes = 'Experimental unified Android game storage build. GTA IV appears as a Grand Theft Auto library version and uses the app-owned private installer; FC 27 is discovered only when its full configured source exists. Standard installed games are checked by Package Manager and copied to their official Android/data and Android/obb package roots. Actual phone transfer and gameplay still require device testing.'
           } elseif ($isPrivateGameDirectIngestBranch) {
             $releaseNotes = 'Update-only experimental release for the existing CN PlayHub In-App Private Game Direct Transfer installation. It contains CN_PLAYHUB_Update.zip and its SHA256 file only; the Windows app bundle is built and compared in CI, but no full Setup installer or Portable ZIP is published for this branch. The updater targets the distributed #568 base release, checks the installed executable hash, refuses a mismatched version, backs up replaced files, and preserves user settings, transfer history, and game data. For first installation or a different base version, use the original #568 full installer. This feature adds direct in-app private game transfer for FIFA FC 27 and KafiaNet GTA IV; actual device transfer and gameplay still require on-device testing.'
+          } elseif ($isPubgOtgFlashFeatureBranch) {
+            $releaseNotes = 'Experimental PUBG OTG FLASH source mode for CN PlayHub. Connect the selected Android phone through Wireless ADB, attach the OTG flash drive to the phone, select the games folder in Android. The helper reads PUBG Saved directly from OTG and streams it into the existing PUBG Saved destination on the phone. No PUBG file is staged on the PC. Existing Sync skip behavior, progress, Pause/Resume/Cancel, and the Shizuku permission fallback are retained. This is a feature-branch pre-release, not a stable release. Android helper build and CI simulations passed; actual OTG, Wireless ADB and Shizuku behavior still require testing on the target phone.'
           } else {
             $releaseNotes = 'CN PlayHub self-contained Windows installer and portable package. Android Shizuku helper APK is bundled in the Windows package. Built and smoke-tested by GitHub Actions.'
           }
@@ -1391,6 +1432,8 @@ jobs:
               Write-Host 'UNIFIED ANDROID GAME STORAGE FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } elseif ($isPrivateGameDirectIngestBranch) {
               Write-Host 'IN-APP PRIVATE GAME DIRECT TRANSFER FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
+            } elseif ($isPubgOtgFlashFeatureBranch) {
+              Write-Host 'PUBG OTG FLASH FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             } else {
               Write-Host 'RED DEAD FEATURE PRE-RELEASE: verified; stable latest pointer was not changed.' -ForegroundColor Green
             }
