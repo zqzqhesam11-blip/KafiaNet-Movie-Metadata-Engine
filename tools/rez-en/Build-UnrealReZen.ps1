@@ -74,13 +74,23 @@ if (!(Test-Path $executable)) {
     throw "Published executable was not created: $executable"
 }
 
+# CommandLineParser prints the requested help page but this pinned Program.Main
+# leaves its default ExitError (1) unchanged when --help is handled as NotParsed.
+# Therefore validate the actual help output and required options, not exit code 1.
 $helpText = (& $executable --help 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0) {
-    throw "The published executable failed its --help smoke test"
+$helpExitCode = $LASTEXITCODE
+if ($helpExitCode -notin @(0, 1) -or [string]::IsNullOrWhiteSpace($helpText)) {
+    Write-Host $helpText
+    throw "The published executable did not produce a valid --help response (exit code $helpExitCode)"
+}
+if ($helpText -notmatch "(?im)^\s*USAGE:") {
+    Write-Host $helpText
+    throw "The published executable did not display its CLI usage page"
 }
 $requiredOptions = @("--encrypt-output", "--container-id", "--game-dir-top-only")
 foreach ($requiredOption in $requiredOptions) {
     if ($helpText -notmatch [regex]::Escape($requiredOption)) {
+        Write-Host $helpText
         throw "The published executable is missing CLI option $requiredOption"
     }
 }
@@ -101,7 +111,8 @@ $sourceInfo = @(
     "CUE4Parse commit: $cueCommit"
     "License: UnrealReZen is GPL-3.0; see LICENSE-GPL-3.0.txt."
     "Build: Windows x64, .NET 8, self-contained."
-    "CLI smoke test: --help; required options checked: $($requiredOptions -join ', ')."
+    "CLI smoke test: --help output; required options checked: $($requiredOptions -join ', ')."
+    "The pinned CLI returns exit code 1 for --help after printing usage; output content is validated."
     "The CUE4Parse native acceleration submodules are intentionally not cloned; the CUE4Parse project treats that native build as optional."
     "The game-specific oo2core_9_win64.dll is not redistributed in this package."
 )
