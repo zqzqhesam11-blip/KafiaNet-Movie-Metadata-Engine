@@ -3,10 +3,12 @@
 from pathlib import Path
 import ast
 import re
-
-from engine.adb_serials import is_wireless_adb_serial
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from engine.adb_serials import is_wireless_adb_serial
 
 
 def read(path):
