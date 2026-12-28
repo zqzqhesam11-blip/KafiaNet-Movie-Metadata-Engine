@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression checks for PUBG FLASH source selection and the phone progress monitor."""
+# Keep this validation path as the explicit app-only CI trigger.
 from pathlib import Path
 import ast
 import sys
