@@ -3057,7 +3057,7 @@ ApplicationWindow {
                         id: deviceSelectionCheckBox
                         x: 0
                         y: 0
-                        width: parent.width - (modelData.type === "usb_storage" ? 0 : 160)
+                        width: parent.width - (modelData.type === "usb_storage" ? 0 : 214)
                         height: parent.height
                         leftPadding: 38
                         rightPadding: 10
@@ -3178,6 +3178,46 @@ ApplicationWindow {
                                    : renameDeviceButton.hovered ? "#1B3448" : "#142536"
                             border.width: 1
                             border.color: renameDeviceButton.hovered ? "#2E8EAC" : "#36546D"
+                        }
+                    }
+
+
+                    Button {
+                        id: pubgFlashDeviceButton
+                        objectName: "pubgFlashDeviceButton"
+                        anchors.right: renameDeviceButton.left
+                        anchors.rightMargin: 5
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 48
+                        height: 28
+                        visible: modelData.type !== "usb_storage"
+                        enabled: visible && deviceSelectionCheckBox.checked
+                                 && !Boolean(modelData.busy)
+                                 && String(modelData.serial || "").indexOf(":") > 0
+                        padding: 0
+                        ToolTip.visible: hovered
+                        ToolTip.text: enabled
+                                      ? "FLASH: انقل PUBG مباشرة من فلاشة OTG المتصلة بهذا الهاتف. يتطلب ADB لاسلكيًا."
+                                      : "حدد الهاتف واتصل به عبر تصحيح ADB اللاسلكي أولًا، ثم وصّل فلاشة OTG."
+                        onClicked: appController.startPubgFlashForDevice(String(modelData.serial || ""))
+                        contentItem: Text {
+                            text: "FLASH"
+                            color: pubgFlashDeviceButton.enabled
+                                   ? (pubgFlashDeviceButton.hovered ? "#FFFFFF" : "#A7F4FF")
+                                   : "#788695"
+                            font.pixelSize: 10
+                            font.bold: true
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            radius: 8
+                            color: pubgFlashDeviceButton.pressed ? "#0C6675"
+                                   : pubgFlashDeviceButton.enabled
+                                     ? (pubgFlashDeviceButton.hovered ? "#17566B" : "#123D4D")
+                                     : "#171F2A"
+                            border.width: 1
+                            border.color: pubgFlashDeviceButton.enabled ? "#16BDD4" : "#303B49"
                         }
                     }
 

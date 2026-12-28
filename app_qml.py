@@ -7,6 +7,7 @@ import hashlib
 import io
 import re
 import struct
+import ipaddress
 import threading
 import secrets
 import zipfile
@@ -1203,6 +1204,85 @@ class AppController(QObject):
             self.messageChanged.emit("تم اختيار حجم PUBG: " + labels[selected])
         return True
 
+
+    @Slot(str, result=bool)
+    def startPubgFlashForDevice(self, serial):
+        """Start PUBG Saved transfer from an OTG drive attached to one wireless-ADB phone."""
+        serial = str(serial or "").strip()
+        info = self._device_info.get(serial, {})
+        if not serial or not info or info.get("type") == "usb_storage":
+            self.messageChanged.emit("اختر هاتف Android متصلًا أولًا.")
+            return False
+        if serial not in self.selected_devices:
+            self.messageChanged.emit("حدد الهاتف أولًا ثم اضغط FLASH.")
+            return False
+
+        host, separator, port_text = serial.rpartition(":")
+        try:
+            port = int(port_text) if separator else 0
+            ipaddress.ip_address(host.strip("[]"))
+            if not 1 <= port <= 65535:
+                raise ValueError("invalid adb TCP port")
+        except (ValueError, TypeError):
+            self.messageChanged.emit(
+                "FLASH يعمل عبر تصحيح ADB اللاسلكي فقط. افصل OTG أولًا عند الحاجة، "
+                "ثم اتصل بالهاتف عبر Wireless debugging."
+            )
+            return False
+
+        active = self._active_operations.get(serial)
+        if active and not active.get("completed", False):
+            self.messageChanged.emit("هذا الهاتف ينفذ عملية أخرى؛ انتظر اكتمالها قبل FLASH.")
+            return False
+
+        package_name = ADB_PACKAGE_IDS.get("PUBG Mobile")
+        destination = ADB_GAME_DESTINATIONS.get("PUBG Mobile")
+        if package_name != "com.tencent.ig" or not destination:
+            self.messageChanged.emit("وجهة PUBG Saved المعتمدة غير متاحة في هذا الإصدار.")
+            return False
+
+        job_id = secrets.token_hex(12)
+        session_token = secrets.token_hex(24)
+        sync_enabled = serial in self._sync_devices
+        operation = {
+            "serial": serial,
+            "model": str(info.get("display_name") or info.get("name") or info.get("model") or serial),
+            "device_name": str(info.get("display_name") or info.get("name") or info.get("model") or serial),
+            "target_type": "android",
+            "units": 1,
+            "unit_price": 500,
+            "billing_value": 500,
+            "game": "PUBG Mobile",
+            "continue_requested": serial in self._continue_devices,
+            "game_version": "",
+            "kind": "copy",
+            "source": "OTG://games/PUBG/Saved",
+            "source_root": "فلاشة OTG المتصلة بالهاتف",
+            "destination": destination,
+            "target_package": package_name,
+            "transfer_backend": "pubg_flash",
+            "flash_job_id": job_id,
+            "flash_session_token": session_token,
+            "flash_source_size": self._pubg_source_size,
+            "sync_enabled": sync_enabled,
+            "protected_path_requested": False,
+            "phase": "pubg_flash_picker",
+            "status": "بانتظار اختيار مجلد games من الفلاشة",
+            "percent": 0,
+            "operation": "اختيار مصدر PUBG من فلاشة OTG",
+            "speed": "--",
+            "eta": "--",
+            "error": "",
+            "completed": False,
+            "cancelled": False,
+            "history_recorded": False,
+            "source_label": "FLASH — OTG",
+        }
+        self.messageChanged.emit(
+            "تم اختيار FLASH للهاتف. افتح مساعد KafiaNet على الهاتف واختر مجلد games من الفلاشة."
+        )
+        self._start_operation(operation)
+        return True
 
     def _find_version_apk(self, version_root):
         if not version_root or not Path(version_root).is_dir():
@@ -4576,6 +4656,29 @@ class AppController(QObject):
             eta="--"
         )
 
+
+        if operation.get("transfer_backend") == "pubg_flash":
+            operation["phase"] = "pubg_flash_picker"
+            self._update_operation(
+                serial,
+                percent=0,
+                status="جاري فتح مصدر FLASH على الهاتف",
+                operation_text="اختيار مجلد games من فلاشة OTG ثم النسخ المباشر إلى PUBG Saved",
+                speed="--",
+                eta="--",
+                error="",
+            )
+            engine.start_pubg_flash_picker(
+                serial,
+                str(build_shizuku_helper_apk_path()),
+                str(operation.get("flash_session_token") or ""),
+                str(operation.get("flash_job_id") or ""),
+                str(operation.get("destination") or ""),
+                str(operation.get("flash_source_size") or "Saved"),
+                bool(operation.get("sync_enabled", False)),
+            )
+            return
+
         if is_install and self._is_gta_iv_install(operation):
             self._start_gta_iv_private_install(serial, operation, engine)
         elif is_install and self._is_fifa_fc27_install(operation):
@@ -4768,6 +4871,91 @@ class AppController(QObject):
 
         phase = operation.get("phase", "normal")
         engine = operation.get("engine")
+
+
+        if phase == "pubg_flash_picker":
+            if not success and "KAFIANET_FLASH_NEEDS_SHIZUKU" in str(message or ""):
+                operation["phase"] = "pubg_flash_shizuku_prepare"
+                operation["status"] = "رفض Android الكتابة — جاري تجهيز Shizuku"
+                operation["operation"] = "تجهيز Shizuku ثم استئناف القراءة من الفلاشة"
+                operation["percent"] = 0
+                self._update_operation(
+                    serial,
+                    percent=0,
+                    status=operation["status"],
+                    operation_text=operation["operation"],
+                    speed="--",
+                    eta="--",
+                    error="",
+                )
+                if engine is None:
+                    operation["phase"] = "final"
+                    self._finished_for_device(serial, False, "محرك ADB غير متاح لتجهيز Shizuku.")
+                    return
+                engine.prepare_shizuku_bridge(
+                    serial,
+                    str(build_shizuku_apk_path()),
+                    str(build_shizuku_helper_apk_path()),
+                    str(operation.get("flash_session_token") or ""),
+                    str(operation.get("target_package") or "com.tencent.ig"),
+                    str(operation.get("destination") or ""),
+                    workflow="pubg_otg_flash_shizuku",
+                )
+                return
+            operation["phase"] = "final"
+            self._finished_for_device(serial, success, message)
+            return
+
+        if phase == "pubg_flash_shizuku_prepare":
+            if not success:
+                operation["phase"] = "final"
+                self._finished_for_device(
+                    serial,
+                    False,
+                    "تعذر تجهيز Shizuku؛ لم يتم نقل ملفات PUBG إلى الكمبيوتر أو إنشاء نسخة وسيطة.\n"
+                    + str(message or ""),
+                )
+                return
+            try:
+                bridge = json.loads(str(message or "{}"))
+                port = int(bridge["port"])
+                token = str(bridge["token"])
+                if port <= 0 or not token:
+                    raise ValueError("Invalid FLASH Shizuku endpoint")
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                if engine is not None:
+                    engine.cleanup_shizuku_bridge(serial)
+                operation["phase"] = "final"
+                self._finished_for_device(serial, False, "تعذر قراءة قناة Shizuku لمسار FLASH: " + str(exc))
+                return
+            if engine is None:
+                operation["phase"] = "final"
+                self._finished_for_device(serial, False, "محرك ADB غير متاح لاستئناف FLASH.")
+                return
+            operation["flash_shizuku_port"] = port
+            operation["flash_shizuku_token"] = token
+            operation["phase"] = "pubg_flash_shizuku_copy"
+            operation["status"] = "جاري النسخ المباشر من الفلاشة عبر Shizuku"
+            operation["operation"] = "الفلاشة إلى PUBG Saved — دون وسيط على الكمبيوتر"
+            operation["percent"] = 0
+            self._update_operation(
+                serial,
+                percent=0,
+                status=operation["status"],
+                operation_text=operation["operation"],
+                speed="0 B/s",
+                eta="--",
+                error="",
+            )
+            engine.start_pubg_flash_shizuku(
+                serial, port, token, str(operation.get("flash_job_id") or "")
+            )
+            return
+
+        if phase == "pubg_flash_shizuku_copy":
+            operation["phase"] = "final"
+            self._finished_for_device(serial, success, message)
+            return
 
         if phase == "gta_iv_private_install":
             operation["phase"] = "final"

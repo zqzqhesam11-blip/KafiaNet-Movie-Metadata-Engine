@@ -25,6 +25,7 @@ on:
       - feature/unified-android-game-storage-20261220
       - feature/game-private-direct-ingest-20261220
       - fix/private-game-batch-stream-20261220
+      - feature/pubg-otg-flash-source-20261228
     paths:
       - '.github/workflows/build-self-contained-installer.yml'
       - 'app_qml.py'
@@ -134,6 +135,7 @@ jobs:
             'android-helper\app\src\main\AndroidManifest.xml',
             'android-helper\app\build.gradle',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\MainActivity.java',
+            'android-helper\app\src\main\java\com\kafianet\shizukubridge\PubgOtgFlashTransfer.java',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\HomeActivity.java',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\BridgeKeepAliveService.java',
             'android-helper\app\src\main\java\com\kafianet\shizukubridge\EFootballActivity.java',
@@ -238,6 +240,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'FIFA FC 27 V2.2 source, APK patch, ABI, and private-storage simulation failed.' }
           python validation\private_game_transfer_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'In-app private game transfer path/auth/protocol simulation failed.' }
+          python validation\pubg_otg_flash_simulation.py
+          if ($LASTEXITCODE -ne 0) { throw 'PUBG OTG FLASH direct-source/SAF/Shizuku simulation failed.' }
           python validation\dashboard_artwork_simulation.py
           if ($LASTEXITCODE -ne 0) { throw 'Dashboard artwork discovery simulation failed.' }
           python validation\device_behavior_simulation.py
@@ -299,7 +303,7 @@ jobs:
 
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\aapt.exe'
           $badging = (& $aapt dump badging $helperApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='23' versionName='1.8.1'") {
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='24' versionName='1.9.0'") {
             throw "Unified Android assistant identity/version validation failed: $badging"
           }
           Get-FileHash -Algorithm SHA256 -LiteralPath $helperApk | Format-List

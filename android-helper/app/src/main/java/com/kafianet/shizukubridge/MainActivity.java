@@ -48,6 +48,8 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_SHIZUKU = 7301;
     private static final int REQUEST_LOCAL_TREE = 7302;
     private static final int REQUEST_SOURCE_READ_PERMISSION = 7303;
+    private static final int REQUEST_PUBG_FLASH_TREE = 7304;
+    private static final String FLASH_PREFS = "kafianet_pubg_otg_flash";
     private static final String EXTRA_KAFIANET_ACTION = "kafianet_action";
     private static final String ACTION_REQUEST_LOCAL_FINALIZE = "request_local_finalize";
     private static final String TREE_PREFS = "kafianet_storage_permissions";
@@ -62,6 +64,7 @@ public final class MainActivity extends Activity {
     private final Map<String, JSONObject> jobs = new ConcurrentHashMap<>();
     private final Map<String, String> directStreamDestinations = new ConcurrentHashMap<>();
     private final Set<String> cancelledJobs = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Set<String> pausedJobs = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     private volatile String state = "starting";
     private volatile String error = "";
@@ -77,6 +80,12 @@ public final class MainActivity extends Activity {
     private String pendingSourceRoot = "";
     private String pendingTargetRelative = "";
     private String pendingGame = "PUBG Mobile";
+    private String pendingWorkflow = "";
+    private String flashJobId = "";
+    private String flashSourceSize = "Saved";
+    private String flashDestination = "";
+    private boolean flashSyncEnabled = false;
+    private volatile boolean flashWorkerStarted = false;
     private boolean shizukuListenersRegistered = false;
     private boolean httpServerStarted = false;
 
@@ -225,6 +234,8 @@ public final class MainActivity extends Activity {
         readSession(getIntent());
         if (isLocalFinalizeRequest(getIntent())) {
             requestLocalFinalizeTreeAccess();
+        } else if ("pubg_otg_flash".equals(pendingWorkflow)) {
+            activateFlashPickerMode();
         } else {
             activateBridgeMode();
         }
@@ -237,6 +248,11 @@ public final class MainActivity extends Activity {
         readSession(intent);
         if (isLocalFinalizeRequest(intent)) {
             requestLocalFinalizeTreeAccess();
+            return;
+        }
+        if ("pubg_otg_flash".equals(pendingWorkflow)) {
+            flashWorkerStarted = false;
+            activateFlashPickerMode();
             return;
         }
         activateBridgeMode();
@@ -252,6 +268,21 @@ public final class MainActivity extends Activity {
                 && ACTION_REQUEST_LOCAL_FINALIZE.equals(
                         intent.getStringExtra(EXTRA_KAFIANET_ACTION)
                 );
+    }
+
+    private void activateFlashPickerMode() {
+        if (!httpServerStarted) {
+            httpServerStarted = true;
+            startHttpServer();
+        }
+        jobs.put(flashJobId, flashStatus("awaiting_folder", false, "بانتظار اختيار مجلد games من فلاشة OTG.", 0, 0));
+        showMessage("وصل الفلاشة بالهاتف عبر OTG ثم اختر مجلد games من الفلاشة.");
+        main.post(this::openPubgFlashTreePicker);
+    }
+
+    private boolean isPubgFlashWorkflow() {
+        return "pubg_otg_flash".equals(pendingWorkflow)
+                || "pubg_otg_flash_shizuku".equals(pendingWorkflow);
     }
 
     private void activateBridgeMode() {
@@ -335,6 +366,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_PUBG_FLASH_TREE) {
+            handlePubgFlashTreeResult(resultCode, data);
+            return;
+        }
         if (requestCode != REQUEST_LOCAL_TREE) return;
 
         if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
@@ -482,10 +517,179 @@ public final class MainActivity extends Activity {
         if (intent == null) return;
         String newToken = intent.getStringExtra("token");
         String newPackage = intent.getStringExtra("package");
+        String newWorkflow = intent.getStringExtra("workflow");
         if (newToken != null && !newToken.isEmpty()) sessionToken = newToken;
         if (newPackage != null) targetPackage = newPackage;
         if (targetPackage.isEmpty()) targetPackage = "com.tencent.ig";
+
+        if (newWorkflow != null && !newWorkflow.isEmpty()) {
+            pendingWorkflow = newWorkflow;
+        }
+        if (isPubgFlashWorkflow()) {
+            android.content.SharedPreferences prefs = getSharedPreferences(FLASH_PREFS, MODE_PRIVATE);
+            String savedToken = prefs.getString("token", "");
+            if (newToken == null && !savedToken.isEmpty()) sessionToken = savedToken;
+            flashJobId = intent.getStringExtra("job_id") != null
+                    ? intent.getStringExtra("job_id") : prefs.getString("job_id", flashJobId);
+            flashSourceSize = intent.getStringExtra("source_size") != null
+                    ? intent.getStringExtra("source_size") : prefs.getString("source_size", "Saved");
+            flashSyncEnabled = intent.hasExtra("sync_enabled")
+                    ? intent.getBooleanExtra("sync_enabled", false)
+                    : prefs.getBoolean("sync_enabled", false);
+            flashDestination = intent.getStringExtra("destination") != null
+                    ? intent.getStringExtra("destination") : prefs.getString("destination", "");
+            prefs.edit().putString("token", sessionToken)
+                    .putString("job_id", flashJobId)
+                    .putString("source_size", flashSourceSize)
+                    .putBoolean("sync_enabled", flashSyncEnabled)
+                    .putString("destination", flashDestination)
+                    .putString("workflow", pendingWorkflow)
+                    .apply();
+        }
         showMessage("يجري تجهيز صلاحية نقل ملفات اللعبة على هذا الهاتف فقط...");
+    }
+
+    private JSONObject flashStatus(String jobState, boolean success, String message,
+                                   int percent, long copiedBytes) {
+        JSONObject result = new JSONObject();
+        try {
+            result.put("state", jobState);
+            result.put("success", success);
+            result.put("error", message == null ? "" : message);
+            result.put("percent", percent);
+            result.put("copiedBytes", copiedBytes);
+        } catch (Exception ignored) {
+        }
+        return result;
+    }
+
+    private void openPubgFlashTreePicker() {
+        try {
+            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            showMessage("اختر مجلد games الموجود في فلاشة OTG ثم اضغط «استخدام هذا المجلد».");
+            startActivityForResult(picker, REQUEST_PUBG_FLASH_TREE);
+        } catch (Throwable failure) {
+            failPubgFlash("تعذر فتح نافذة اختيار فلاشة OTG: " + failure);
+        }
+    }
+
+    private void handlePubgFlashTreeResult(int resultCode, Intent data) {
+        if (cancelledJobs.contains(flashJobId)) {
+            failPubgFlash("تم إلغاء نقل PUBG من الفلاشة؛ لن يبدأ النقل بعد اختيار المجلد.");
+            return;
+        }
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            failPubgFlash("تم إلغاء اختيار مجلد games؛ لم يبدأ نقل PUBG.");
+            return;
+        }
+        Uri tree = data.getData();
+        try {
+            if (!DocumentsContract.isTreeUri(tree)
+                    || !"com.android.externalstorage.documents".equals(tree.getAuthority())) {
+                throw new SecurityException("المصدر المختار ليس مجلدًا من وحدة تخزين خارجية.");
+            }
+            String documentId = DocumentsContract.getTreeDocumentId(tree);
+            int separator = documentId == null ? -1 : documentId.indexOf(':');
+            if (separator <= 0 || separator == documentId.length() - 1
+                    || "primary".equalsIgnoreCase(documentId.substring(0, separator))
+                    || !"games".equalsIgnoreCase(documentId.substring(separator + 1).replace('\\', '/'))) {
+                throw new SecurityException("اختر مجلد games نفسه من فلاشة OTG، وليس الذاكرة الداخلية.");
+            }
+            int flags = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
+            if (flags == 0) throw new SecurityException("لم يمنح Android إذن قراءة الفلاشة.");
+            getContentResolver().takePersistableUriPermission(tree, flags);
+            boolean persisted = false;
+            for (UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
+                if (tree.equals(permission.getUri()) && permission.isReadPermission()) {
+                    persisted = true;
+                    break;
+                }
+            }
+            if (!persisted) throw new SecurityException("لم يستطع Android حفظ إذن قراءة الفلاشة.");
+            getSharedPreferences(FLASH_PREFS, MODE_PRIVATE).edit()
+                    .putString("tree_uri", tree.toString())
+                    .putString("workflow", pendingWorkflow)
+                    .putString("token", sessionToken)
+                    .putString("job_id", flashJobId)
+                    .putString("source_size", flashSourceSize)
+                    .putBoolean("sync_enabled", flashSyncEnabled)
+                    .putString("destination", flashDestination)
+                    .apply();
+            startPubgFlashCopy(false);
+        } catch (Throwable failure) {
+            failPubgFlash("تعذر اعتماد مجلد games من الفلاشة: " + failure.getMessage());
+        }
+    }
+
+    private Uri getPubgFlashTree() {
+        String value = getSharedPreferences(FLASH_PREFS, MODE_PRIVATE).getString("tree_uri", "");
+        if (value == null || value.isEmpty()) return null;
+        Uri uri = Uri.parse(value);
+        for (UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
+            if (uri.equals(permission.getUri()) && permission.isReadPermission()) return uri;
+        }
+        return null;
+    }
+
+    private void startPubgFlashCopy(boolean useShizuku) {
+        if (flashWorkerStarted) return;
+        if (!"com.tencent.ig".equals(targetPackage)
+                || flashDestination.isEmpty() || flashJobId.isEmpty()) {
+            failPubgFlash("بيانات جلسة PUBG FLASH غير مكتملة أو غير صحيحة.");
+            return;
+        }
+        Uri tree = getPubgFlashTree();
+        if (tree == null) {
+            failPubgFlash("انتهى إذن قراءة الفلاشة. أعد اختيار مجلد games.");
+            return;
+        }
+        if (useShizuku && (userService == null || !state.startsWith("ready_"))) {
+            failPubgFlash("Shizuku لم يصبح جاهزًا؛ لم يبدأ نقل الملفات.");
+            return;
+        }
+
+        flashWorkerStarted = true;
+        cancelledJobs.remove(flashJobId);
+        jobs.put(flashJobId, flashStatus("scanning", false, "جاري فحص ملفات PUBG على الفلاشة...", 0, 0));
+        BridgeKeepAliveService.startSession(this);
+        BridgeKeepAliveService.transferStarted(this, flashJobId);
+        workers.execute(() -> {
+            try {
+                JSONObject result = PubgOtgFlashTransfer.run(
+                        getApplicationContext(), tree, flashSourceSize, flashSyncEnabled,
+                        flashDestination, flashJobId, useShizuku ? userService : null,
+                        () -> cancelledJobs.contains(flashJobId),
+                        () -> pausedJobs.contains(flashJobId),
+                        status -> jobs.put(flashJobId, status)
+                );
+                jobs.put(flashJobId, result);
+                showMessage("اكتمل نقل PUBG من الفلاشة إلى مجلد Saved على الهاتف.");
+            } catch (PubgOtgFlashTransfer.NeedsShizukuException denied) {
+                jobs.put(flashJobId, flashStatus("needs_shizuku", false,
+                        "رفض Android الكتابة إلى Android/data. جهّز Shizuku للمتابعة.", 0, 0));
+                showMessage("الهاتف رفض صلاحية الكتابة إلى PUBG Saved. سيجهز CN PlayHub تطبيق Shizuku ثم يستأنف النقل من الفلاشة.");
+            } catch (Throwable failure) {
+                String message = cancelledJobs.contains(flashJobId)
+                        ? "تم إلغاء نقل PUBG من الفلاشة."
+                        : "فشل نقل PUBG من الفلاشة: " + failure.getMessage();
+                jobs.put(flashJobId, flashStatus(
+                        cancelledJobs.contains(flashJobId) ? "cancelled" : "failed",
+                        false, message, 0, 0));
+                showMessage(message);
+                android.util.Log.e("KafiaNetBridge", "PUBG OTG FLASH transfer failed", failure);
+            } finally {
+                flashWorkerStarted = false;
+                BridgeKeepAliveService.transferFinished(this, flashJobId);
+            }
+        });
+    }
+
+    private void failPubgFlash(String message) {
+        error = message == null ? "Unknown FLASH error" : message;
+        jobs.put(flashJobId, flashStatus("failed", false, error, 0, 0));
+        showMessage(error);
     }
 
     private LinearLayout createContent() {
@@ -583,6 +787,12 @@ public final class MainActivity extends Activity {
     private void prepareDestinationAccess() {
         if (userService == null) return;
         try {
+            if ("pubg_otg_flash_shizuku".equals(pendingWorkflow)) {
+                state = "ready_direct";
+                error = "";
+                showMessage("تم تجهيز Shizuku. سيبدأ نقل PUBG مباشرة من الفلاشة إلى Saved.");
+                return;
+            }
             // Do not probe, compare, or pre-authorize a destination here.
             // The transfer job supplies its own destination at /stream/start.
             state = "ready_direct";
@@ -722,7 +932,9 @@ public final class MainActivity extends Activity {
             } else if ("GET".equals(method) && path.startsWith("/status")) {
                 android.net.Uri parsed = android.net.Uri.parse(path);
                 String jobId = parsed.getQueryParameter("jobId");
-                if (userService != null) {
+                if (jobId != null && jobId.equals(flashJobId) && jobs.containsKey(jobId)) {
+                    result = jobs.get(jobId);
+                } else if (userService != null) {
                     result = new JSONObject(userService.getCopyStatus(jobId));
                 } else {
                     result = jobs.get(jobId);
@@ -732,6 +944,13 @@ public final class MainActivity extends Activity {
                 JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
                 String jobId = payload.getString("jobId");
                 cancelledJobs.add(jobId);
+                pausedJobs.remove(jobId);
+                if (jobId.equals(flashJobId)) {
+                    jobs.put(jobId, flashStatus("cancelled", false, "تم إلغاء نقل PUBG من الفلاشة.", 0, 0));
+                    if (!flashWorkerStarted && "pubg_otg_flash".equals(pendingWorkflow)) {
+                        main.post(this::finish);
+                    }
+                }
                 try {
                     if (userService != null) userService.cancelCopy(jobId);
                 } finally {
@@ -739,6 +958,30 @@ public final class MainActivity extends Activity {
                     BridgeKeepAliveService.transferFinished(this, jobId);
                 }
                 result = new JSONObject().put("accepted", true);
+            } else if ("POST".equals(method) && "/pause".equals(path)) {
+                JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
+                String jobId = payload.getString("jobId");
+                if (!jobId.equals(flashJobId)) throw new SecurityException("Unknown FLASH job");
+                pausedJobs.add(jobId);
+                result = new JSONObject().put("accepted", true).put("state", "paused");
+            } else if ("POST".equals(method) && "/resume".equals(path)) {
+                JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
+                String jobId = payload.getString("jobId");
+                if (!jobId.equals(flashJobId)) throw new SecurityException("Unknown FLASH job");
+                pausedJobs.remove(jobId);
+                result = new JSONObject().put("accepted", true).put("state", "running");
+            } else if ("POST".equals(method) && "/flash/start".equals(path)) {
+                JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
+                String requestedJob = payload.getString("jobId");
+                if (!requestedJob.equals(flashJobId)
+                        || !"pubg_otg_flash_shizuku".equals(pendingWorkflow)) {
+                    throw new SecurityException("FLASH job does not match the active Shizuku session.");
+                }
+                if (userService == null || !state.startsWith("ready_")) {
+                    throw new IllegalStateException("Shizuku is not ready for PUBG FLASH.");
+                }
+                startPubgFlashCopy(true);
+                result = new JSONObject().put("accepted", true).put("state", "starting");
             } else if ("POST".equals(method) && "/destination/check".equals(path)) {
                 JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
                 String destination = payload.getString("destination");
@@ -976,6 +1219,9 @@ public final class MainActivity extends Activity {
         result.put("sdk", android.os.Build.VERSION.SDK_INT);
         result.put("ready", state.startsWith("ready_") && serviceReady);
         result.put("pubgTreePermission", hasPersistedPubgTreePermission());
+        result.put("flashWorkflow", isPubgFlashWorkflow());
+        result.put("flashState", flashJobId.isEmpty() || jobs.get(flashJobId) == null
+                ? "idle" : jobs.get(flashJobId).optString("state", "unknown"));
         return result;
     }
 

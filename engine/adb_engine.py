@@ -148,6 +148,7 @@ class ADBEngine(QObject):
         self._progress_offset_percent = 0
         self._cancelled_by_user = False
         self._bridge_transfer_active = False
+        self._flash_endpoint = None
         self._current_http_connection = None
         self._shizuku_cleanup_state = {}
 
@@ -1214,7 +1215,7 @@ class ADBEngine(QObject):
         except Exception as exc:
             print("PUBG SAVED SIZE CHECK SKIPPED:", repr(exc))
             return "unavailable", 0, str(exc)
-        output = (str(result.stdout or "") + "\\n" + str(result.stderr or "")).strip()
+        output = (str(result.stdout or "") + "\n" + str(result.stderr or "")).strip()
         match = re.search(r"^\\s*(\\d+)\\s+", output, flags=re.MULTILINE)
         if result.returncode != 0 or not match:
             print("PUBG SAVED SIZE CHECK UNAVAILABLE:", output[:500])
@@ -3479,11 +3480,11 @@ exit 3
                     )
                     installed_code = int(version_match.group(1)) if version_match else 0
 
-                if installed_code < 16:
+                if installed_code < 24:
                     helper_apk = BASE_DIR / "android_support" / "CNPlayHubShizukuBridge.apk"
                     if not helper_apk.is_file():
                         raise FileNotFoundError(
-                            "نسخة المساعد الموحد 1.7.2 غير موجودة داخل حزمة الكمبيوتر."
+                            "نسخة المساعد الموحد 1.9.0 غير موجودة داخل حزمة الكمبيوتر."
                         )
                     self.statusChanged.emit("جاري تحديث المساعد الموحد قبل النقل المحلي...")
                     install = self._run_install_command(
@@ -3527,7 +3528,7 @@ exit 3
 
                     if install.returncode != 0 or "success" not in lowered_install:
                         raise RuntimeError(
-                            "تعذر تثبيت المساعد الموحد 1.7.2: "
+                            "تعذر تثبيت المساعد الموحد 1.9.0: "
                             + (install_output or "adb install failed")
                         )
 
@@ -3574,9 +3575,297 @@ exit 3
             daemon=True
         ).start()
 
+
+    def _flash_request_json(self, local_port, session_token, path, method="GET", payload=None, timeout=20):
+        data = None
+        headers = {"X-Kafia-Token": str(session_token or "")}
+        if payload is not None:
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json; charset=utf-8"
+        request = urllib.request.Request(
+            "http://127.0.0.1:" + str(int(local_port)) + path,
+            data=data,
+            headers=headers,
+            method=method,
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+            return json.loads(raw) if raw else {}
+
+    def _wait_flash_health(self, local_port, session_token, job_id, timeout=45):
+        """Wait for the phone-local loopback server to bind after Android launches the helper."""
+        deadline = time.monotonic() + max(5, int(timeout))
+        last_error = None
+        while time.monotonic() < deadline:
+            if self._cancel_event.is_set():
+                try:
+                    self._flash_request_json(
+                        local_port, session_token, "/cancel", "POST",
+                        {"jobId": job_id}, timeout=8
+                    )
+                except Exception:
+                    pass
+                raise RuntimeError("تم إلغاء تجهيز مسار FLASH.")
+            try:
+                health = self._flash_request_json(
+                    local_port, session_token, "/health", timeout=5
+                )
+                if health.get("flashWorkflow") is True:
+                    return health
+                last_error = RuntimeError("مساعد الهاتف لم يدخل وضع FLASH بعد.")
+            except urllib.error.HTTPError:
+                raise
+            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
+                last_error = exc
+            time.sleep(0.35)
+        raise TimeoutError("لم يستجب مساعد FLASH على الهاتف بعد فتحه: " + str(last_error or "timeout"))
+
+    def _flash_poll_job(self, local_port, session_token, job_id, allow_shizuku_fallback=False):
+        deadline = time.monotonic() + 30 * 60
+        last_state = ""
+        disconnected_since = None
+        last_disconnect_notice = 0.0
+        while time.monotonic() < deadline:
+            self._pause_event.wait()
+            if self._cancel_event.is_set():
+                try:
+                    self._flash_request_json(
+                        local_port, session_token, "/cancel", "POST", {"jobId": job_id}, timeout=10
+                    )
+                except Exception:
+                    pass
+                raise RuntimeError("تم إلغاء نقل PUBG من الفلاشة.")
+            try:
+                status = self._flash_request_json(
+                    local_port, session_token, "/status?jobId=" + quote(str(job_id), safe=""), timeout=15
+                )
+                disconnected_since = None
+            except urllib.error.HTTPError:
+                raise
+            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as transport_error:
+                now = time.monotonic()
+                if disconnected_since is None:
+                    disconnected_since = now
+                if now - disconnected_since > 5 * 60:
+                    raise RuntimeError(
+                        "انقطع اتصال ADB اللاسلكي مع بقاء النسخ محليًا على الهاتف. "
+                        "أعد الاتصال اللاسلكي ثم أعد فتح حالة النقل. " + str(transport_error)
+                    )
+                if now - last_disconnect_notice > 10:
+                    self.statusChanged.emit(
+                        "انقطع اتصال المتابعة اللاسلكية مؤقتًا؛ الملفات لا تزال تُنسخ داخل الهاتف من الفلاشة."
+                    )
+                    last_disconnect_notice = now
+                time.sleep(1.0)
+                continue
+            state = str(status.get("state") or "")
+            if state != last_state:
+                last_state = state
+                labels = {
+                    "awaiting_folder": "اختر مجلد games الموجود في فلاشة OTG على الهاتف.",
+                    "scanning": "جاري فحص ملفات PUBG الموجودة على الفلاشة...",
+                    "running": "جاري النقل المباشر من الفلاشة إلى PUBG Saved على الهاتف.",
+                    "needs_shizuku": "رفض Android صلاحية الكتابة؛ جاري تجهيز Shizuku.",
+                    "complete": "اكتمل نقل PUBG من الفلاشة.",
+                    "failed": "فشل نقل PUBG من الفلاشة.",
+                    "cancelled": "تم إلغاء نقل PUBG من الفلاشة.",
+                }
+                self.statusChanged.emit(labels.get(state, "جاري تجهيز مسار FLASH..."))
+            total = max(0, int(status.get("totalBytes") or 0))
+            copied = max(0, int(status.get("copiedBytes") or 0))
+            percent = max(0, min(100, int(status.get("percent") or 0)))
+            speed_value = max(0, int(status.get("bytesPerSecond") or 0))
+            speed = self._format_size(speed_value) + "/s" if speed_value else "--"
+            remaining = max(0, total - copied)
+            eta_seconds = int(remaining / speed_value) if speed_value else 0
+            eta = (f"{eta_seconds // 3600:02d}:{(eta_seconds % 3600) // 60:02d}:{eta_seconds % 60:02d}"
+                   if speed_value else "--")
+            if state in ("running", "complete"):
+                self.progressChanged.emit(percent, speed, eta)
+            if state == "needs_shizuku" and allow_shizuku_fallback:
+                return status
+            if state == "complete" and status.get("success") is True:
+                return status
+            if state in ("failed", "cancelled"):
+                raise RuntimeError(str(status.get("error") or "تعذر إكمال نقل PUBG من الفلاشة."))
+            time.sleep(0.5)
+        raise TimeoutError("انتهت مهلة انتظار اختيار مجلد games أو نقل ملفات PUBG من الفلاشة.")
+
+    def start_pubg_flash_picker(
+        self, device, helper_apk, session_token, job_id, destination, source_size, sync_enabled
+    ):
+        """Open the helper's OTG folder picker, then monitor its phone-local transfer."""
+        self._cancel_event.clear()
+        self._bridge_transfer_active = True
+
+        def worker():
+            local_port = None
+            keep_helper_open = False
+            try:
+                helper_package = "com.kafianet.shizukubridge"
+                installed = self._run(
+                    ["-s", device, "shell", "pm", "path", helper_package], timeout=25
+                )
+                is_installed = installed.returncode == 0 and "package:" in self._result_text(installed)
+                installed_code = 0
+                if is_installed:
+                    version = self._run(
+                        ["-s", device, "shell", "dumpsys", "package", helper_package], timeout=25
+                    )
+                    match = re.search(r"\bversionCode=(\d+)", self._result_text(version))
+                    installed_code = int(match.group(1)) if match else 0
+                if not is_installed or installed_code < 24:
+                    if not os.path.isfile(helper_apk):
+                        raise FileNotFoundError("مساعد CN PlayHub المطلوب لمسار FLASH غير موجود داخل الحزمة.")
+                    self.statusChanged.emit("جاري تثبيت/تحديث مساعد CN PlayHub على الهاتف...")
+                    install = self._run_install_command(
+                        ["-s", device, "install", "-r", helper_apk], timeout=3600
+                    )
+                    output = self._result_text(install)
+                    lowered = output.lower()
+                    signature_conflict = (
+                        "install_failed_update_incompatible" in lowered
+                        or "signature mismatch" in lowered
+                        or "signatures do not match" in lowered
+                    )
+                    if (install.returncode != 0 or "success" not in lowered) and signature_conflict:
+                        uninstall = self._run(
+                            ["-s", device, "uninstall", helper_package], timeout=120
+                        )
+                        if uninstall.returncode != 0 and "success" not in self._result_text(uninstall).lower():
+                            raise RuntimeError("تعذر إزالة نسخة مساعد KafiaNet ذات التوقيع المتعارض.")
+                        install = self._run_install_command(
+                            ["-s", device, "install", "-r", helper_apk], timeout=3600
+                        )
+                        output = self._result_text(install)
+                        lowered = output.lower()
+                    if install.returncode != 0 or "success" not in lowered:
+                        raise RuntimeError("تعذر تثبيت مساعد CN PlayHub: " + (output or "adb install failed"))
+
+                launch_args = [
+                    "-s", device, "shell", "am", "start",
+                    "-n", helper_package + "/.MainActivity",
+                    "--es", "workflow", "pubg_otg_flash",
+                    "--es", "token", session_token,
+                    "--es", "package", "com.tencent.ig",
+                    "--es", "destination", destination,
+                    "--es", "job_id", job_id,
+                    "--es", "source_size", source_size,
+                    "--ez", "sync_enabled", "true" if sync_enabled else "false",
+                ]
+                launch = self._run(launch_args, timeout=30)
+                launch_output = self._result_text(launch)
+                if launch.returncode != 0 or "error:" in launch_output.lower():
+                    raise RuntimeError("تعذر فتح مساعد FLASH على الهاتف: " + (launch_output or "activity launch failed"))
+
+                forward = self._run(
+                    ["-s", device, "forward", "tcp:0", "tcp:18765"], timeout=20
+                )
+                match = re.search(r"\b(\d{4,5})\b", str(forward.stdout or ""))
+                if forward.returncode != 0 or not match:
+                    raise RuntimeError("تعذر فتح قناة متابعة FLASH عبر ADB اللاسلكي: "
+                                       + self._result_text(forward))
+                local_port = int(match.group(1))
+                self._flash_endpoint = (local_port, session_token, job_id)
+                self._wait_flash_health(local_port, session_token, job_id, timeout=45)
+                pause_path = "/pause" if not self._pause_event.is_set() else "/resume"
+                self._flash_request_json(
+                    local_port, session_token, pause_path, "POST",
+                    {"jobId": job_id}, timeout=8
+                )
+                self.statusChanged.emit("اختر مجلد games من فلاشة OTG على الهاتف؛ سيبدأ النقل بعد الاختيار.")
+                status = self._flash_poll_job(
+                    local_port, session_token, job_id, allow_shizuku_fallback=True
+                )
+                if status.get("state") == "needs_shizuku":
+                    keep_helper_open = True
+                    self.finished.emit(False, "KAFIANET_FLASH_NEEDS_SHIZUKU: "
+                                      + str(status.get("error") or "Android denied direct write"))
+                    return
+                self.progressChanged.emit(100, "اكتمل", "00:00")
+                try:
+                    self._flash_request_json(local_port, session_token, "/shutdown", "POST", {}, timeout=10)
+                except Exception:
+                    pass
+                self.finished.emit(
+                    True,
+                    "اكتمل نقل PUBG مباشرة من فلاشة OTG إلى PUBG Saved على الهاتف. "
+                    + str(status.get("copiedFiles") or status.get("totalFiles") or "")
+                    + " ملفًا."
+                )
+            except Exception as exc:
+                self.finished.emit(False, "تعذر نقل PUBG من الفلاشة: " + str(exc))
+            finally:
+                if local_port and not keep_helper_open:
+                    try:
+                        self._flash_request_json(local_port, session_token, "/shutdown", "POST", {}, timeout=5)
+                    except Exception:
+                        pass
+                if local_port:
+                    try:
+                        self._run(
+                            ["-s", device, "forward", "--remove", "tcp:" + str(local_port)],
+                            timeout=10,
+                        )
+                    except Exception:
+                        pass
+                self._flash_endpoint = None
+                self._bridge_transfer_active = False
+
+        threading.Thread(
+            target=worker, name="CNPlayHub-PUBG-OTG-FLASH-" + str(device), daemon=True
+        ).start()
+
+    def start_pubg_flash_shizuku(self, device, local_port, session_token, job_id):
+        """Resume the same phone-side OTG source through the Shizuku destination writer."""
+        self._cancel_event.clear()
+        self._bridge_transfer_active = True
+        self._flash_endpoint = (local_port, session_token, job_id)
+        pause_path = "/pause" if not self._pause_event.is_set() else "/resume"
+        try:
+            self._flash_request_json(
+                local_port, session_token, pause_path, "POST",
+                {"jobId": job_id}, timeout=8
+            )
+        except Exception as exc:
+            self.logChanged.emit("FLASH PAUSE HANDOFF WARNING: " + str(exc))
+
+        def worker():
+            try:
+                accepted = self._flash_request_json(
+                    local_port, session_token, "/flash/start", "POST", {"jobId": job_id}, timeout=30
+                )
+                if accepted.get("accepted") is not True:
+                    raise RuntimeError(str(accepted.get("error") or "مساعد الهاتف رفض استكمال FLASH عبر Shizuku."))
+                status = self._flash_poll_job(local_port, session_token, job_id)
+                self.progressChanged.emit(100, "اكتمل", "00:00")
+                self._cleanup_shizuku_bridge(device, local_port, session_token)
+                self.finished.emit(
+                    True,
+                    "اكتمل نقل PUBG مباشرة من الفلاشة إلى PUBG Saved عبر Shizuku. "
+                    + str(status.get("copiedFiles") or status.get("totalFiles") or "")
+                    + " ملفًا."
+                )
+            except Exception as exc:
+                try:
+                    self._flash_request_json(
+                        local_port, session_token, "/cancel", "POST", {"jobId": job_id}, timeout=10
+                    )
+                except Exception:
+                    pass
+                self._cleanup_shizuku_bridge(device, local_port, session_token)
+                self.finished.emit(False, "فشل استكمال نقل PUBG عبر Shizuku: " + str(exc))
+            finally:
+                self._flash_endpoint = None
+                self._bridge_transfer_active = False
+
+        threading.Thread(
+            target=worker, name="CNPlayHub-PUBG-OTG-SHIZUKU-" + str(device), daemon=True
+        ).start()
+
     @Slot(str, str, str, str, str, str)
     def prepare_shizuku_bridge(
-        self, device, shizuku_apk, helper_apk, session_token, package_name, destination
+        self, device, shizuku_apk, helper_apk, session_token, package_name, destination, workflow=""
     ):
         """Reuse installed Shizuku/helper packages; install only packages that are absent."""
         self._cancel_event.clear()
@@ -3706,9 +3995,9 @@ exit 3
                     )
                     match = re.search(r"\bversionCode=(\d+)", version_text)
                     installed_code = int(match.group(1)) if match else 0
-                    if installed_code >= 22:
+                    if installed_code >= 24:
                         self.logChanged.emit(
-                            "مساعد KafiaNet الموحد 1.8.0 محدث؛ سنستخدم النسخة المثبتة."
+                            "مساعد KafiaNet الموحد 1.9.0 محدث؛ سنستخدم النسخة المثبتة."
                         )
                         return
                     self.logChanged.emit(
@@ -3756,16 +4045,16 @@ exit 3
                 else:
                     self.logChanged.emit("تم تشغيل خادم Shizuku والتحقق من ظهوره.")
 
-                launch = self._run(
-                    [
-                        "-s", device, "shell", "am", "start",
-                        "-n", "com.kafianet.shizukubridge/.MainActivity",
-                        "--es", "token", session_token,
-                        "--es", "package", package_name,
-                        "--es", "destination", destination
-                    ],
-                    timeout=30
-                )
+                launch_args = [
+                    "-s", device, "shell", "am", "start",
+                    "-n", "com.kafianet.shizukubridge/.MainActivity",
+                    "--es", "token", session_token,
+                    "--es", "package", package_name,
+                    "--es", "destination", destination,
+                ]
+                if workflow:
+                    launch_args.extend(["--es", "workflow", str(workflow)])
+                launch = self._run(launch_args, timeout=30)
                 launch_output = (
                     str(launch.stdout or "").strip()
                     + "\n"
@@ -4760,6 +5049,15 @@ exit 3
         if process is None or process.poll() is not None:
             if self._bridge_transfer_active:
                 self._pause_event.clear()
+                endpoint = self._flash_endpoint
+                if endpoint:
+                    try:
+                        self._flash_request_json(
+                            endpoint[0], endpoint[1], "/pause", "POST",
+                            {"jobId": endpoint[2]}, timeout=8
+                        )
+                    except Exception as exc:
+                        self.logChanged.emit("FLASH PAUSE REQUEST WARNING: " + str(exc))
                 self.statusChanged.emit("تم إيقاف النقل عبر Shizuku مؤقتًا")
                 return True
 
@@ -4791,6 +5089,15 @@ exit 3
 
         if process is None or process.poll() is not None:
             if self._bridge_transfer_active:
+                endpoint = self._flash_endpoint
+                if endpoint:
+                    try:
+                        self._flash_request_json(
+                            endpoint[0], endpoint[1], "/resume", "POST",
+                            {"jobId": endpoint[2]}, timeout=8
+                        )
+                    except Exception as exc:
+                        self.logChanged.emit("FLASH RESUME REQUEST WARNING: " + str(exc))
                 self._pause_event.set()
                 self.statusChanged.emit("تم استئناف النقل عبر Shizuku")
                 return True
@@ -4838,6 +5145,22 @@ exit 3
         self._cancel_event.set()
 
         self._pause_event.set()
+
+        flash_endpoint = self._flash_endpoint
+        if flash_endpoint:
+            def cancel_phone_flash():
+                try:
+                    self._flash_request_json(
+                        flash_endpoint[0], flash_endpoint[1], "/cancel", "POST",
+                        {"jobId": flash_endpoint[2]}, timeout=8
+                    )
+                except Exception as exc:
+                    print("FLASH PHONE-SIDE CANCEL WARNING:", exc)
+            threading.Thread(
+                target=cancel_phone_flash,
+                name="CNPlayHub-PUBG-FLASH-CANCEL",
+                daemon=True,
+            ).start()
 
         with self._process_lock:
             process = self._current_process
