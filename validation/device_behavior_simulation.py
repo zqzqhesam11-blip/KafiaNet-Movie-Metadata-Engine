@@ -127,8 +127,8 @@ assert "measureSavedContents(root, thresholdBytes, entries)" in SERVICE
 assert "Os.lstat(" in SERVICE and "S_ISLNK" in SERVICE
 assert '"/destination/clear-small-saved"' in ACTIVITY
 assert '"/destination/clear-small-saved"' in ADB
-assert "versionCode 23" in GRADLE and "versionName '1.8.1'" in GRADLE
-assert "versionCode='23' versionName='1.8.1'" in WORKFLOW
+assert "versionCode 24" in GRADLE and "versionName '1.9.0'" in GRADLE
+assert "versionCode='24' versionName='1.9.0'" in WORKFLOW
 assert "if installed_code >= 22:" in ADB
 
 # Dedicated game installers always use the requested direct, non-Sync path.
