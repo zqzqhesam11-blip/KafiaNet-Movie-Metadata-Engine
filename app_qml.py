@@ -340,6 +340,7 @@ if "--qt-import-smoke-test" in sys.argv:
 
 from engine.transfer_engine import TransferEngine
 from engine.adb_engine import ADBEngine
+from engine.adb_serials import is_wireless_adb_serial
 from engine.red_dead_shizuku_install import prepare_red_dead_shizuku_bridge, run_red_dead_shizuku_install
 from engine.red_dead_turnip_profile import RED_DEAD_PACKAGE
 from engine.gta_iv_auto_install import (
@@ -1206,6 +1207,12 @@ class AppController(QObject):
 
 
     @Slot(str, result=bool)
+    def isWirelessAdbSerial(self, serial):
+        """Expose one authoritative wireless-ADB serial check to the QML button."""
+        return is_wireless_adb_serial(serial)
+
+
+    @Slot(str, result=bool)
     def startPubgFlashForDevice(self, serial):
         """Start PUBG Saved transfer from an OTG drive attached to one wireless-ADB phone."""
         serial = str(serial or "").strip()
@@ -1217,16 +1224,10 @@ class AppController(QObject):
             self.messageChanged.emit("حدد الهاتف أولًا ثم اضغط FLASH.")
             return False
 
-        host, separator, port_text = serial.rpartition(":")
-        try:
-            port = int(port_text) if separator else 0
-            ipaddress.ip_address(host.strip("[]"))
-            if not 1 <= port <= 65535:
-                raise ValueError("invalid adb TCP port")
-        except (ValueError, TypeError):
+        if not is_wireless_adb_serial(serial):
             self.messageChanged.emit(
-                "FLASH يعمل عبر تصحيح ADB اللاسلكي فقط. افصل OTG أولًا عند الحاجة، "
-                "ثم اتصل بالهاتف عبر Wireless debugging."
+                "FLASH يعمل عبر Wireless ADB فقط: استخدم IP:port أو اتصال "
+                "Android 11+ Wireless debugging (mDNS)."
             )
             return False
 

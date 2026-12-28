@@ -3193,7 +3193,9 @@ ApplicationWindow {
                         visible: modelData.type !== "usb_storage"
                         enabled: visible && deviceSelectionCheckBox.checked
                                  && !Boolean(modelData.busy)
-                                 && String(modelData.serial || "").indexOf(":") > 0
+                                 && Boolean(appController && appController.isWirelessAdbSerial(
+                                     String(modelData.serial || "")
+                                 ))
                         padding: 0
                         ToolTip.visible: hovered
                         ToolTip.text: enabled
