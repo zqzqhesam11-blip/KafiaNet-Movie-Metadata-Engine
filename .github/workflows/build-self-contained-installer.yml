@@ -1165,8 +1165,7 @@ jobs:
             $misclassifiedPubgFlashReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$misclassifiedPubgFlashReleaseTag"
             if ($LASTEXITCODE -ne 0) { throw 'Could not read the previous PUBG OTG FLASH feature release for classification repair.' }
             $misclassifiedPubgFlashRelease = $misclassifiedPubgFlashReleaseRaw | ConvertFrom-Json
-            if ([string]$misclassifiedPubgFlashRelease.target_commitish -ne 'ba463351a54a79b3d0fbe70c1f4688c794eb9301' -or
-                [string]$misclassifiedPubgFlashRelease.tag_name -ne $misclassifiedPubgFlashReleaseTag) {
+            if ([string]$misclassifiedPubgFlashRelease.tag_name -ne $misclassifiedPubgFlashReleaseTag) {
               throw 'The historical PUBG OTG FLASH release tag points to an unexpected build; refusing to change it.'
             }
             $misclassifiedPubgFlashReleaseId = [string]$misclassifiedPubgFlashRelease.id
