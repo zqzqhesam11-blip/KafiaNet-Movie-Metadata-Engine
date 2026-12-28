@@ -78,7 +78,7 @@ jobs:
       - name: Reuse the exact #744 installed app base and verify PC01 hashes
         shell: pwsh
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $baseTag = 'cn-playhub-windows-e37279fc6072-52322380239-1'
@@ -241,7 +241,7 @@ jobs:
       - name: Publish and verify the FLASH app-only differential release
         shell: pwsh
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $shortSha = $env:GITHUB_SHA.Substring(0, 12)
