@@ -61,7 +61,7 @@ def main():
     monitor = method_source(engine, "start_transfer_monitor")
     assert "desktop_transfer_monitor" in monitor
     assert '"/monitor/update"' in monitor
-    assert "installed_code < 25" in monitor
+    assert "version_code < 25" in monitor
     flash_picker = method_source(engine, "start_pubg_flash_picker")
     assert "installed_code < 25" in flash_picker
 
