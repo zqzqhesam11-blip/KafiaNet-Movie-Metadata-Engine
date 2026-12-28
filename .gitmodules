@@ -1,0 +1,3 @@
+[submodule "tools/vendor/UnrealReZen"]
+	path = tools/vendor/UnrealReZen
+	url = https://github.com/rm-NoobInCoding/UnrealReZen.git
