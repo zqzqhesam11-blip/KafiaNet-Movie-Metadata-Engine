@@ -35,6 +35,27 @@ if ($LASTEXITCODE -ne 0 -or $cueCommit -ne $ExpectedCue4ParseCommit) {
     throw "Unexpected CUE4Parse source revision: $cueCommit"
 }
 
+$programFile = Join-Path $sourceRoot "UnrealReZen\\Program.cs"
+$programText = Get-Content -LiteralPath $programFile -Raw
+$localizationCall = "provider.LoadLocalization(ELanguage.English);"
+$localizationMatches = [regex]::Matches($programText, [regex]::Escape($localizationCall))
+if ($localizationMatches.Count -ne 1) {
+    throw "Expected exactly one English localization call in the pinned Program.cs; found $($localizationMatches.Count)"
+}
+$localizationFallback = @'
+try
+            {
+                provider.LoadLocalization(ELanguage.English);
+            }
+            catch (System.Collections.Generic.KeyNotFoundException)
+            {
+                Log.Warning("English localization data is not present in the mounted archives; continuing without localization.");
+            }
+'@
+$programText = $programText.Replace($localizationCall, $localizationFallback.TrimEnd())
+Set-Content -LiteralPath $programFile -Value $programText -Encoding UTF8
+Write-Host "Applied narrowly-scoped optional English-localization compatibility patch."
+
 if (!(Get-Command dotnet -ErrorAction SilentlyContinue)) {
     throw ".NET 8 SDK is required. GitHub Actions installs it automatically; locally install the .NET 8 SDK first."
 }
@@ -113,6 +134,7 @@ $sourceInfo = @(
     "Build: Windows x64, .NET 8, self-contained."
     "CLI smoke test: --help output; required options checked: $($requiredOptions -join ', ')."
     "The pinned CLI returns exit code 1 for --help after printing usage; output content is validated."
+    "Build-time compatibility patch: missing English localization table is treated as optional; archive read and pack errors remain fatal."
     "The CUE4Parse native acceleration submodules are intentionally not cloned; the CUE4Parse project treats that native build as optional."
     "The game-specific oo2core_9_win64.dll is not redistributed in this package."
 )
