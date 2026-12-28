@@ -3,8 +3,12 @@
 from pathlib import Path
 import ast
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from engine.adb_serials import is_wireless_adb_serial
 
 
 def read(path):
@@ -22,6 +26,7 @@ def method_source(source, name):
 def main():
     app = read("app_qml.py")
     engine = read("engine/adb_engine.py")
+    serials = read("engine/adb_serials.py")
     qml = read("qml/main.qml")
     activity = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/MainActivity.java")
     flash = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/PubgOtgFlashTransfer.java")
@@ -32,17 +37,33 @@ def main():
 
     ast.parse(app)
     ast.parse(engine)
+    ast.parse(serials)
+
+    # Android 11+ mDNS TLS serials and legacy IP:port wireless transports are valid.
+    assert is_wireless_adb_serial("adb-RF8M92Q8EEM-zB0Wgc._adb-tls-connect._tcp")
+    assert is_wireless_adb_serial("192.168.1.25:5555")
+    assert is_wireless_adb_serial("[fe80::1234]:37000")
+    assert not is_wireless_adb_serial("RF8M92Q8EEM")
+    assert not is_wireless_adb_serial("emulator-5554")
+    assert not is_wireless_adb_serial("adb-RF8M92Q8EEM._adb-tls-pairing._tcp")
+    assert not is_wireless_adb_serial("192.168.1.25:0")
+    assert not is_wireless_adb_serial("192.168.1.25:65536")
 
     # The new action lives in the user's device row, beside its existing controls.
     assert 'id: pubgFlashDeviceButton' in qml
     assert 'objectName: "pubgFlashDeviceButton"' in qml
     assert 'text: "FLASH"' in qml
     assert 'deviceSelectionCheckBox.checked' in qml
+    assert 'appController.isWirelessAdbSerial' in qml
     assert 'appController.startPubgFlashForDevice' in qml
 
-    # FLASH is strictly one-phone, wireless ADB. It does not resolve a PC game folder.
+    # FLASH is strictly one-phone, wireless ADB. It accepts IP:port and Android 11+ mDNS.
     slot = method_source(app, "startPubgFlashForDevice")
-    assert "ipaddress.ip_address" in slot
+    assert "is_wireless_adb_serial(serial)" in slot
+    serial_slot = method_source(app, "isWirelessAdbSerial")
+    assert "is_wireless_adb_serial(serial)" in serial_slot
+    assert "._adb-tls-connect._tcp" in serials
+    assert "ipaddress.ip_address" in serials
     assert "self.selected_devices" in slot
     assert 'ADB_GAME_DESTINATIONS.get("PUBG Mobile")' in slot
     assert '"com.tencent.ig"' in slot
@@ -141,8 +162,9 @@ def main():
     assert "versionCode='24' versionName='1.9.0'" in workflow
     assert "Bundled CN PlayHub Shizuku/FLASH helper identity/version mismatch" in workflow
 
-    print("PASS: FLASH button placement, wireless-only ADB selection, OTG SAF validation,")
-    print("      phone-only streaming, Sync skip rules, Pause/Resume, atomic Shizuku writer,")
+    print("PASS: FLASH button placement, legacy IP:port and Android 11+ mDNS ADB selection,")
+    print("      OTG SAF validation, phone-only streaming, Sync skip rules, Pause/Resume,")
+    print("      atomic Shizuku writer and permission-triggered fallback.")
     print("      permission-triggered Shizuku preparation, and helper build version.")
 
 
