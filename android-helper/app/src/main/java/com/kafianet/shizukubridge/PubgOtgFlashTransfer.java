@@ -17,6 +17,12 @@ final class PubgOtgFlashTransfer {
     static final class NeedsShizukuException extends Exception {
         NeedsShizukuException(String message, Throwable cause) { super(message, cause); }
     }
+    static final class DestinationWriteDeniedException extends IOException {
+        DestinationWriteDeniedException(String message, Throwable cause) { super(message, cause); }
+    }
+    static final class SourceReadException extends IOException {
+        SourceReadException(String message, Throwable cause) { super(message, cause); }
+    }
     private static final class Entry {
         final DocumentFile file; final String path; final long size; final long modified;
         Entry(DocumentFile file, String path) {
@@ -32,9 +38,11 @@ final class PubgOtgFlashTransfer {
     static JSONObject run(Context context, Uri tree, String size, boolean sync, String destination,
             String jobId, ITransferUserService shizuku, BooleanSupplier cancelled,
             BooleanSupplier paused, ProgressListener listener) throws Exception {
-        DocumentFile games=validateGamesTree(context,tree);
-        DocumentFile[] roots=games.listFiles();
-        if(roots==null) throw new IOException("تعذرت قراءة مجلد games من الفلاشة.");
+        DocumentFile games;
+        DocumentFile[] roots;
+        try { games=validateGamesTree(context,tree); roots=games.listFiles(); }
+        catch(Throwable sourceFailure) { throw sourceReadFailure("games",sourceFailure); }
+        if(roots==null) throw sourceReadFailure("games",new IOException("تعذرت قراءة مجلد games."));
         List<DocumentFile> pubgs=new ArrayList<>();
         for(DocumentFile d:roots) if(d.isDirectory()){
             String n=String.valueOf(d.getName()).toLowerCase(Locale.ROOT);
@@ -50,20 +58,17 @@ final class PubgOtgFlashTransfer {
             if(chosen==null) throw new FileNotFoundException("مجلد Saved غير موجود داخل نسخة "+size+".");
         }
         if(!"Saved".equalsIgnoreCase(chosen.getName())) throw new SecurityException("المصدر المحدد ليس مجلد Saved.");
-        List<Entry> files=manifest(chosen,cancelled,paused);
+        List<Entry> files;
+        try { files=manifest(chosen,cancelled,paused); }
+        catch(InterruptedException cancelledTransfer) { throw cancelledTransfer; }
+        catch(Throwable sourceFailure) { throw sourceReadFailure("Saved",sourceFailure); }
         if(files.isEmpty()) throw new FileNotFoundException("مجلد Saved على الفلاشة فارغ.");
         long total=0; for(Entry e:files){if(e.size<0)throw new IOException("تعذر قراءة حجم ملف "+e.path);total=Math.addExact(total,e.size);}
         File root=new File(destination).getCanonicalFile();
         if(shizuku==null){
-            try{
-                return copyApp(context,files,root,total,sync,cancelled,paused,listener);
-            }catch(Throwable denied){
-                if(permissionDenied(denied))
-                    throw new NeedsShizukuException(
-                            "Android رفض الكتابة إلى PUBG Saved؛ سنكمل عبر Shizuku.",
-                            denied);
-                if(denied instanceof Exception)throw (Exception)denied;
-                throw new RuntimeException(denied);
+            try { return copyApp(context,files,root,total,sync,cancelled,paused,listener); }
+            catch (DestinationWriteDeniedException denied) {
+                throw new NeedsShizukuException("Android رفض الكتابة إلى PUBG Saved؛ سنكمل عبر Shizuku.",denied);
             }
         }
         return copyShizuku(context,files,root.getAbsolutePath(),total,sync,jobId,shizuku,cancelled,paused,listener);
@@ -85,7 +90,8 @@ final class PubgOtgFlashTransfer {
         return root;
     }
     private static DocumentFile findDir(DocumentFile root,String wanted)throws Exception{
-        DocumentFile[] children=root.listFiles();if(children==null)return null;
+        DocumentFile[] children=root.listFiles();
+        if(children==null)throw new IOException("فُصلت فلاشة OTG أو تعذرت قراءة مجلد games.");
         for(DocumentFile d:children)if(d.isDirectory()&&wanted.equalsIgnoreCase(String.valueOf(d.getName())))return d;
         return null;
     }
@@ -126,6 +132,13 @@ final class PubgOtgFlashTransfer {
         return f;
     }
     private static boolean matches(File t,Entry e){return t.isFile()&&t.length()==e.size&&t.lastModified()/1000L==e.modified/1000L;}
+    private static SourceReadException sourceReadFailure(String path, Throwable cause) {
+        String detail = cause == null ? "" : String.valueOf(cause.getMessage());
+        return new SourceReadException("فُصلت فلاشة OTG أو تعذرت قراءة ملف المصدر " + path
+                + ". أعد توصيل الفلاشة وتأكد من بقاء مجلد games متاحًا."
+                + (detail.isEmpty() ? "" : " التفاصيل: " + detail), cause);
+    }
+
     private static boolean permissionDenied(Throwable t){
         for(Throwable x=t;x!=null;x=x.getCause()){
             String s=String.valueOf(x.getMessage()).toLowerCase(Locale.ROOT);
@@ -138,22 +151,87 @@ final class PubgOtgFlashTransfer {
         long start=System.currentTimeMillis(),copied=0;int done=0,skipped=0;
         emit(listener,status("running",false,total,copied,files.size(),done,skipped,start,""));
         for(Entry e:files){
-            check(cancelled,paused);File dest=target(root,e.path),parent=dest.getParentFile();
-            if(!parent.isDirectory()&&!parent.mkdirs()&&!parent.isDirectory())
-                throw new SecurityException("Android denied creating PUBG destination folder: "+parent);
-            if(sync&&matches(dest,e)){copied+=e.size;done++;skipped++;emit(listener,status("running",false,total,copied,files.size(),done,skipped,start,e.file.getName()));continue;}
+            check(cancelled,paused);
+            File dest=target(root,e.path),parent=dest.getParentFile();
+            try {
+                if(!parent.isDirectory()&&!parent.mkdirs()&&!parent.isDirectory()) {
+                    if(!parent.canWrite()) throw new DestinationWriteDeniedException(
+                            "Android denied creating PUBG destination folder: "+parent,
+                            new IOException("Destination directory is not writable."));
+                    throw new IOException("تعذر إنشاء مجلد الوجهة: "+parent);
+                }
+            } catch(SecurityException denied) {
+                throw new DestinationWriteDeniedException("Android denied creating PUBG destination folder: "+parent,denied);
+            }
+            if(sync&&matches(dest,e)){
+                copied+=e.size;done++;skipped++;
+                emit(listener,status("running",false,total,copied,files.size(),done,skipped,start,e.file.getName()));
+                continue;
+            }
             File part=new File(parent,"."+dest.getName()+".kafianet-"+UUID.randomUUID().toString().replace("-","")+".part");
             long written=0;
-            try(InputStream in=c.getContentResolver().openInputStream(e.file.getUri());FileOutputStream out=new FileOutputStream(part)){
-                if(in==null)throw new FileNotFoundException("تعذر فتح "+e.path);
+            InputStream source;
+            try {
+                source=c.getContentResolver().openInputStream(e.file.getUri());
+                if(source==null)throw new FileNotFoundException("تعذر فتح "+e.path);
+            } catch(Throwable sourceFailure) {
+                throw sourceReadFailure(e.path,sourceFailure);
+            }
+            FileOutputStream output;
+            try { output=new FileOutputStream(part); }
+            catch(Throwable destinationFailure) {
+                try { source.close(); } catch(Exception ignored) {}
+                if(permissionDenied(destinationFailure)) throw new DestinationWriteDeniedException(
+                        "Android رفض إنشاء ملف مؤقت داخل PUBG Saved: "+part,destinationFailure);
+                if(destinationFailure instanceof Exception)throw (Exception)destinationFailure;
+                throw new RuntimeException(destinationFailure);
+            }
+            try(InputStream in=source;FileOutputStream out=output){
                 byte[] b=new byte[1024*1024];int n;
-                while((n=in.read(b))!=-1){check(cancelled,paused);if(n==0)continue;if(written+n>e.size)throw new IOException("تغير حجم "+e.path);out.write(b,0,n);written+=n;emit(listener,status("running",false,total,copied+written,files.size(),done,skipped,start,e.file.getName()));}
-                out.flush();
-            }catch(Throwable x){if(part.exists())part.delete();if(x instanceof Exception)throw (Exception)x;throw new RuntimeException(x);}
-            if(written!=e.size){part.delete();throw new IOException("لم يكتمل ملف "+e.path);}
-            try{Os.rename(part.getAbsolutePath(),dest.getAbsolutePath());}catch(Throwable x){part.delete();if(x instanceof Exception)throw (Exception)x;throw new RuntimeException(x);}
+                while(true){
+                    try { n=in.read(b); }
+                    catch(Throwable sourceFailure) { throw sourceReadFailure(e.path,sourceFailure); }
+                    if(n==-1)break;
+                    check(cancelled,paused);
+                    if(n==0)continue;
+                    if(written+n>e.size)throw sourceReadFailure(e.path,new IOException("تغير حجم ملف المصدر أثناء النقل."));
+                    try { out.write(b,0,n); }
+                    catch(Throwable destinationFailure) {
+                        if(permissionDenied(destinationFailure)) throw new DestinationWriteDeniedException(
+                                "Android رفض كتابة ملف داخل PUBG Saved: "+dest,destinationFailure);
+                        if(destinationFailure instanceof Exception)throw (Exception)destinationFailure;
+                        throw new RuntimeException(destinationFailure);
+                    }
+                    written+=n;
+                    emit(listener,status("running",false,total,copied+written,files.size(),done,skipped,start,e.file.getName()));
+                }
+                try { out.flush(); }
+                catch(Throwable destinationFailure) {
+                    if(permissionDenied(destinationFailure)) throw new DestinationWriteDeniedException(
+                            "Android رفض إنهاء كتابة الملف داخل PUBG Saved: "+dest,destinationFailure);
+                    if(destinationFailure instanceof Exception)throw (Exception)destinationFailure;
+                    throw new RuntimeException(destinationFailure);
+                }
+            } catch(Throwable failure) {
+                try { if(part.exists())part.delete(); } catch(Throwable ignored) {}
+                if(failure instanceof Exception)throw (Exception)failure;
+                throw new RuntimeException(failure);
+            }
+            if(written!=e.size){
+                try { part.delete(); } catch(Throwable ignored) {}
+                throw sourceReadFailure(e.path,new IOException("لم يصل كامل محتوى الملف من الفلاشة."));
+            }
+            try { Os.rename(part.getAbsolutePath(),dest.getAbsolutePath()); }
+            catch(Throwable destinationFailure) {
+                try { if(part.exists())part.delete(); } catch(Throwable ignored) {}
+                if(permissionDenied(destinationFailure)) throw new DestinationWriteDeniedException(
+                        "Android رفض اعتماد الملف داخل PUBG Saved: "+dest,destinationFailure);
+                if(destinationFailure instanceof Exception)throw (Exception)destinationFailure;
+                throw new RuntimeException(destinationFailure);
+            }
             if(e.modified>0)dest.setLastModified(e.modified);
-            copied+=e.size;done++;emit(listener,status("running",false,total,copied,files.size(),done,skipped,start,e.file.getName()));
+            copied+=e.size;done++;
+            emit(listener,status("running",false,total,copied,files.size(),done,skipped,start,e.file.getName()));
         }
         return status("complete",true,total,total,files.size(),files.size(),skipped,start,"");
     }

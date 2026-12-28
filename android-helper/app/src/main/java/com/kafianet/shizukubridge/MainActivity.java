@@ -17,6 +17,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 
@@ -73,6 +74,12 @@ public final class MainActivity extends Activity {
     private volatile ITransferUserService userService;
     private volatile ServerSocket serverSocket;
     private volatile TextView messageView;
+    private volatile ProgressBar progressBar;
+    private volatile TextView progressSummaryView;
+    private volatile TextView progressDetailView;
+    private volatile String monitorJobId = "";
+    private volatile String monitorGame = "";
+    private volatile JSONObject monitorStatus = new JSONObject();
     private volatile boolean bindingService = false;
     private volatile boolean serviceBound = false;
     private volatile boolean permissionRequestInFlight = false;
@@ -236,6 +243,8 @@ public final class MainActivity extends Activity {
             requestLocalFinalizeTreeAccess();
         } else if ("pubg_otg_flash".equals(pendingWorkflow)) {
             activateFlashPickerMode();
+        } else if (isTransferMonitorWorkflow()) {
+            activateTransferMonitorMode();
         } else {
             activateBridgeMode();
         }
@@ -255,6 +264,11 @@ public final class MainActivity extends Activity {
             activateFlashPickerMode();
             return;
         }
+        if (isTransferMonitorWorkflow() && !intent.hasExtra("destination")
+                && !intent.hasExtra(SOURCE_ROOT_EXTRA)) {
+            activateTransferMonitorMode();
+            return;
+        }
         activateBridgeMode();
         if (userService != null && Shizuku.pingBinder()) {
             prepareDestinationAccess();
@@ -271,6 +285,8 @@ public final class MainActivity extends Activity {
     }
 
     private void activateFlashPickerMode() {
+        main.removeCallbacks(progressRefresh);
+        main.post(progressRefresh);
         if (!httpServerStarted) {
             httpServerStarted = true;
             startHttpServer();
@@ -283,6 +299,32 @@ public final class MainActivity extends Activity {
     private boolean isPubgFlashWorkflow() {
         return "pubg_otg_flash".equals(pendingWorkflow)
                 || "pubg_otg_flash_shizuku".equals(pendingWorkflow);
+    }
+
+    private boolean isTransferMonitorWorkflow() {
+        return "desktop_transfer_monitor".equals(pendingWorkflow);
+    }
+
+    private void activateTransferMonitorMode() {
+        if (monitorJobId == null || monitorJobId.isEmpty()) {
+            showMessage("بيانات جلسة عرض تقدم النقل غير مكتملة؛ أعد بدء النسخ من الكمبيوتر.");
+            return;
+        }
+        BridgeKeepAliveService.startSession(this);
+        if (!httpServerStarted) { httpServerStarted = true; startHttpServer(); }
+        try {
+            if (monitorStatus == null || monitorStatus.length() == 0) monitorStatus = new JSONObject();
+            monitorStatus.put("jobId", monitorJobId).put("game", monitorGame)
+                    .put("state", "preparing").put("percent", 0)
+                    .put("status", "مساعد KafiaNet جاهز؛ بانتظار تقدم النقل من الكمبيوتر.")
+                    .put("operation", "تجهيز شاشة النقل");
+            jobs.put(monitorJobId, monitorStatus);
+        } catch (Exception ignored) { }
+        BridgeKeepAliveService.transferStarted(this, monitorJobId);
+        showMessage("مساعد KafiaNet نشط. ستظهر هنا سرعة النقل ونسبته واسم الملف الجاري نقله.");
+        main.removeCallbacks(progressRefresh);
+        main.post(progressRefresh);
+        main.post(() -> updateProgressView(monitorStatus));
     }
 
     private void activateBridgeMode() {
@@ -525,6 +567,19 @@ public final class MainActivity extends Activity {
         if (newWorkflow != null && !newWorkflow.isEmpty()) {
             pendingWorkflow = newWorkflow;
         }
+        if (isTransferMonitorWorkflow()) {
+            String requestedJob = intent.getStringExtra("monitor_job_id");
+            if (requestedJob != null && !requestedJob.isEmpty()) monitorJobId = requestedJob;
+            String requestedGame = intent.getStringExtra("game");
+            if (requestedGame != null && !requestedGame.isEmpty()) monitorGame = requestedGame;
+            try {
+                monitorStatus = new JSONObject().put("jobId", monitorJobId).put("game", monitorGame)
+                        .put("state", "preparing").put("success", false).put("percent", 0)
+                        .put("speed", "--").put("eta", "--")
+                        .put("status", "جاري تهيئة شاشة تقدم النقل...")
+                        .put("operation", "تجهيز المساعد").put("currentFile", "").put("error", "");
+            } catch (Exception ignored) { }
+        }
         if (isPubgFlashWorkflow()) {
             android.content.SharedPreferences prefs = getSharedPreferences(FLASH_PREFS, MODE_PRIVATE);
             String savedToken = prefs.getString("token", "");
@@ -597,8 +652,10 @@ public final class MainActivity extends Activity {
                     || !"games".equalsIgnoreCase(documentId.substring(separator + 1).replace('\\', '/'))) {
                 throw new SecurityException("اختر مجلد games نفسه من فلاشة OTG، وليس الذاكرة الداخلية.");
             }
-            int flags = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
-            if (flags == 0) throw new SecurityException("لم يمنح Android إذن قراءة الفلاشة.");
+            int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if ((flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0)
+                throw new SecurityException("لم يمنح Android إذن قراءة الفلاشة.");
             getContentResolver().takePersistableUriPermission(tree, flags);
             boolean persisted = false;
             for (UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
@@ -651,6 +708,8 @@ public final class MainActivity extends Activity {
         }
 
         flashWorkerStarted = true;
+        main.removeCallbacks(progressRefresh);
+        main.post(progressRefresh);
         cancelledJobs.remove(flashJobId);
         jobs.put(flashJobId, flashStatus("scanning", false, "جاري فحص ملفات PUBG على الفلاشة...", 0, 0));
         BridgeKeepAliveService.startSession(this);
@@ -700,12 +759,67 @@ public final class MainActivity extends Activity {
         messageView = new TextView(this);
         messageView.setTextSize(18);
         messageView.setGravity(Gravity.CENTER);
-        messageView.setText("KafiaNet — جاري تهيئة Shizuku");
+        messageView.setText("KafiaNet — جاري تهيئة المساعد");
         layout.addView(messageView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setProgress(0);
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 20);
+        progressParams.topMargin = 34;
+        layout.addView(progressBar, progressParams);
+        progressSummaryView = new TextView(this);
+        progressSummaryView.setTextSize(16);
+        progressSummaryView.setGravity(Gravity.CENTER);
+        progressSummaryView.setText("0%  |  بانتظار بدء النقل");
+        LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        summaryParams.topMargin = 16;
+        layout.addView(progressSummaryView, summaryParams);
+        progressDetailView = new TextView(this);
+        progressDetailView.setTextSize(14);
+        progressDetailView.setGravity(Gravity.CENTER);
+        progressDetailView.setText("ستظهر تفاصيل المصدر والملف الجاري نقله هنا.");
+        LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        detailParams.topMargin = 14;
+        layout.addView(progressDetailView, detailParams);
         return layout;
     }
+
+    private void updateProgressView(JSONObject status) {
+        if (status == null) return;
+        int percent = Math.max(0, Math.min(100, status.optInt("percent", 0)));
+        String speed = status.optString("speed", "--");
+        String eta = status.optString("eta", "--");
+        String stateText = status.optString("status", "جاري النقل");
+        String operationText = status.optString("operation", "");
+        String currentFile = status.optString("currentFile", "");
+        String errorText = status.optString("error", "");
+        if (progressBar != null) progressBar.setProgress(percent);
+        if (progressSummaryView != null) progressSummaryView.setText(percent + "%  |  " + speed + "  |  المتبقي: " + eta);
+        if (progressDetailView != null) {
+            String details = stateText;
+            if (!operationText.isEmpty() && !operationText.equals(stateText)) details += "\\n" + operationText;
+            if (!currentFile.isEmpty()) details += "\\nالملف: " + currentFile;
+            if (!errorText.isEmpty()) details += "\\n" + errorText;
+            progressDetailView.setText(details);
+        }
+    }
+
+    private final Runnable progressRefresh = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            try {
+                if (isTransferMonitorWorkflow()) updateProgressView(monitorStatus);
+                else if (isPubgFlashWorkflow() && !flashJobId.isEmpty()) updateProgressView(jobs.get(flashJobId));
+            } catch (Throwable failure) {
+                android.util.Log.w("KafiaNetBridge", "Progress UI refresh failed", failure);
+            }
+            main.postDelayed(this, 450L);
+        }
+    };
 
     private void showMessage(String message) {
         main.post(() -> {
@@ -929,6 +1043,18 @@ public final class MainActivity extends Activity {
             boolean shutdownRequested = false;
             if ("GET".equals(method) && path.startsWith("/health")) {
                 result = health();
+            } else if ("POST".equals(method) && "/monitor/update".equals(path)) {
+                JSONObject payload = new JSONObject(new String(body, 0, read, StandardCharsets.UTF_8));
+                String requestedJob = payload.optString("jobId", "");
+                if (!isTransferMonitorWorkflow() || monitorJobId.isEmpty() || !monitorJobId.equals(requestedJob))
+                    throw new SecurityException("Unknown phone transfer monitor job.");
+                monitorStatus = payload;
+                jobs.put(monitorJobId, payload);
+                main.post(() -> updateProgressView(payload));
+                String monitorState = payload.optString("state", "running");
+                if ("complete".equals(monitorState) || "failed".equals(monitorState))
+                    BridgeKeepAliveService.transferFinished(this, monitorJobId);
+                result = new JSONObject().put("accepted", true).put("state", monitorState);
             } else if ("GET".equals(method) && path.startsWith("/status")) {
                 android.net.Uri parsed = android.net.Uri.parse(path);
                 String jobId = parsed.getQueryParameter("jobId");
@@ -1222,6 +1348,8 @@ public final class MainActivity extends Activity {
         result.put("flashWorkflow", isPubgFlashWorkflow());
         result.put("flashState", flashJobId.isEmpty() || jobs.get(flashJobId) == null
                 ? "idle" : jobs.get(flashJobId).optString("state", "unknown"));
+        result.put("monitorWorkflow", isTransferMonitorWorkflow());
+        result.put("monitorJobId", monitorJobId);
         return result;
     }
 
@@ -1305,6 +1433,7 @@ public final class MainActivity extends Activity {
             Shizuku.removeRequestPermissionResultListener(permissionResult);
         }
         main.removeCallbacks(permissionGrantMonitor);
+        main.removeCallbacks(progressRefresh);
         try {
             if (serverSocket != null) serverSocket.close();
         } catch (Exception ignored) {

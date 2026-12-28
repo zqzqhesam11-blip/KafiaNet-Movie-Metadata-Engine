@@ -3197,16 +3197,24 @@ ApplicationWindow {
                                      String(modelData.serial || "")
                                  ))
                         padding: 0
+                        checkable: true
+                        checked: Boolean(appController && appController.pubgFlashSourceSerial === String(modelData.serial || ""))
                         ToolTip.visible: hovered
-                        ToolTip.text: enabled
-                                      ? "FLASH: انقل PUBG مباشرة من فلاشة OTG المتصلة بهذا الهاتف. يتطلب ADB لاسلكيًا."
-                                      : "حدد الهاتف واتصل به عبر تصحيح ADB اللاسلكي أولًا، ثم وصّل فلاشة OTG."
-                        onClicked: appController.startPubgFlashForDevice(String(modelData.serial || ""))
+                        ToolTip.text: checked
+                                      ? "تم تحديد FLASH مصدرًا. اضغط «نسخ» في بطاقة PUBG لبدء النقل."
+                                      : enabled
+                                        ? "حدد FLASH كمصدر فقط. لن يبدأ النقل حتى تضغط «نسخ» في بطاقة PUBG."
+                                        : "حدد الهاتف واتصل به عبر تصحيح ADB اللاسلكي أولًا، ثم وصّل فلاشة OTG."
+                        onClicked: appController.setPubgFlashSourceForDevice(
+                            String(modelData.serial || ""), checked
+                        )
                         contentItem: Text {
                             text: "FLASH"
-                            color: pubgFlashDeviceButton.enabled
-                                   ? (pubgFlashDeviceButton.hovered ? "#FFFFFF" : "#A7F4FF")
-                                   : "#788695"
+                            color: pubgFlashDeviceButton.checked
+                                   ? "#FFFFFF"
+                                   : pubgFlashDeviceButton.enabled
+                                     ? (pubgFlashDeviceButton.hovered ? "#FFFFFF" : "#A7F4FF")
+                                     : "#788695"
                             font.pixelSize: 10
                             font.bold: true
                             horizontalAlignment: Text.AlignHCenter

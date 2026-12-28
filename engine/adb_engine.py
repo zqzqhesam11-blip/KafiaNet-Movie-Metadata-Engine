@@ -151,6 +151,15 @@ class ADBEngine(QObject):
         self._flash_endpoint = None
         self._current_http_connection = None
         self._shizuku_cleanup_state = {}
+        self._transfer_monitor_lock = threading.RLock()
+        self._transfer_monitor_wakeup = threading.Event()
+        self._transfer_monitor_stop = threading.Event()
+        self._transfer_monitor_payload = {}
+        self._transfer_monitor_endpoint = None
+        self._transfer_monitor_token = ""
+        self._transfer_monitor_device = ""
+        self._transfer_monitor_job_id = ""
+        self._transfer_monitor_thread = None
 
     @staticmethod
     def _result_text(result):
@@ -3907,6 +3916,176 @@ exit 3
             daemon=True
         ).start()
 
+
+    def set_transfer_monitor_token(self, token):
+        with self._transfer_monitor_lock:
+            self._transfer_monitor_token = str(token or "")
+        self._transfer_monitor_wakeup.set()
+
+    def update_transfer_monitor(self, percent, speed, eta, status, operation):
+        with self._transfer_monitor_lock:
+            if not self._transfer_monitor_job_id:
+                return
+            self._transfer_monitor_payload = {
+                "jobId": self._transfer_monitor_job_id, "state": "running", "success": False,
+                "percent": max(0, min(100, int(percent))), "speed": str(speed or "--"),
+                "eta": str(eta or "--"), "status": str(status or ""),
+                "operation": str(operation or ""), "currentFile": "", "error": "",
+            }
+        self._transfer_monitor_wakeup.set()
+
+    def finish_transfer_monitor(self, success, message):
+        with self._transfer_monitor_lock:
+            if not self._transfer_monitor_job_id:
+                return
+            terminal = "اكتمل النقل بنجاح." if success else "فشل النقل."
+            self._transfer_monitor_payload = {
+                "jobId": self._transfer_monitor_job_id, "state": "complete" if success else "failed",
+                "success": bool(success),
+                "percent": 100 if success else int(self._transfer_monitor_payload.get("percent", 0) or 0),
+                "speed": str(self._transfer_monitor_payload.get("speed") or "--"),
+                "eta": "00:00" if success else "--", "status": terminal,
+                "operation": str(message or terminal), "currentFile": "",
+                "error": "" if success else str(message or "فشل النقل."),
+            }
+        self._transfer_monitor_wakeup.set()
+
+    def _transfer_monitor_request(self, local_port, token, path, method="GET", payload=None, timeout=8):
+        connection = http.client.HTTPConnection("127.0.0.1", int(local_port), timeout=max(1, int(timeout)))
+        try:
+            body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8") if method.upper() != "GET" else None
+            headers = {"X-Kafia-Token": str(token or "")}
+            if body is not None:
+                headers["Content-Type"] = "application/json; charset=utf-8"
+            connection.request(method.upper(), path, body=body, headers=headers)
+            response = connection.getresponse()
+            raw = response.read()
+            if response.status < 200 or response.status >= 300:
+                raise RuntimeError(f"Helper monitor HTTP {response.status}: {raw.decode('utf-8', errors='replace')[:400]}")
+            return json.loads(raw.decode("utf-8", errors="replace")) if raw else {}
+        finally:
+            connection.close()
+
+    def start_transfer_monitor(self, device, helper_apk, job_id, game):
+        """Open the installed phone helper for progress only; never make it a file writer."""
+        device, helper_apk, job_id = str(device or "").strip(), str(helper_apk or ""), str(job_id or "")
+        game = str(game or "نقل اللعبة")
+        if not device or not job_id:
+            return False
+        with self._transfer_monitor_lock:
+            self._transfer_monitor_device = device
+            self._transfer_monitor_job_id = job_id
+            self._transfer_monitor_token = secrets.token_hex(24)
+            self._transfer_monitor_payload = {
+                "jobId": job_id, "game": game, "state": "preparing", "success": False,
+                "percent": 0, "speed": "--", "eta": "--",
+                "status": "جاري تجهيز مساعد KafiaNet على الهاتف...",
+                "operation": "تهيئة شاشة تقدم النقل", "currentFile": "", "error": "",
+            }
+        self._transfer_monitor_stop.clear()
+        self._transfer_monitor_wakeup.set()
+
+        def worker():
+            local_port = None
+            try:
+                package_name = "com.kafianet.shizukubridge"
+                installed_result = self._run(["-s", device, "shell", "pm", "path", package_name], timeout=15)
+                installed = installed_result.returncode == 0 and "package:" in str(installed_result.stdout or "")
+                version_code = 0
+                if installed:
+                    version_result = self._run(["-s", device, "shell", "dumpsys", "package", package_name], timeout=18)
+                    match = re.search(r"(?m)^\s*versionCode=(\d+)", str(version_result.stdout or ""))
+                    version_code = int(match.group(1)) if match else 0
+                if not installed or version_code < 25:
+                    if not os.path.isfile(helper_apk):
+                        raise FileNotFoundError("ملف مساعد KafiaNet غير موجود داخل الحزمة: " + helper_apk)
+                    install_result = self._run(["-s", device, "install", "-r", helper_apk], timeout=240)
+                    install_text = self._result_text(install_result)
+                    if install_result.returncode != 0 and "install_failed_update_incompatible" in install_text.casefold():
+                        self.logChanged.emit("تعارض توقيع نسخة المساعد؛ يجري استبدال حزمة المساعد فقط.")
+                        remove_result = self._run(["-s", device, "uninstall", package_name], timeout=45)
+                        if remove_result.returncode != 0:
+                            raise RuntimeError("تعذر استبدال مساعد KafiaNet القديم: " + self._result_text(remove_result))
+                        install_result = self._run(["-s", device, "install", helper_apk], timeout=240)
+                        install_text = self._result_text(install_result)
+                    if install_result.returncode != 0 or "success" not in install_text.casefold():
+                        raise RuntimeError("تعذر تثبيت مساعد KafiaNet: " + (install_text or "adb install failed"))
+
+                with self._transfer_monitor_lock:
+                    token = self._transfer_monitor_token
+                launch = self._run([
+                    "-s", device, "shell", "am", "start", "-n", package_name + "/.MainActivity",
+                    "--es", "workflow", "desktop_transfer_monitor", "--es", "token", token,
+                    "--es", "package", "com.tencent.ig", "--es", "monitor_job_id", job_id,
+                    "--es", "game", game,
+                ], timeout=35)
+                launch_text = self._result_text(launch)
+                if launch.returncode != 0 or "error:" in launch_text.casefold():
+                    raise RuntimeError("تعذر فتح مساعد تقدم النقل: " + launch_text)
+
+                forward = self._run(["-s", device, "forward", "tcp:0", "tcp:18765"], timeout=20)
+                if forward.returncode != 0:
+                    raise RuntimeError("تعذر إنشاء قناة تقدم النقل: " + self._result_text(forward))
+                port_match = re.search(r"(?m)^\s*(\d+)\s*$", str(forward.stdout or ""))
+                if not port_match:
+                    raise RuntimeError("لم يرجع ADB منفذًا صالحًا لمساعد الهاتف: " + self._result_text(forward))
+                local_port = int(port_match.group(1))
+                if not 1 <= local_port <= 65535:
+                    raise RuntimeError("منفذ قناة مساعد الهاتف خارج النطاق.")
+                with self._transfer_monitor_lock:
+                    self._transfer_monitor_endpoint = local_port
+
+                deadline = time.monotonic() + 50
+                health_error = None
+                while time.monotonic() < deadline and not self._transfer_monitor_stop.is_set():
+                    with self._transfer_monitor_lock:
+                        token = self._transfer_monitor_token
+                    try:
+                        health = self._transfer_monitor_request(local_port, token, "/health", timeout=5)
+                        if health.get("monitorWorkflow") is True and str(health.get("monitorJobId") or "") == job_id:
+                            break
+                        health_error = RuntimeError("مساعد الهاتف لم يدخل وضع تقدم النقل.")
+                    except Exception as exc:
+                        health_error = exc
+                    time.sleep(0.3)
+                else:
+                    raise TimeoutError("لم تستجب شاشة مساعد KafiaNet: " + str(health_error or "timeout"))
+
+                last_sent, last_sent_at, terminal_at = None, 0.0, None
+                while not self._transfer_monitor_stop.is_set():
+                    self._transfer_monitor_wakeup.wait(timeout=0.45)
+                    self._transfer_monitor_wakeup.clear()
+                    with self._transfer_monitor_lock:
+                        snapshot = dict(self._transfer_monitor_payload)
+                        token = self._transfer_monitor_token
+                    now = time.monotonic()
+                    terminal = snapshot.get("state") in ("complete", "failed")
+                    if snapshot != last_sent or now - last_sent_at >= 1.5:
+                        self._transfer_monitor_request(local_port, token, "/monitor/update", method="POST", payload=snapshot, timeout=8)
+                        last_sent, last_sent_at = snapshot, now
+                        if terminal and terminal_at is None:
+                            terminal_at = now
+                    if terminal_at is not None and now - terminal_at >= 1.4:
+                        break
+            except Exception as exc:
+                print("PHONE TRANSFER MONITOR WARNING:", device, repr(exc))
+                self.logChanged.emit("تعذر فتح مساعد تقدم النقل، لكن النسخ الأساسي سيستمر: " + str(exc))
+            finally:
+                if local_port:
+                    try:
+                        self._run(["-s", device, "forward", "--remove", "tcp:" + str(local_port)], timeout=8)
+                    except Exception as exc:
+                        print("PHONE TRANSFER MONITOR FORWARD CLEANUP WARNING:", repr(exc))
+                with self._transfer_monitor_lock:
+                    if self._transfer_monitor_endpoint == local_port:
+                        self._transfer_monitor_endpoint = None
+                self._transfer_monitor_wakeup.clear()
+
+        thread = threading.Thread(target=worker, name="KafiaNet-Phone-Transfer-Monitor-" + device, daemon=True)
+        self._transfer_monitor_thread = thread
+        thread.start()
+        return True
+
     def _wait_flash_health(self, local_port, session_token, job_id, timeout=45):
         """Wait for the phone-local loopback server to bind after Android launches the helper."""
         deadline = time.monotonic() + max(5, int(timeout))
@@ -4029,7 +4208,7 @@ exit 3
                     )
                     match = re.search(r"\bversionCode=(\d+)", self._result_text(version))
                     installed_code = int(match.group(1)) if match else 0
-                if not is_installed or installed_code < 24:
+                if not is_installed or installed_code < 25:
                     if not os.path.isfile(helper_apk):
                         raise FileNotFoundError("مساعد CN PlayHub المطلوب لمسار FLASH غير موجود داخل الحزمة.")
                     self.statusChanged.emit("جاري تثبيت/تحديث مساعد CN PlayHub على الهاتف...")

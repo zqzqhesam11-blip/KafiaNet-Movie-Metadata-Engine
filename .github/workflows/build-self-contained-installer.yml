@@ -303,7 +303,7 @@ jobs:
 
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\aapt.exe'
           $badging = (& $aapt dump badging $helperApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='24' versionName='1.9.0'") {
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='25' versionName='1.9.1'") {
             throw "Unified Android assistant identity/version validation failed: $badging"
           }
           Get-FileHash -Algorithm SHA256 -LiteralPath $helperApk | Format-List
@@ -689,7 +689,7 @@ jobs:
             throw "Bundled CN PlayHub Wi-Fi Receiver identity/version mismatch: $bundledReceiverBadging"
           }
           $bundledShizukuHelperBadging = (& $aapt dump badging (Join-Path $androidSupport 'CNPlayHubShizukuBridge.apk') | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $bundledShizukuHelperBadging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='24' versionName='1.9.0'") {
+          if ($LASTEXITCODE -ne 0 -or $bundledShizukuHelperBadging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='25' versionName='1.9.1'") {
             throw "Bundled CN PlayHub Shizuku/FLASH helper identity/version mismatch: $bundledShizukuHelperBadging"
           }
           $gtaApk = Join-Path $androidSupport 'KafiaNetGTAIV.apk'

@@ -724,9 +724,14 @@ class AppController(QObject):
     transferSummaryChanged = Signal(dict)
     pubgSourceSizeChanged = Signal(str)
     selectedGameVersionChanged = Signal(str, str)
+    pubgFlashSourceChanged = Signal(str)
     dashboardAutoScrollEnabledChanged = Signal(bool)
     breakMediaDropReceived = Signal(list)
     elevatedDropAvailableChanged = Signal(bool)
+
+    @Property(str, notify=pubgFlashSourceChanged)
+    def pubgFlashSourceSerial(self):
+        return str(getattr(self, "_pubg_flash_source_serial", "") or "")
 
     @Property(bool, constant=True)
     def isRunningElevated(self):
@@ -913,6 +918,7 @@ class AppController(QObject):
         # ???? ADB ??????
         self.selected_device = ""
         self.selected_devices = []
+        self._pubg_flash_source_serial = ""
         # Break Window Wi-Fi targets are isolated from global ADB phone selection.
         self._wifi_receiver_devices = []
         self._selected_break_targets = []
@@ -1212,39 +1218,64 @@ class AppController(QObject):
         return is_wireless_adb_serial(serial)
 
 
-    @Slot(str, result=bool)
-    def startPubgFlashForDevice(self, serial):
-        """Start PUBG Saved transfer from an OTG drive attached to one wireless-ADB phone."""
+    @Slot(str, bool, result=bool)
+    def setPubgFlashSourceForDevice(self, serial, selected):
+        """Select an OTG-connected phone as a PUBG source; this never starts a transfer."""
         serial = str(serial or "").strip()
         info = self._device_info.get(serial, {})
         if not serial or not info or info.get("type") == "usb_storage":
             self.messageChanged.emit("اختر هاتف Android متصلًا أولًا.")
             return False
         if serial not in self.selected_devices:
-            self.messageChanged.emit("حدد الهاتف أولًا ثم اضغط FLASH.")
+            self.messageChanged.emit("حدد الهاتف أولًا قبل اختيار FLASH مصدرًا.")
             return False
-
         if not is_wireless_adb_serial(serial):
-            self.messageChanged.emit(
-                "FLASH يعمل عبر Wireless ADB فقط: استخدم IP:port أو اتصال "
-                "Android 11+ Wireless debugging (mDNS)."
-            )
+            self.messageChanged.emit("FLASH يعمل عبر Wireless ADB فقط: استخدم IP:port أو Android 11+ Wireless debugging.")
             return False
+        active = self._active_operations.get(serial)
+        if active and not active.get("completed", False):
+            self.messageChanged.emit("لا يمكن تغيير مصدر FLASH أثناء وجود عملية على الهاتف.")
+            return False
+        next_serial = serial if bool(selected) else ""
+        if next_serial == self._pubg_flash_source_serial:
+            return True
+        self._pubg_flash_source_serial = next_serial
+        self.pubgFlashSourceChanged.emit(next_serial)
+        self.messageChanged.emit(
+            "تم تحديد FLASH مصدرًا لـ PUBG. اضغط «نسخ» في بطاقة PUBG لفتح المساعد واختيار مجلد games."
+            if next_serial else "تم إلغاء تحديد FLASH كمصدر لـ PUBG."
+        )
+        return True
 
+    @Slot(str, result=bool)
+    def startPubgFlashForDevice(self, serial):
+        """Backward-compatible UI entry point: FLASH selects the source only."""
+        return self.setPubgFlashSourceForDevice(serial, True)
+
+    def _begin_pubg_flash_transfer(self, serial):
+        """Begin phone-local OTG transfer only after the PUBG Copy button is pressed."""
+        serial = str(serial or "").strip()
+        info = self._device_info.get(serial, {})
+        if not serial or not info or info.get("type") == "usb_storage":
+            self.messageChanged.emit("هاتف FLASH المحدد لم يعد متصلًا.")
+            return False
+        if serial not in self.selected_devices:
+            self.messageChanged.emit("أعد تحديد هاتف FLASH قبل بدء النسخ.")
+            return False
+        if not is_wireless_adb_serial(serial):
+            self.messageChanged.emit("اتصال FLASH اللاسلكي غير متاح؛ أعد توصيل الهاتف عبر Wireless debugging.")
+            return False
         active = self._active_operations.get(serial)
         if active and not active.get("completed", False):
             self.messageChanged.emit("هذا الهاتف ينفذ عملية أخرى؛ انتظر اكتمالها قبل FLASH.")
             return False
-
         package_name = ADB_PACKAGE_IDS.get("PUBG Mobile")
         destination = ADB_GAME_DESTINATIONS.get("PUBG Mobile")
         if package_name != "com.tencent.ig" or not destination:
             self.messageChanged.emit("وجهة PUBG Saved المعتمدة غير متاحة في هذا الإصدار.")
             return False
-
         job_id = secrets.token_hex(12)
         session_token = secrets.token_hex(24)
-        sync_enabled = serial in self._sync_devices
         operation = {
             "serial": serial,
             "model": str(info.get("display_name") or info.get("name") or info.get("model") or serial),
@@ -1265,12 +1296,12 @@ class AppController(QObject):
             "flash_job_id": job_id,
             "flash_session_token": session_token,
             "flash_source_size": self._pubg_source_size,
-            "sync_enabled": sync_enabled,
+            "sync_enabled": serial in self._sync_devices,
             "protected_path_requested": False,
             "phase": "pubg_flash_picker",
             "status": "بانتظار اختيار مجلد games من الفلاشة",
             "percent": 0,
-            "operation": "اختيار مصدر PUBG من فلاشة OTG",
+            "operation": "اختيار مجلد games من فلاشة OTG",
             "speed": "--",
             "eta": "--",
             "error": "",
@@ -1279,9 +1310,7 @@ class AppController(QObject):
             "history_recorded": False,
             "source_label": "FLASH — OTG",
         }
-        self.messageChanged.emit(
-            "تم اختيار FLASH للهاتف. افتح مساعد KafiaNet على الهاتف واختر مجلد games من الفلاشة."
-        )
+        self.messageChanged.emit("بدأ نسخ PUBG من FLASH. اختر مجلد games من الفلاشة على الهاتف.")
         self._start_operation(operation)
         return True
 
@@ -4310,11 +4339,14 @@ class AppController(QObject):
         self._set_operation_state("ACTIVE" if active else "IDLE")
 
     def _operation_status_changed(self, serial, message):
-        self._update_operation(
-            serial,
-            status=message,
-            operation_text=message
-        )
+        self._update_operation(serial, status=message, operation_text=message)
+        operation = self._active_operations.get(serial, {})
+        monitor_engine = operation.get("monitor_engine")
+        if monitor_engine is not None:
+            monitor_engine.update_transfer_monitor(
+                int(operation.get("percent", 0)), str(operation.get("speed") or "--"),
+                str(operation.get("eta") or "--"), str(message or ""), str(message or ""),
+            )
         self.messageChanged.emit(message)
 
 
@@ -4599,6 +4631,14 @@ class AppController(QObject):
             self._engine_finished_for_device(s, success, message)
         )
 
+        if operation.get("kind") == "copy" and not is_usb_target and operation.get("transfer_backend") != "pubg_flash":
+            monitor_engine = ADBEngine()
+            operation["monitor_engine"] = monitor_engine
+            monitor_engine.start_transfer_monitor(
+                serial, str(build_shizuku_helper_apk_path()), secrets.token_hex(24),
+                str(operation.get("game") or "نقل اللعبة"),
+            )
+
         if (
             operation.get("protected_path_requested")
             and not self._is_gta_iv_install(operation)
@@ -4751,6 +4791,12 @@ class AppController(QObject):
             speed=speed,
             eta=eta
         )
+        monitor_engine = operation.get("monitor_engine")
+        if monitor_engine is not None:
+            monitor_engine.update_transfer_monitor(
+                int(percent), str(speed or "--"), str(eta or "--"),
+                str(operation.get("status") or ""), str(operation.get("operation") or ""),
+            )
 
 
     def _advance_copy_part(self, serial, operation):
@@ -5334,6 +5380,9 @@ class AppController(QObject):
 
         job_id = secrets.token_hex(12)
         session_token = secrets.token_hex(24)
+        monitor_engine = operation.get("monitor_engine")
+        if monitor_engine is not None:
+            monitor_engine.set_transfer_monitor_token(session_token)
         operation.update({
             "phase": "shizuku_prepare",
             "shizuku_fallback_attempted": True,
@@ -5620,6 +5669,10 @@ class AppController(QObject):
         operation = self._active_operations.get(serial)
         if operation is None or operation.get("completed"):
             return
+
+        monitor_engine = operation.get("monitor_engine")
+        if monitor_engine is not None:
+            monitor_engine.finish_transfer_monitor(bool(success), str(message or ""))
 
         if operation.get("target_type") == "usb_storage" or operation.get("kind") == "pull":
             engine = operation.get("engine")
@@ -6715,6 +6768,9 @@ class AppController(QObject):
              if self._device_info.get(serial, {}).get("type") != "usb_storage"),
             ""
         )
+        if self._pubg_flash_source_serial and self._pubg_flash_source_serial not in selected:
+            self._pubg_flash_source_serial = ""
+            self.pubgFlashSourceChanged.emit("")
         print("COPY TARGETS SELECTED:", self.selected_devices)
 
     @Slot(str, bool, result=bool)
@@ -6829,6 +6885,14 @@ class AppController(QObject):
             self._reject_operation(
                 "يرجى تحديد هاتف واحد على الأقل قبل بدء النسخ."
             )
+            return
+
+        if game_name == "PUBG Mobile" and self._pubg_flash_source_serial:
+            flash_serial = self._pubg_flash_source_serial
+            if len(target_devices) != 1 or target_devices[0] != flash_serial:
+                self.messageChanged.emit("مصدر FLASH متصل بهاتف واحد فقط. حدد هاتف FLASH وحده ثم اضغط «نسخ» في بطاقة PUBG.")
+                return
+            self._begin_pubg_flash_transfer(flash_serial)
             return
 
         if self._is_fifa_fc27_install({"game": game_name}):
