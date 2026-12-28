@@ -1169,21 +1169,30 @@ jobs:
               throw 'The historical PUBG OTG FLASH release tag points to an unexpected build; refusing to change it.'
             }
             $misclassifiedPubgFlashReleaseId = [string]$misclassifiedPubgFlashRelease.id
-            if (-not [bool]$misclassifiedPubgFlashRelease.prerelease) {
-              gh api --silent --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/$misclassifiedPubgFlashReleaseId" -F prerelease=true -F make_latest=false
-              if ($LASTEXITCODE -ne 0) { throw 'Could not mark the previous PUBG OTG FLASH feature release as a pre-release.' }
-            }
+            # Reapply both release flags even when the draft was already marked
+            # pre-release: GitHub can update /releases/latest asynchronously.
+            gh api --silent --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/$misclassifiedPubgFlashReleaseId" -F prerelease=true -F make_latest=false
+            if ($LASTEXITCODE -ne 0) { throw 'Could not enforce pre-release classification for the previous PUBG OTG FLASH build.' }
+
             $repairedPubgFlashReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/$misclassifiedPubgFlashReleaseId"
             if ($LASTEXITCODE -ne 0) { throw 'Could not verify the repaired PUBG OTG FLASH feature release.' }
             $repairedPubgFlashRelease = $repairedPubgFlashReleaseRaw | ConvertFrom-Json
             if (-not [bool]$repairedPubgFlashRelease.prerelease -or [bool]$repairedPubgFlashRelease.draft) {
               throw 'The historical PUBG OTG FLASH release is not correctly marked as a published pre-release.'
             }
-            $stableLatestRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest"
-            if ($LASTEXITCODE -ne 0) { throw 'Could not verify the stable latest release after PUBG FLASH repair.' }
-            $stableLatest = $stableLatestRaw | ConvertFrom-Json
-            if ([string]$stableLatest.id -eq $misclassifiedPubgFlashReleaseId) {
-              throw 'The PUBG OTG FLASH experimental release still owns the stable latest pointer.'
+
+            # Poll the stable endpoint until the release index catches up with
+            # the explicit make_latest=false update (bounded to 30 seconds).
+            $stableLatest = $null
+            for ($attempt = 1; $attempt -le 15; $attempt++) {
+              $stableLatestRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest"
+              if ($LASTEXITCODE -ne 0) { throw 'Could not verify the stable latest release after PUBG FLASH repair.' }
+              $stableLatest = $stableLatestRaw | ConvertFrom-Json
+              if ([string]$stableLatest.id -ne $misclassifiedPubgFlashReleaseId) { break }
+              if ($attempt -lt 15) { Start-Sleep -Seconds 2 }
+            }
+            if ($null -eq $stableLatest -or [string]$stableLatest.id -eq $misclassifiedPubgFlashReleaseId) {
+              throw 'The PUBG OTG FLASH experimental release still owns the stable latest pointer after retrying the GitHub release index.'
             }
             Write-Host "PUBG OTG FLASH PRE-RELEASE REPAIR: verified; stable latest is $($stableLatest.tag_name)." -ForegroundColor Green
           }

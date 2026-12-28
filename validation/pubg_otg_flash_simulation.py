@@ -132,6 +132,9 @@ def main():
     assert "$isPubgOtgFlashFeatureBranch" in workflow
     assert "$isPubgOtgFlashFeatureBranch" in workflow and "$isExperimentalFeatureBranch" in workflow
     assert "PUBG OTG FLASH PRE-RELEASE REPAIR" in workflow
+    assert "for ($attempt = 1; $attempt -le 15; $attempt++)" in workflow
+    assert "Start-Sleep -Seconds 2" in workflow
+    assert "make_latest=false" in workflow
     assert "cn-playhub-windows-ba463351a54a-52306312952-1" in workflow
     assert "CN PlayHub - PUBG OTG FLASH Experimental" in workflow
     assert "This is a feature-branch pre-release, not a stable release" in workflow
