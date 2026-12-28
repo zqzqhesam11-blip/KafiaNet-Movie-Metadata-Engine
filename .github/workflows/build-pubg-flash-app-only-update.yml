@@ -1,4 +1,5 @@
-name: CN PlayHub - PUBG FLASH App-Only Differential Update
+name: CN PlayHub
+# Trigger validation rerun after correcting helper version assertion. - PUBG FLASH App-Only Differential Update
 
 on:
   push:
