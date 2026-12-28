@@ -131,3 +131,6 @@ Write-Host "BUILD_OK"
 Write-Host "EXE=$executable"
 Write-Host "EXE_SHA256=$exeHash"
 Write-Host "HELP_OPTIONS_VERIFIED=$($requiredOptions -join ', ')"
+
+# Clear the expected --help parser exit code so the calling GitHub Actions shell sees this successful script as exit 0.
+$global:LASTEXITCODE = 0
