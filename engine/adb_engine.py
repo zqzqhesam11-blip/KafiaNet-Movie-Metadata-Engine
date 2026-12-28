@@ -3480,11 +3480,11 @@ exit 3
                     )
                     installed_code = int(version_match.group(1)) if version_match else 0
 
-                if installed_code < 24:
+                if installed_code < 16:
                     helper_apk = BASE_DIR / "android_support" / "CNPlayHubShizukuBridge.apk"
                     if not helper_apk.is_file():
                         raise FileNotFoundError(
-                            "نسخة المساعد الموحد 1.9.0 غير موجودة داخل حزمة الكمبيوتر."
+                            "نسخة المساعد الموحد 1.7.2 غير موجودة داخل حزمة الكمبيوتر."
                         )
                     self.statusChanged.emit("جاري تحديث المساعد الموحد قبل النقل المحلي...")
                     install = self._run_install_command(
@@ -3528,7 +3528,7 @@ exit 3
 
                     if install.returncode != 0 or "success" not in lowered_install:
                         raise RuntimeError(
-                            "تعذر تثبيت المساعد الموحد 1.9.0: "
+                            "تعذر تثبيت المساعد الموحد 1.7.2: "
                             + (install_output or "adb install failed")
                         )
 
@@ -3575,22 +3575,337 @@ exit 3
             daemon=True
         ).start()
 
+    @Slot(str, str, str, str, str, str)
+    def prepare_shizuku_bridge(
+        self, device, shizuku_apk, helper_apk, session_token, package_name, destination
+    ):
+        """Reuse installed Shizuku/helper packages; install only packages that are absent."""
+        self._cancel_event.clear()
 
-    def _flash_request_json(self, local_port, session_token, path, method="GET", payload=None, timeout=20):
-        data = None
-        headers = {"X-Kafia-Token": str(session_token or "")}
-        if payload is not None:
-            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            headers["Content-Type"] = "application/json; charset=utf-8"
-        request = urllib.request.Request(
-            "http://127.0.0.1:" + str(int(local_port)) + path,
-            data=data,
-            headers=headers,
-            method=method,
-        )
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read().decode("utf-8", errors="replace")
-            return json.loads(raw) if raw else {}
+        def worker():
+            local_port = None
+            cleanup_state = {
+                "session_token": str(session_token or ""),
+                "local_port": None,
+            }
+            self._shizuku_cleanup_state[device] = cleanup_state
+
+            try:
+                def package_is_installed(package_id):
+                    # Presence only; no version or signature inspection.
+                    try:
+                        result = self._run(
+                            ["-s", device, "shell", "pm", "path", package_id],
+                            timeout=25
+                        )
+                    except Exception as exc:
+                        print("SHIZUKU PACKAGE PRESENCE CHECK WARNING:", package_id, exc)
+                        return False
+                    return (
+                        result.returncode == 0
+                        and any(
+                            line.strip().startswith("package:")
+                            for line in str(result.stdout or "").splitlines()
+                        )
+                    )
+
+                # Keep the installed companion when it is already present. If
+                # Android nevertheless rejects an attempted helper install because
+                # its signing certificate conflicts with the bundled helper, remove
+                # only that helper package and retry once with the bundled APK.
+                helper_package = "com.kafianet.shizukubridge"
+
+                def install_apk(apk_path, package_id, label):
+                    if not os.path.isfile(apk_path):
+                        raise RuntimeError(
+                            "ملف " + label + " غير موجود داخل حزمة KafiaNet: " + str(apk_path)
+                        )
+                    self.logChanged.emit("جاري تثبيت " + label + " لأنه غير مثبت...")
+                    install_command = ["-s", device, "install", "-r", apk_path]
+                    result = self._run_install_command(
+                        install_command,
+                        timeout=3600
+                    )
+                    output = (
+                        str(result.stdout or "").strip()
+                        + "\\n"
+                        + str(result.stderr or "").strip()
+                    ).strip()
+                    detail = output.casefold()
+                    helper_signature_conflict = (
+                        package_id == helper_package
+                        and (
+                            "install_failed_update_incompatible" in detail
+                            or "signature mismatch" in detail
+                            or "signatures do not match" in detail
+                        )
+                    )
+                    if (
+                        (result.returncode != 0 or "success" not in detail)
+                        and helper_signature_conflict
+                    ):
+                        self.logChanged.emit(
+                            "تعذر تحديث مساعد KafiaNet بسبب اختلاف التوقيع؛ "
+                            "جاري إزالة نسخة المساعد المتعارضة وإعادة تثبيت المرفق."
+                        )
+                        uninstall_result = self._run(
+                            ["-s", device, "uninstall", helper_package],
+                            timeout=120
+                        )
+                        uninstall_output = (
+                            str(uninstall_result.stdout or "").strip()
+                            + "\\n"
+                            + str(uninstall_result.stderr or "").strip()
+                        ).strip()
+                        if (
+                            uninstall_result.returncode != 0
+                            and "success" not in uninstall_output.casefold()
+                        ):
+                            raise RuntimeError(
+                                "تعذر إزالة نسخة مساعد KafiaNet ذات التوقيع المتعارض: "
+                                + (uninstall_output or "uninstall failed")
+                            )
+                        result = self._run_install_command(
+                            install_command,
+                            timeout=3600
+                        )
+                        output = (
+                            str(result.stdout or "").strip()
+                            + "\\n"
+                            + str(result.stderr or "").strip()
+                        ).strip()
+                        detail = output.casefold()
+
+                    if result.returncode != 0 or "success" not in detail:
+                        raise RuntimeError(
+                            "تعذر تثبيت " + label + " عبر ADB: "
+                            + (output or "install failed")
+                        )
+
+                def install_if_missing(apk_path, package_id, label):
+                    if package_is_installed(package_id):
+                        self.logChanged.emit(
+                            label + " مثبت مسبقًا؛ سنستخدم الموجود دون فحص الإصدار أو استبداله."
+                        )
+                        return
+                    install_apk(apk_path, package_id, label)
+
+                def install_helper_if_outdated():
+                    # The companion contains the transfer protocol, so it must
+                    # be upgraded when a newer bridge API is bundled.
+                    if not package_is_installed(helper_package):
+                        install_apk(helper_apk, helper_package, "مساعد CN PlayHub")
+                        return
+                    version_result = self._run(
+                        ["-s", device, "shell", "dumpsys", "package", helper_package],
+                        timeout=25,
+                    )
+                    version_text = (
+                        str(version_result.stdout or "")
+                        + "\\n"
+                        + str(version_result.stderr or "")
+                    )
+                    match = re.search(r"\bversionCode=(\d+)", version_text)
+                    installed_code = int(match.group(1)) if match else 0
+                    if installed_code >= 22:
+                        self.logChanged.emit(
+                            "مساعد KafiaNet الموحد 1.8.0 محدث؛ سنستخدم النسخة المثبتة."
+                        )
+                        return
+                    self.logChanged.emit(
+                        "جاري تحديث مساعد CN PlayHub إلى محرك النقل الأسرع وفحص الوجهة عبر Shizuku..."
+                    )
+                    install_apk(helper_apk, helper_package, "مساعد CN PlayHub")
+
+                # ---- Official Shizuku manager ----
+                shizuku_package = "moe.shizuku.privileged.api"
+                install_if_missing(shizuku_apk, shizuku_package, "Shizuku")
+
+                # ---- KafiaNet companion ----
+                install_helper_if_outdated()
+
+                self.logChanged.emit(
+                    "تم تجهيز Shizuku والمساعد؛ جاري تشغيل خادم Shizuku..."
+                )
+                start_result = self._run(
+                    ["-s", device, "shell", self._build_shizuku_start_command()],
+                    timeout=45
+                )
+                start_output = (
+                    str(start_result.stdout or "").strip()
+                    + "\n"
+                    + str(start_result.stderr or "").strip()
+                ).strip()
+                if start_result.returncode != 0:
+                    start_lower = start_output.lower()
+                    if any(marker in start_lower for marker in (
+                        "permission denied", "operation not permitted", "eacces", "errno 13"
+                    )):
+                        raise RuntimeError(
+                            "KAFIANET_SHIZUKU_OEM_PERMISSION_LIMITED: "
+                            "رفض Android تشغيل خادم Shizuku بواسطة ADB Shell. "
+                            + (start_output or "permission denied")
+                        )
+                    raise RuntimeError(
+                        "KAFIANET_SHIZUKU_SERVER_START_FAILED: "
+                        + (start_output or "Shizuku starter failed")
+                    )
+                if "KAFIA_SHIZUKU_ALREADY_RUNNING" in start_output:
+                    self.logChanged.emit(
+                        "خادم Shizuku يعمل بالفعل؛ استخدمنا الجلسة الحالية دون إعادة تشغيله."
+                    )
+                else:
+                    self.logChanged.emit("تم تشغيل خادم Shizuku والتحقق من ظهوره.")
+
+                launch = self._run(
+                    [
+                        "-s", device, "shell", "am", "start",
+                        "-n", "com.kafianet.shizukubridge/.MainActivity",
+                        "--es", "token", session_token,
+                        "--es", "package", package_name,
+                        "--es", "destination", destination
+                    ],
+                    timeout=30
+                )
+                launch_output = (
+                    str(launch.stdout or "").strip()
+                    + "\n"
+                    + str(launch.stderr or "").strip()
+                ).strip()
+                if launch.returncode != 0 or "Error" in launch_output:
+                    raise RuntimeError(
+                        "تعذر فتح مساعد KafiaNet: "
+                        + (launch_output or "activity launch failed")
+                    )
+
+                forward = self._run(
+                    ["-s", device, "forward", "tcp:0", "tcp:18765"],
+                    timeout=20
+                )
+                port_match = re.search(r"\b(\d{4,5})\b", str(forward.stdout or ""))
+                if forward.returncode != 0 or not port_match:
+                    raise RuntimeError(
+                        "تعذر إنشاء نفق الاتصال مع الهاتف: "
+                        + str(forward.stderr or forward.stdout or "").strip()
+                    )
+                local_port = int(port_match.group(1))
+                cleanup_state["local_port"] = local_port
+
+                def request_health():
+                    request = urllib.request.Request(
+                        "http://127.0.0.1:" + str(local_port) + "/health",
+                        headers={"X-Kafia-Token": session_token},
+                        method="GET"
+                    )
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        return json.loads(response.read().decode("utf-8", errors="replace"))
+
+                self.logChanged.emit(
+                    "جاري فحص الإذن السابق لتطبيق مساعد KafiaNet..."
+                )
+                deadline = time.monotonic() + 16 * 60
+                state_started = time.monotonic()
+                last_state = None
+                while time.monotonic() < deadline:
+                    if self._cancel_event.is_set():
+                        raise RuntimeError("تم إلغاء تهيئة Shizuku.")
+                    try:
+                        health = request_health()
+                        state = str(health.get("state") or "")
+                        if state != last_state:
+                            last_state = state
+                            state_started = time.monotonic()
+                            labels = {
+                                "permission_required": "بانتظار موافقتك على صلاحية Shizuku على الهاتف...",
+                                "waiting_shizuku": "خادم Shizuku غير متصل؛ جاري انتظار تشغيله...",
+                                "binding_service": "تم التحقق من الإذن؛ جاري ربط خدمة النقل.",
+                                "ready_direct": "تم منح صلاحية Shizuku؛ جاري تجهيز قناة النقل.",
+                                "failed": "تعذر تجهيز خدمة Shizuku؛ جاري جمع سبب الفشل.",
+                            }
+                            self.logChanged.emit(
+                                labels.get(state, "جاري التحقق من صلاحيات النقل...")
+                            )
+
+                        if state == "service_disconnected":
+                            raise RuntimeError(
+                                "KAFIANET_SHIZUKU_USER_SERVICE_DISCONNECTED: "
+                                + str(health.get("error") or "انقطع اتصال خدمة Shizuku.")
+                            )
+                        if state == "permission_required" and time.monotonic() - state_started > 15 * 60:
+                            raise RuntimeError(
+                                "KAFIANET_SHIZUKU_PERMISSION_TIMEOUT: "
+                                "لم تصل موافقة Shizuku خلال المهلة المحددة."
+                            )
+
+                        if state == "binding_service" and time.monotonic() - state_started > 90:
+                            raise RuntimeError(
+                                "KAFIANET_SHIZUKU_USER_SERVICE_BIND_TIMEOUT: "
+                                "انتهت مهلة ربط خدمة Shizuku؛ راجع توافق الإصدار وقيود الشركة."
+                            )
+                        if state == "waiting_shizuku" and time.monotonic() - state_started > 60:
+                            raise RuntimeError(
+                                "KAFIANET_SHIZUKU_SERVER_NOT_RUNNING: "
+                                "لم يظهر خادم Shizuku بعد التشغيل؛ افتح Shizuku وتأكد من تفعيل الخدمة."
+                            )
+
+                        if health.get("ready") is True:
+                            identity = str(health.get("uid") or "")
+                            if "uid=2000" not in identity and "uid=0" not in identity:
+                                raise RuntimeError(
+                                    "هوية خدمة Shizuku غير متوقعة؛ المتوقع UID 2000 أو UID 0: "
+                                    + identity
+                                )
+                            self.finished.emit(
+                                True,
+                                json.dumps(
+                                    {
+                                        "port": local_port,
+                                        "token": session_token,
+                                        "uid": identity,
+                                    },
+                                    ensure_ascii=False
+                                )
+                            )
+                            return
+
+                        if state == "failed":
+                            detail = str(health.get("error") or "Shizuku helper failed")
+                            lowered = detail.lower()
+                            if "found multiple conflicting per-domain rules" in lowered:
+                                detail = (
+                                    "KAFIANET_SHIZUKU_ANDROID16_USERSERVICE_INCOMPATIBLE: "
+                                    + detail
+                                )
+                            elif "kafianet_destination_missing" in lowered:
+                                detail = "KAFIANET_DESTINATION_MISSING: " + detail
+                            elif "kafianet_shizuku_user_service" in lowered:
+                                detail = "KAFIANET_SHIZUKU_USER_SERVICE_FAILED: " + detail
+                            elif (
+                                "cannot prepare/write the game destination" in lowered
+                                or "permission denied" in lowered
+                                or "eacces" in lowered
+                                or "operation not permitted" in lowered
+                            ):
+                                detail = "KAFIANET_SHIZUKU_DESTINATION_WRITE_DENIED: " + detail
+                            raise RuntimeError(detail)
+                    except urllib.error.URLError:
+                        pass
+                    time.sleep(1.0)
+
+                raise RuntimeError(
+                    "انتهت مهلة انتظار Shizuku أو موافقة إذن المساعد على الهاتف."
+                )
+
+            except Exception as exc:
+                print("KAFIANET SHIZUKU PREPARE FAILED:", device, exc)
+                self._cleanup_shizuku_bridge(device, local_port, session_token)
+                self.finished.emit(False, str(exc))
+
+        threading.Thread(
+            target=worker,
+            name=f"KafiaNet-Shizuku-Prepare-{device}",
+            daemon=True
+        ).start()
 
     def _wait_flash_health(self, local_port, session_token, job_id, timeout=45):
         """Wait for the phone-local loopback server to bind after Android launches the helper."""
