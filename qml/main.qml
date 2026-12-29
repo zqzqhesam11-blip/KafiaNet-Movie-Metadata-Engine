@@ -3222,12 +3222,15 @@ ApplicationWindow {
                         }
                         background: Rectangle {
                             radius: 8
-                            color: pubgFlashDeviceButton.pressed ? "#0C6675"
-                                   : pubgFlashDeviceButton.enabled
-                                     ? (pubgFlashDeviceButton.hovered ? "#17566B" : "#123D4D")
-                                     : "#171F2A"
+                            color: pubgFlashDeviceButton.checked
+                                   ? (pubgFlashDeviceButton.pressed ? "#166534" : "#15803D")
+                                   : pubgFlashDeviceButton.pressed ? "#0C6675"
+                                     : pubgFlashDeviceButton.enabled
+                                       ? (pubgFlashDeviceButton.hovered ? "#17566B" : "#123D4D")
+                                       : "#171F2A"
                             border.width: 1
-                            border.color: pubgFlashDeviceButton.enabled ? "#16BDD4" : "#303B49"
+                            border.color: pubgFlashDeviceButton.checked ? "#22C55E"
+                                           : pubgFlashDeviceButton.enabled ? "#16BDD4" : "#303B49"
                         }
                     }
 

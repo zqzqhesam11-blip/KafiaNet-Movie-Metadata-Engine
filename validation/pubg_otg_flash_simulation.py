@@ -27,6 +27,7 @@ def main():
     engine = read("engine/adb_engine.py")
     qml = read("qml/main.qml")
     activity = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/MainActivity.java")
+    keep_alive = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/BridgeKeepAliveService.java")
     flash = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/PubgOtgFlashTransfer.java")
     gradle = read("android-helper/app/build.gradle")
     installer = read(".github/workflows/build-self-contained-installer.yml")
@@ -62,9 +63,20 @@ def main():
     monitor = method_source(engine, "start_transfer_monitor")
     assert "desktop_transfer_monitor" in monitor
     assert '"/monitor/update"' in monitor
-    assert "version_code < 25" in monitor
+    assert "version_code < 26" in monitor
     flash_picker = method_source(engine, "start_pubg_flash_picker")
-    assert "installed_code < 25" in flash_picker
+    assert "installed_code < 26" in flash_picker
+
+    # FLASH polling and the second-stage Shizuku launch must both be executable.
+    flash_request = method_source(engine, "_flash_request_json")
+    assert "HTTPConnection" in flash_request
+    assert '"X-Kafia-Token"' in flash_request
+    shizuku_prepare = method_source(engine, "prepare_shizuku_bridge")
+    assert 'workflow=""' in shizuku_prepare
+    assert 'launch_args.extend(["--es", "workflow", str(workflow).strip()])' in shizuku_prepare
+    assert "installed_code >= 26" in shizuku_prepare
+    fallback = method_source(app, "_engine_finished_for_device")
+    assert 'workflow="pubg_otg_flash_shizuku"' in fallback
 
     # Reading the OTG source can never be mistaken for denied destination writing.
     assert "DestinationWriteDeniedException" in flash
@@ -76,19 +88,39 @@ def main():
     assert "فُصلت فلاشة OTG أو تعذرت قراءة ملف المصدر" in flash
     assert "Os.rename" in flash and ".part" in flash
 
+    # A selected FLASH source is visibly green and remains a selection only.
+    flash_button_start = qml.index("id: pubgFlashDeviceButton")
+    flash_button_end = qml.index("\n                    Button {", flash_button_start)
+    flash_button = qml[flash_button_start:flash_button_end]
+    assert 'pubgFlashDeviceButton.checked ? "#22C55E"' in flash_button
+    assert '"#15803D"' in flash_button
+
+    # The helper notification and wake locks must end with the last transfer.
+    assert "BridgeKeepAliveService.startSession(this)" not in activity
+    finish_transfer = keep_alive[
+        keep_alive.index("private synchronized void finishTransfer"):
+        keep_alive.index("private synchronized void requestStopWhenIdle")
+    ]
+    assert "if (activeTransfers.isEmpty())" in finish_transfer
+    assert "stopServiceNow();" in finish_transfer
+    assert "return START_NOT_STICKY;" in keep_alive
+
     # The helper activity has a visible progress screen for direct ADB and FLASH modes.
     assert "ProgressBar progressBar" in activity
     assert '"/monitor/update"' in activity
     assert "monitorWorkflow" in activity
     assert "updateProgressView" in activity
-    assert "versionCode 25" in gradle
-    assert "versionName '1.9.1'" in gradle
-    assert installer.count("versionCode='25' versionName='1.9.1'") == 2
+    assert "versionCode 26" in gradle
+    assert "versionName '1.9.2'" in gradle
+    assert installer.count("versionCode='26' versionName='1.9.2'") == 2
 
     print("PASS: FLASH selection does not start transfer; PUBG Copy starts it.")
+    print("PASS: selected FLASH turns green.")
+    print("PASS: FLASH HTTP polling and workflow-tagged Shizuku handoff are connected.")
+    print("PASS: the idle foreground notification and wake locks are released.")
     print("PASS: OTG source/disconnect errors do not trigger Shizuku fallback.")
     print("PASS: direct ADB and Shizuku transfers can display progress on the phone.")
-    print("PASS: the full-installer source expects helper v1.9.1.")
+    print("PASS: app-only and full-installer sources expect helper v1.9.2.")
 
 
 if __name__ == "__main__":

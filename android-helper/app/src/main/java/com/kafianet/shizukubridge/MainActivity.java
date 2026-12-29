@@ -310,7 +310,6 @@ public final class MainActivity extends Activity {
             showMessage("بيانات جلسة عرض تقدم النقل غير مكتملة؛ أعد بدء النسخ من الكمبيوتر.");
             return;
         }
-        BridgeKeepAliveService.startSession(this);
         if (!httpServerStarted) { httpServerStarted = true; startHttpServer(); }
         try {
             if (monitorStatus == null || monitorStatus.length() == 0) monitorStatus = new JSONObject();
@@ -328,7 +327,6 @@ public final class MainActivity extends Activity {
     }
 
     private void activateBridgeMode() {
-        BridgeKeepAliveService.startSession(this);
         if (!httpServerStarted) {
             httpServerStarted = true;
             startHttpServer();
@@ -712,7 +710,6 @@ public final class MainActivity extends Activity {
         main.post(progressRefresh);
         cancelledJobs.remove(flashJobId);
         jobs.put(flashJobId, flashStatus("scanning", false, "جاري فحص ملفات PUBG على الفلاشة...", 0, 0));
-        BridgeKeepAliveService.startSession(this);
         BridgeKeepAliveService.transferStarted(this, flashJobId);
         workers.execute(() -> {
             try {

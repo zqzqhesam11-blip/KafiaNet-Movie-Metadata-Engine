@@ -11,6 +11,7 @@ import tempfile
 import urllib.request
 import urllib.error
 import http.client
+import io
 from urllib.parse import quote
 from pathlib import Path, PurePosixPath
 
@@ -3584,9 +3585,9 @@ exit 3
             daemon=True
         ).start()
 
-    @Slot(str, str, str, str, str, str)
+    @Slot(str, str, str, str, str, str, str)
     def prepare_shizuku_bridge(
-        self, device, shizuku_apk, helper_apk, session_token, package_name, destination
+        self, device, shizuku_apk, helper_apk, session_token, package_name, destination, workflow=""
     ):
         """Reuse installed Shizuku/helper packages; install only packages that are absent."""
         self._cancel_event.clear()
@@ -3716,9 +3717,9 @@ exit 3
                     )
                     match = re.search(r"\bversionCode=(\d+)", version_text)
                     installed_code = int(match.group(1)) if match else 0
-                    if installed_code >= 22:
+                    if installed_code >= 26:
                         self.logChanged.emit(
-                            "مساعد KafiaNet الموحد 1.8.0 محدث؛ سنستخدم النسخة المثبتة."
+                            "مساعد KafiaNet الموحد 1.9.2 محدث؛ سنستخدم النسخة المثبتة."
                         )
                         return
                     self.logChanged.emit(
@@ -3766,16 +3767,16 @@ exit 3
                 else:
                     self.logChanged.emit("تم تشغيل خادم Shizuku والتحقق من ظهوره.")
 
-                launch = self._run(
-                    [
-                        "-s", device, "shell", "am", "start",
-                        "-n", "com.kafianet.shizukubridge/.MainActivity",
-                        "--es", "token", session_token,
-                        "--es", "package", package_name,
-                        "--es", "destination", destination
-                    ],
-                    timeout=30
-                )
+                launch_args = [
+                    "-s", device, "shell", "am", "start",
+                    "-n", "com.kafianet.shizukubridge/.MainActivity",
+                    "--es", "token", session_token,
+                    "--es", "package", package_name,
+                    "--es", "destination", destination,
+                ]
+                if str(workflow or "").strip():
+                    launch_args.extend(["--es", "workflow", str(workflow).strip()])
+                launch = self._run(launch_args, timeout=30)
                 launch_output = (
                     str(launch.stdout or "").strip()
                     + "\n"
@@ -3996,7 +3997,7 @@ exit 3
                     version_result = self._run(["-s", device, "shell", "dumpsys", "package", package_name], timeout=18)
                     match = re.search(r"(?m)^\s*versionCode=(\d+)", str(version_result.stdout or ""))
                     version_code = int(match.group(1)) if match else 0
-                if not installed or version_code < 25:
+                if not installed or version_code < 26:
                     if not os.path.isfile(helper_apk):
                         raise FileNotFoundError("ملف مساعد KafiaNet غير موجود داخل الحزمة: " + helper_apk)
                     install_result = self._run(["-s", device, "install", "-r", helper_apk], timeout=240)
@@ -4085,6 +4086,39 @@ exit 3
         self._transfer_monitor_thread = thread
         thread.start()
         return True
+
+    def _flash_request_json(self, local_port, session_token, path, method="GET", payload=None, timeout=8):
+        """Send an authenticated JSON request to the phone-local PUBG FLASH endpoint."""
+        method = str(method or "GET").upper()
+        connection = http.client.HTTPConnection(
+            "127.0.0.1",
+            int(local_port),
+            timeout=max(1, int(timeout)),
+        )
+        url = "http://127.0.0.1:" + str(int(local_port)) + str(path)
+        try:
+            body = (
+                json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+                if method != "GET" else None
+            )
+            headers = {"X-Kafia-Token": str(session_token or "")}
+            if body is not None:
+                headers["Content-Type"] = "application/json; charset=utf-8"
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            raw = response.read()
+            if response.status < 200 or response.status >= 300:
+                detail = raw.decode("utf-8", errors="replace")[:400]
+                raise urllib.error.HTTPError(
+                    url,
+                    response.status,
+                    "PUBG FLASH helper HTTP " + str(response.status) + ": " + detail,
+                    response.headers,
+                    io.BytesIO(raw),
+                )
+            return json.loads(raw.decode("utf-8", errors="replace")) if raw else {}
+        finally:
+            connection.close()
 
     def _wait_flash_health(self, local_port, session_token, job_id, timeout=45):
         """Wait for the phone-local loopback server to bind after Android launches the helper."""
@@ -4208,7 +4242,7 @@ exit 3
                     )
                     match = re.search(r"\bversionCode=(\d+)", self._result_text(version))
                     installed_code = int(match.group(1)) if match else 0
-                if not is_installed or installed_code < 25:
+                if not is_installed or installed_code < 26:
                     if not os.path.isfile(helper_apk):
                         raise FileNotFoundError("مساعد CN PlayHub المطلوب لمسار FLASH غير موجود داخل الحزمة.")
                     self.statusChanged.emit("جاري تثبيت/تحديث مساعد CN PlayHub على الهاتف...")
@@ -4489,9 +4523,9 @@ exit 3
                     )
                     match = re.search(r"\bversionCode=(\d+)", version_text)
                     installed_code = int(match.group(1)) if match else 0
-                    if installed_code >= 24:
+                    if installed_code >= 26:
                         self.logChanged.emit(
-                            "مساعد KafiaNet الموحد 1.9.0 محدث؛ سنستخدم النسخة المثبتة."
+                            "مساعد KafiaNet الموحد 1.9.2 محدث؛ سنستخدم النسخة المثبتة."
                         )
                         return
                     self.logChanged.emit(

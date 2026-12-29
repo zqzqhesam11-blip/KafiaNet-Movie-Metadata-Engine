@@ -303,7 +303,7 @@ jobs:
 
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\aapt.exe'
           $badging = (& $aapt dump badging $helperApk | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='25' versionName='1.9.1'") {
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='26' versionName='1.9.2'") {
             throw "Unified Android assistant identity/version validation failed: $badging"
           }
           Get-FileHash -Algorithm SHA256 -LiteralPath $helperApk | Format-List
@@ -689,7 +689,7 @@ jobs:
             throw "Bundled CN PlayHub Wi-Fi Receiver identity/version mismatch: $bundledReceiverBadging"
           }
           $bundledShizukuHelperBadging = (& $aapt dump badging (Join-Path $androidSupport 'CNPlayHubShizukuBridge.apk') | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $bundledShizukuHelperBadging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='25' versionName='1.9.1'") {
+          if ($LASTEXITCODE -ne 0 -or $bundledShizukuHelperBadging -notmatch "package: name='com.kafianet.shizukubridge' versionCode='26' versionName='1.9.2'") {
             throw "Bundled CN PlayHub Shizuku/FLASH helper identity/version mismatch: $bundledShizukuHelperBadging"
           }
           $gtaApk = Join-Path $androidSupport 'KafiaNetGTAIV.apk'
@@ -1152,7 +1152,7 @@ jobs:
           $isFifaFc27FeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-fc27-private-storage-20261219' -or $env:GITHUB_REF -eq 'refs/heads/feature/kafianet-fc27-private-storage-20261220'
           $isUnifiedAndroidStorageBranch = $env:GITHUB_REF -eq 'refs/heads/feature/unified-android-game-storage-20261220'
           $isPrivateGameDirectIngestBranch = $env:GITHUB_REF -eq 'refs/heads/feature/game-private-direct-ingest-20261220'
-          $isPubgOtgFlashFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/pubg-otg-flash-source-20261228'
+          $isPubgOtgFlashFeatureBranch = $env:GITHUB_REF -eq 'refs/heads/feature/pubg-otg-flash-source-20261228' -or $env:GITHUB_REF -eq 'refs/heads/fix/pubg-flash-selection-helper-monitor-20261229'
           $isExperimentalFeatureBranch = $isRedDeadFeatureBranch -or $isIPhoneFeatureBranch -or $isRedDeadRepeatFixBranch -or $isBreakWindowWifiFeatureBranch -or $isGtaIvFeatureBranch -or $isFifaFc27FeatureBranch -or $isUnifiedAndroidStorageBranch -or $isPrivateGameDirectIngestBranch -or $isPubgOtgFlashFeatureBranch
           $prereleaseValue = $isExperimentalFeatureBranch.ToString().ToLowerInvariant()
           $makeLatestValue = if ($isExperimentalFeatureBranch) { 'false' } else { 'true' }

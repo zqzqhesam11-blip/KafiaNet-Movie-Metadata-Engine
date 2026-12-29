@@ -42,8 +42,13 @@ public final class BridgeKeepAliveService extends Service {
     private volatile boolean foregroundStarted;
     private boolean stopWhenIdle;
 
+    /**
+     * Legacy compatibility only. A foreground notification is created when a
+     * real transfer starts, not merely because the helper screen was opened.
+     */
+    @Deprecated
     public static void startSession(Context context) {
-        dispatch(context, ACTION_SESSION_START, null);
+        // Intentionally empty: do not leave an idle foreground notification.
     }
 
     public static void transferStarted(Context context, String jobId) {
@@ -59,7 +64,13 @@ public final class BridgeKeepAliveService extends Service {
     public static void transferFinished(Context context, String jobId) {
         if (jobId == null || jobId.trim().isEmpty()) return;
         BridgeKeepAliveService current = instance;
-        if (current != null) current.finishTransfer(jobId);
+        if (current != null) {
+            current.finishTransfer(jobId);
+        } else {
+            // Preserve ordering when a very fast transfer ends before onCreate()
+            // has assigned the service instance.
+            dispatch(context, ACTION_TRANSFER_FINISHED, jobId);
+        }
     }
 
     public static void stopSession(Context context) {
@@ -96,19 +107,17 @@ public final class BridgeKeepAliveService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         instance = this;
         String action = intent == null ? ACTION_SESSION_START : intent.getAction();
-        enterForeground();
 
         if (ACTION_TRANSFER_STARTED.equals(action)) {
             beginTransfer(intent.getStringExtra(EXTRA_JOB_ID));
         } else if (ACTION_TRANSFER_FINISHED.equals(action)) {
             finishTransfer(intent.getStringExtra(EXTRA_JOB_ID));
-        } else if (ACTION_SESSION_STOP.equals(action)) {
-            requestStopWhenIdle();
         } else {
-            stopWhenIdle = false;
-            updateNotification();
+            // SESSION_START is retained only for older callers. It must not
+            // create a permanent notification when no transfer is active.
+            requestStopWhenIdle();
         }
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private synchronized void beginTransfer(String jobId) {
@@ -124,10 +133,9 @@ public final class BridgeKeepAliveService extends Service {
         if (jobId != null) activeTransfers.remove(jobId);
         if (activeTransfers.isEmpty()) {
             releaseTransferWakeLocks();
-            if (stopWhenIdle) {
-                stopServiceNow();
-                return;
-            }
+            stopWhenIdle = true;
+            stopServiceNow();
+            return;
         }
         updateNotification();
     }
