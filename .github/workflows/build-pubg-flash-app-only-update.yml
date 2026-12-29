@@ -146,10 +146,11 @@ jobs:
 
           $workRoot = Join-Path $env:RUNNER_TEMP ('cn-playhub-flash-rebase-' + [Guid]::NewGuid().ToString('N'))
           $downloadRoot = Join-Path $workRoot 'download'
+          $installedPriorDownloadRoot = Join-Path $workRoot 'download-installed-prior'
           $baseBundleDir = Join-Path $workRoot 'base-bundle'
           $priorPackageDir = Join-Path $workRoot 'prior-flash-update'
           $installedPriorPackageDir = Join-Path $workRoot 'installed-prior-flash-update'
-          New-Item -ItemType Directory -Force -Path $downloadRoot, $baseBundleDir, $priorPackageDir, $installedPriorPackageDir | Out-Null
+          New-Item -ItemType Directory -Force -Path $downloadRoot, $installedPriorDownloadRoot, $baseBundleDir, $priorPackageDir, $installedPriorPackageDir | Out-Null
           "CN_PLAYHUB_FLASH_WORK_ROOT=$workRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CN_PLAYHUB_FLASH_BASE_DIR=$baseBundleDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -157,15 +158,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the exact #744 portable seed package.' }
           gh release download $priorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $downloadRoot
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the exact first FLASH app-only update.' }
-          gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $downloadRoot
-          if ($LASTEXITCODE -ne 0) { throw 'Could not download the exact second FLASH app-only update that produced the installed PC base.' }
 
           $portableZip = Join-Path $downloadRoot 'CN_PLAYHUB_Portable.zip'
           $portableChecksum = Join-Path $downloadRoot 'CN_PLAYHUB_Portable_SHA256.txt'
           $priorZip = Join-Path $downloadRoot 'CN_PLAYHUB_Update.zip'
           $priorChecksum = Join-Path $downloadRoot 'CN_PLAYHUB_Update_SHA256.txt'
-          $installedPriorZip = Join-Path $downloadRoot 'CN_PLAYHUB_Update.zip'
-          $installedPriorChecksum = Join-Path $downloadRoot 'CN_PLAYHUB_Update_SHA256.txt'
+          $installedPriorZip = Join-Path $installedPriorDownloadRoot 'CN_PLAYHUB_Update.zip'
+          $installedPriorChecksum = Join-Path $installedPriorDownloadRoot 'CN_PLAYHUB_Update_SHA256.txt'
           foreach ($required in @($portableZip,$portableChecksum,$priorZip,$priorChecksum)) {
             if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Required base-chain artifact is missing: $required" }
           }
@@ -254,7 +253,7 @@ jobs:
             throw 'The installed-base FLASH update asset digests changed; refusing to reconstruct an unverified installed base.'
           }
 
-          gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $downloadRoot
+          gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the second exact FLASH app-only update.' }
           if (-not (Test-Path -LiteralPath $installedPriorZip -PathType Leaf) -or
               -not (Test-Path -LiteralPath $installedPriorChecksum -PathType Leaf)) {
