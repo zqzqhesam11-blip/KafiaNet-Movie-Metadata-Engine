@@ -93,7 +93,7 @@ jobs:
           python "$env:RUNNER_TEMP\validate_flash_app.py"
           if ($LASTEXITCODE -ne 0) { throw 'FLASH app module import validation failed.' }
 
-      - name: Reconstruct the exact installed PC base (#744 plus prior FLASH update)
+      - name: Reconstruct exact installed PC base (#744 plus both prior FLASH app-only updates)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,10 +106,17 @@ jobs:
           $expectedPortableHash = '9f6ace70a55704c74193dfc2518efa902bf15ac9de6243d03cb5103a8bf3a82b'
           $expectedBaseExeHash = '7b4b20aed649fe89daabca4538067ec4142f03e242cdd8e8e8619468b645118c'
           $expectedBaseRuntimeHash = '90d8419979ef8ad6c37cbc29064dee684113251b8f561782fce1bcffd338d914'
-          $expectedInstalledExeHash = '9643cf501ba74b153568b89416f32f6d190a88019be294e86a606b7ca0bf59d4'
-          $expectedInstalledRuntimeHash = 'b46b3c6a8d8b4ed010730c94b2e16fcd1f0d5b56c7374764a3b0e62d737c83ac'
+          $expectedIntermediateExeHash = '9643cf501ba74b153568b89416f32f6d190a88019be294e86a606b7ca0bf59d4'
+          $expectedIntermediateRuntimeHash = 'b46b3c6a8d8b4ed010730c94b2e16fcd1f0d5b56c7374764a3b0e62d737c83ac'
           $expectedPriorUpdateZipHash = '55824b5453f3b02a7dc2c02bc7d1dfe02847ed4ceacbd6bb354347d9b25b2c1b'
           $expectedPriorChecksumAssetHash = '6fbc4cb972f6b834a263a9d0f0682b2878f9aeba247f69548b2bde1ce5fcca43'
+          $installedPriorUpdateTag = 'cn-playhub-pubg-flash-app-update-6756c857fc7f-52406918533'
+          $installedPriorUpdateCommit = '6756c857fc7f7167c1cac9726d8c655283acf140'
+          $expectedInstalledPriorUpdateZipHash = '9d55ca768762bd33f93b771f9549494d1a672ec4e0829f96ac4b1d3142f05115'
+          $expectedInstalledPriorChecksumAssetHash = '528993db9ad8e6ec21ae9c17e5abafb0875f9b4347335044df967f802bf2066d'
+          $expectedInstalledExeHash = 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'
+          $expectedInstalledRuntimeHash = 'd54a2e056d774df34e073774f76d9804d0e2f11e2bf40a2eda28265430316eba'
+          $expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'
           $expectedBaseDexHash = 'f8647fc1f0db3cb3eeb59a5eee90191b31af93ba3a67ecd4dddb275217ab387b'
           $expectedBaseAdbHash = 'bae5ce98846b19caa74a34900850caa8b21d01976932b2ad83baeb5de5651aee'
 
@@ -141,19 +148,24 @@ jobs:
           $downloadRoot = Join-Path $workRoot 'download'
           $baseBundleDir = Join-Path $workRoot 'base-bundle'
           $priorPackageDir = Join-Path $workRoot 'prior-flash-update'
-          New-Item -ItemType Directory -Force -Path $downloadRoot, $baseBundleDir, $priorPackageDir | Out-Null
+          $installedPriorPackageDir = Join-Path $workRoot 'installed-prior-flash-update'
+          New-Item -ItemType Directory -Force -Path $downloadRoot, $baseBundleDir, $priorPackageDir, $installedPriorPackageDir | Out-Null
           "CN_PLAYHUB_FLASH_WORK_ROOT=$workRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CN_PLAYHUB_FLASH_BASE_DIR=$baseBundleDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
           gh release download $baseTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Portable.zip' --pattern 'CN_PLAYHUB_Portable_SHA256.txt' --dir $downloadRoot
           if ($LASTEXITCODE -ne 0) { throw 'Could not download the exact #744 portable seed package.' }
           gh release download $priorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $downloadRoot
-          if ($LASTEXITCODE -ne 0) { throw 'Could not download the exact prior FLASH app-only update.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the exact first FLASH app-only update.' }
+          gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $downloadRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the exact second FLASH app-only update that produced the installed PC base.' }
 
           $portableZip = Join-Path $downloadRoot 'CN_PLAYHUB_Portable.zip'
           $portableChecksum = Join-Path $downloadRoot 'CN_PLAYHUB_Portable_SHA256.txt'
           $priorZip = Join-Path $downloadRoot 'CN_PLAYHUB_Update.zip'
           $priorChecksum = Join-Path $downloadRoot 'CN_PLAYHUB_Update_SHA256.txt'
+          $installedPriorZip = Join-Path $downloadRoot 'CN_PLAYHUB_Update.zip'
+          $installedPriorChecksum = Join-Path $downloadRoot 'CN_PLAYHUB_Update_SHA256.txt'
           foreach ($required in @($portableZip,$portableChecksum,$priorZip,$priorChecksum)) {
             if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Required base-chain artifact is missing: $required" }
           }
@@ -192,7 +204,7 @@ jobs:
           if ([int]$priorManifest.schema_version -ne 1 -or [string]$priorManifest.product -ne 'CN PlayHub' -or
               [string]$priorManifest.base_release_tag -ne $baseTag -or
               [string]$priorManifest.base_exe_sha256 -ne $expectedBaseExeHash -or
-              [string]$priorManifest.target_exe_sha256 -ne $expectedInstalledExeHash -or
+              [string]$priorManifest.target_exe_sha256 -ne $expectedIntermediateExeHash -or
               [int]$priorManifest.changed_file_count -ne 2 -or @($priorManifest.files).Count -ne 2) {
             throw 'The prior FLASH manifest does not describe the exact #744-to-installed update chain.'
           }
@@ -215,12 +227,106 @@ jobs:
 
           $installedExeHash = (Get-FileHash -LiteralPath $baseExe -Algorithm SHA256).Hash.ToLowerInvariant()
           $installedRuntimeHash = (Get-FileHash -LiteralPath $baseRuntime -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($installedExeHash -ne $expectedInstalledExeHash -or $installedRuntimeHash -ne $expectedInstalledRuntimeHash) {
+          if ($installedExeHash -ne $expectedIntermediateExeHash -or $installedRuntimeHash -ne $expectedIntermediateRuntimeHash) {
             throw "Reconstructed installed PC base does not match the previous FLASH update target. EXE=$installedExeHash Runtime=$installedRuntimeHash"
           }
           if ((Get-FileHash -LiteralPath $baseDex -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedBaseDexHash -or
               (Get-FileHash -LiteralPath $baseAdb -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedBaseAdbHash) {
             throw 'The prior FLASH update unexpectedly altered the Android DEX or bundled ADB base.'
+          }
+
+          # Reconstruct the installed PC state by applying the exact next published FLASH update.
+          # Every archive, manifest entry and resulting installed file is pinned before this base is used.
+          $installedPriorReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$installedPriorUpdateTag"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read the exact installed-base FLASH update: $installedPriorUpdateTag" }
+          $installedPriorRelease = $installedPriorReleaseRaw | ConvertFrom-Json
+          if ([bool]$installedPriorRelease.draft -or -not [bool]$installedPriorRelease.prerelease -or
+              [string]$installedPriorRelease.target_commitish -ne $installedPriorUpdateCommit) {
+            throw 'The installed-base FLASH update is not the expected published app-only release.'
+          }
+          $installedPriorUpdateAssets = @($installedPriorRelease.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update.zip' })
+          $installedPriorChecksumAssets = @($installedPriorRelease.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update_SHA256.txt' })
+          if ($installedPriorUpdateAssets.Count -ne 1 -or $installedPriorChecksumAssets.Count -ne 1) {
+            throw 'The installed-base FLASH update is missing its ZIP or checksum sidecar.'
+          }
+          if ([string]$installedPriorUpdateAssets[0].digest -ne "sha256:$expectedInstalledPriorUpdateZipHash" -or
+              [string]$installedPriorChecksumAssets[0].digest -ne "sha256:$expectedInstalledPriorChecksumAssetHash") {
+            throw 'The installed-base FLASH update asset digests changed; refusing to reconstruct an unverified installed base.'
+          }
+
+          gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $downloadRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the second exact FLASH app-only update.' }
+          if (-not (Test-Path -LiteralPath $installedPriorZip -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $installedPriorChecksum -PathType Leaf)) {
+            throw 'The second prior FLASH update ZIP or checksum sidecar is missing.'
+          }
+          if ((Get-Item -LiteralPath $installedPriorZip).Length -ne [int64]$installedPriorUpdateAssets[0].size) {
+            throw 'The second prior FLASH update ZIP size differs from release metadata.'
+          }
+          $installedPriorZipHash = (Get-FileHash -LiteralPath $installedPriorZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($installedPriorZipHash -ne $expectedInstalledPriorUpdateZipHash) {
+            throw 'The second prior FLASH update ZIP failed its pinned SHA256 check.'
+          }
+          $installedPriorSidecar = Get-Content -LiteralPath $installedPriorChecksum -Raw
+          if ($installedPriorSidecar -notmatch '(?i)\b([0-9a-f]{64})\b' -or
+              $Matches[1].ToLowerInvariant() -ne $installedPriorZipHash) {
+            throw 'The second prior FLASH update checksum sidecar does not match.'
+          }
+
+          Expand-Archive -LiteralPath $installedPriorZip -DestinationPath $installedPriorPackageDir -Force
+          $installedPriorManifestPath = Join-Path $installedPriorPackageDir 'manifest.json'
+          $installedPriorPayloadRoot = Join-Path $installedPriorPackageDir 'payload'
+          if (-not (Test-Path -LiteralPath $installedPriorManifestPath -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $installedPriorPayloadRoot -PathType Container)) {
+            throw 'The second prior FLASH update is not a complete differential package.'
+          }
+          $installedPriorManifest = Get-Content -LiteralPath $installedPriorManifestPath -Raw | ConvertFrom-Json
+          if ([int]$installedPriorManifest.schema_version -ne 1 -or
+              [string]$installedPriorManifest.product -ne 'CN PlayHub' -or
+              [string]$installedPriorManifest.base_release_tag -ne $priorUpdateTag -or
+              [string]$installedPriorManifest.base_exe_sha256 -ne $expectedIntermediateExeHash -or
+              [string]$installedPriorManifest.target_exe_sha256 -ne $expectedInstalledExeHash -or
+              [int]$installedPriorManifest.changed_file_count -ne 3 -or
+              @($installedPriorManifest.files).Count -ne 3) {
+            throw 'The second prior FLASH manifest does not describe the exact 9643cf-to-c1eba9 installed update chain.'
+          }
+          $installedPriorExpectedPaths = @(
+            'CN_PLAYHUB.exe',
+            '_internal/base_library.zip',
+            '_internal/android_support/CNPlayHubShizukuBridge.apk'
+          )
+          $installedPriorActualPaths = @($installedPriorManifest.files | ForEach-Object { [string]$_.path })
+          foreach ($path in $installedPriorExpectedPaths) {
+            if ($installedPriorActualPaths -notcontains $path) { throw "Second prior FLASH update is missing: $path" }
+          }
+          foreach ($path in $installedPriorActualPaths) {
+            if ($installedPriorExpectedPaths -notcontains $path) { throw "Unexpected second prior FLASH payload path: $path" }
+          }
+          foreach ($priorFile in @($installedPriorManifest.files)) {
+            $relative = [string]$priorFile.path
+            $source = Join-Path $installedPriorPayloadRoot ($relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Second prior FLASH payload file is missing: $relative" }
+            $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($sourceHash -ne ([string]$priorFile.sha256).ToLowerInvariant() -or
+                (Get-Item -LiteralPath $source).Length -ne [int64]$priorFile.length) {
+              throw "Second prior FLASH payload integrity check failed: $relative"
+            }
+            $destination = Join-Path $baseBundleDir ($relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            Copy-Item -LiteralPath $source -Destination $destination -Force
+          }
+
+          $installedExeHash = (Get-FileHash -LiteralPath $baseExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $installedRuntimeHash = (Get-FileHash -LiteralPath $baseRuntime -Algorithm SHA256).Hash.ToLowerInvariant()
+          $installedHelperPath = Join-Path $baseBundleDir '_internal\android_support\CNPlayHubShizukuBridge.apk'
+          $installedHelperHash = (Get-FileHash -LiteralPath $installedHelperPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($installedExeHash -ne $expectedInstalledExeHash -or
+              $installedRuntimeHash -ne $expectedInstalledRuntimeHash -or
+              $installedHelperHash -ne $expectedInstalledHelperHash) {
+            throw "Reconstructed installed PC base does not match the published 6756c857 FLASH update. EXE=$installedExeHash Runtime=$installedRuntimeHash Helper=$installedHelperHash"
+          }
+          if ((Get-FileHash -LiteralPath $baseDex -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedBaseDexHash -or
+              (Get-FileHash -LiteralPath $baseAdb -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedBaseAdbHash) {
+            throw 'The second prior FLASH update unexpectedly altered the Android DEX or bundled ADB base.'
           }
 
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -235,10 +341,10 @@ jobs:
             $rebasedArchive.Dispose()
           }
           "CN_PLAYHUB_FLASH_BASE_ZIP=$rebasedBaseZip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CN_PLAYHUB_FLASH_BASE_TAG=$priorUpdateTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CN_PLAYHUB_FLASH_BASE_TAG=$installedPriorUpdateTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "RECONSTRUCTED INSTALLED EXE SHA256: $installedExeHash" -ForegroundColor Green
           Write-Host "RECONSTRUCTED INSTALLED RUNTIME SHA256: $installedRuntimeHash" -ForegroundColor Green
-          Write-Host "INSTALLED BASE RELEASE CHAIN: $baseTag + $priorUpdateTag" -ForegroundColor Green
+          Write-Host "INSTALLED BASE RELEASE CHAIN: $baseTag + $priorUpdateTag + $installedPriorUpdateTag" -ForegroundColor Green
           Write-Host 'EXACT PRIOR FLASH INSTALLED BASE: PASS' -ForegroundColor Green
 
       - name: Build and verify KafiaNet phone helper APK v1.9.2
@@ -351,7 +457,7 @@ jobs:
           $actualPaths = @($manifest.files | ForEach-Object { [string]$_.path })
           foreach ($path in $expectedPaths) { if ($actualPaths -notcontains $path) { throw "Required app-only payload file is missing: $path" } }
           foreach ($path in $actualPaths) { if ($expectedPaths -notcontains $path) { throw "Unexpected file included in app-only payload: $path" } }
-          if ([string]$manifest.base_release_tag -ne 'cn-playhub-pubg-flash-app-update-ab63cda9a565-52332588856' -or [string]$manifest.base_exe_sha256 -ne '9643cf501ba74b153568b89416f32f6d190a88019be294e86a606b7ca0bf59d4') { throw 'Differential update does not target the exact reconstructed installed FLASH base.' }
+          if ([string]$manifest.base_release_tag -ne 'cn-playhub-pubg-flash-app-update-6756c857fc7f-52406918533' -or [string]$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a') { throw 'Differential update does not target the exact reconstructed installed FLASH base.' }
           $targetExe = Join-Path $PWD 'dist\CN_PLAYHUB\CN_PLAYHUB.exe'
           $targetExeHash = (Get-FileHash -LiteralPath $targetExe -Algorithm SHA256).Hash.ToLowerInvariant()
           $exeRecord = @($manifest.files | Where-Object { [string]$_.path -eq 'CN_PLAYHUB.exe' })
@@ -384,8 +490,8 @@ jobs:
           App-only differential update: fixes FLASH endpoint polling, passes the Shizuku workflow into the phone helper, resumes the same OTG source after permission is granted, releases idle foreground notifications/wake locks, and highlights selected FLASH in green.
           Fix: accepts Android 11+ Wireless debugging mDNS TLS serials (adb-..._adb-tls-connect._tcp) as well as legacy IP:port ADB transports.
           The existing USB-only serials remain ineligible for FLASH.
-          Base release chain: #744 plus cn-playhub-pubg-flash-app-update-ab63cda9a565-52332588856
-          Installed base EXE SHA256: 9643cf501ba74b153568b89416f32f6d190a88019be294e86a606b7ca0bf59d4
+          Base release chain: #744 plus cn-playhub-pubg-flash-app-update-ab63cda9a565-52332588856 plus cn-playhub-pubg-flash-app-update-6756c857fc7f-52406918533
+          Installed base EXE SHA256: c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a
           Target commit: $env:GITHUB_SHA
           No full Setup installer or Portable ZIP is produced.
           Payload contains only CN_PLAYHUB.exe, _internal/base_library.zip and the updated CNPlayHubShizukuBridge.apk. The hash-guarded updater preserves settings, user data and game files.
