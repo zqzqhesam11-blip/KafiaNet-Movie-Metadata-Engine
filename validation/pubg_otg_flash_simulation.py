@@ -31,6 +31,7 @@ def main():
     flash = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/PubgOtgFlashTransfer.java")
     gradle = read("android-helper/app/build.gradle")
     installer = read(".github/workflows/build-self-contained-installer.yml")
+    app_only_workflow = read(".github/workflows/build-pubg-flash-app-only-update.yml")
 
     ast.parse(app)
     ast.parse(engine)
@@ -114,6 +115,13 @@ def main():
     assert "versionName '1.9.2'" in gradle
     assert installer.count("versionCode='26' versionName='1.9.2'") == 2
 
+    # The differential update must reconstruct the exact FLASH version already installed.
+    assert "cn-playhub-pubg-flash-app-update-6756c857fc7f-52406918533" in app_only_workflow
+    assert "$expectedInstalledExeHash = 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+    assert "$expectedInstalledRuntimeHash = 'd54a2e056d774df34e073774f76d9804d0e2f11e2bf40a2eda28265430316eba'" in app_only_workflow
+    assert "$expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'" in app_only_workflow
+    assert "$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+
     print("PASS: FLASH selection does not start transfer; PUBG Copy starts it.")
     print("PASS: selected FLASH turns green.")
     print("PASS: FLASH HTTP polling and workflow-tagged Shizuku handoff are connected.")
@@ -121,6 +129,7 @@ def main():
     print("PASS: OTG source/disconnect errors do not trigger Shizuku fallback.")
     print("PASS: direct ADB and Shizuku transfers can display progress on the phone.")
     print("PASS: app-only and full-installer sources expect helper v1.9.2.")
+    print("PASS: app-only update reconstructs the exact installed c1eba9 FLASH base.")
 
 
 if __name__ == "__main__":
