@@ -121,6 +121,8 @@ def main():
     assert "$expectedInstalledRuntimeHash = 'd54a2e056d774df34e073774f76d9804d0e2f11e2bf40a2eda28265430316eba'" in app_only_workflow
     assert "$expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'" in app_only_workflow
     assert "$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+    assert "$installedPriorDownloadRoot = Join-Path $workRoot 'download-installed-prior'" in app_only_workflow
+    assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
 
     print("PASS: FLASH selection does not start transfer; PUBG Copy starts it.")
     print("PASS: selected FLASH turns green.")
