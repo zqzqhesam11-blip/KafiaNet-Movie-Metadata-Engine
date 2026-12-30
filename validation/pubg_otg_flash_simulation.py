@@ -32,9 +32,10 @@ def main():
     gradle = read("android-helper/app/build.gradle")
     installer = read(".github/workflows/build-self-contained-installer.yml")
     app_only_workflow = read(".github/workflows/build-pubg-flash-app-only-update.yml")
+    create_update = read("scripts/create_cn_playhub_update.ps1")
+    apply_update = read("scripts/apply_cn_playhub_update.ps1")
     efootball_engine = read("engine/efootball_saf_engine.py")
     efootball_activity = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/EFootballActivity.java")
-    keep_alive = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/BridgeKeepAliveService.java")
 
     ast.parse(app)
     ast.parse(engine)
@@ -141,7 +142,6 @@ def main():
     assert "self._wait_for_device_reconnect" in resume
     assert "get-state" in reconnect
     assert '"uninstall"' in remove_helper
-    assert '"uninstall"' in remove_helper
     assert 'pm", "path"' in remove_helper
     assert "_remove_helper_after_transfer(device)" in efootball_run
 
@@ -171,6 +171,11 @@ def main():
     assert "$expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'" in app_only_workflow
     assert "$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
     assert "$installedPriorDownloadRoot = Join-Path $workRoot 'download-installed-prior'" in app_only_workflow
+    assert "-CompatibleBaseExeHashes @('cfa60db3f38e84616e45bd3afba187ed5b690d7411d68ae4e590ce9c2879f728')" in app_only_workflow
+    assert "compatible_base_exe_sha256" in create_update
+    assert "compatible_base_exe_sha256" in apply_update
+    assert "$acceptedBaseExeHashes.Contains($currentExeHash)" in apply_update
+    assert "versionCode='27' versionName='1.9.3'" in app_only_workflow
     assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
 
     print("PASS: FLASH selection does not start transfer; PUBG Copy starts it.")
@@ -179,7 +184,7 @@ def main():
     print("PASS: the idle foreground notification and wake locks are released.")
     print("PASS: OTG source/disconnect errors do not trigger Shizuku fallback.")
     print("PASS: direct ADB and Shizuku transfers can display progress on the phone.")
-    print("PASS: app-only and full-installer sources expect helper v1.9.2.")
+    print("PASS: app-only and full-installer sources expect helper v1.9.3.")
     print("PASS: app-only update reconstructs the exact installed c1eba9 FLASH base.")
     print("PASS: eFootball opens storage selection before phone progress starts.")
     print("PASS: eFootball progress counts bytes acknowledged by the phone, not buffered PC writes.")
