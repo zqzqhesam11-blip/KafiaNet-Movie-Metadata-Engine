@@ -32,9 +32,13 @@ def main():
     gradle = read("android-helper/app/build.gradle")
     installer = read(".github/workflows/build-self-contained-installer.yml")
     app_only_workflow = read(".github/workflows/build-pubg-flash-app-only-update.yml")
+    efootball_engine = read("engine/efootball_saf_engine.py")
+    efootball_activity = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/EFootballActivity.java")
+    keep_alive = read("android-helper/app/src/main/java/com/kafianet/shizukubridge/BridgeKeepAliveService.java")
 
     ast.parse(app)
     ast.parse(engine)
+    ast.parse(efootball_engine)
     assert is_wireless_adb_serial("adb-RF8M92Q8EEM-zB0Wgc._adb-tls-connect._tcp")
     assert is_wireless_adb_serial("192.168.1.25:5555")
     assert not is_wireless_adb_serial("RF8M92Q8EEM")
@@ -111,9 +115,53 @@ def main():
     assert '"/monitor/update"' in activity
     assert "monitorWorkflow" in activity
     assert "updateProgressView" in activity
-    assert "versionCode 26" in gradle
-    assert "versionName '1.9.2'" in gradle
-    assert installer.count("versionCode='26' versionName='1.9.2'") == 2
+    assert "versionCode 27" in gradle
+    assert "versionName '1.9.3'" in gradle
+    assert installer.count("versionCode='27' versionName='1.9.3'") == 2
+
+    # eFootball must use one phone activity: storage selection first, progress after SAF /start.
+    start_operation = method_source(app, "_start_operation")
+    assert 'not in ("pubg_flash", "efootball_saf")' in start_operation
+    assert "بانتظار اختيار مساحة eFootball" in start_operation
+    assert 'def _launch_efootball_after_transfer' in app
+    finish_operation = method_source(app, "_finished_for_device")
+    assert "QTimer.singleShot" in finish_operation
+    assert 'operation.get("transfer_backend") == "efootball_saf"' in finish_operation
+
+    efootball_run = method_source(efootball_engine, "_run_transfer")
+    efootball_stream = method_source(efootball_engine, "_stream_file")
+    reconnect = method_source(efootball_engine, "_wait_for_device_reconnect")
+    resume = method_source(efootball_engine, "_resume_bridge")
+    remove_helper = method_source(efootball_engine, "_remove_helper_after_transfer")
+    assert efootball_run.index("_wait_for_writable_tree") < efootball_run.index('"/start"')
+    assert "TransferConnectionLost" in efootball_run
+    assert "self._resume_bridge" in efootball_run
+    assert "phone_state.get(\"completedBytes\")" in efootball_run
+    assert '"/progress"' in efootball_stream
+    assert "self._wait_for_device_reconnect" in resume
+    assert "get-state" in reconnect
+    assert '"uninstall"' in remove_helper
+    assert "pm", "" not in remove_helper
+    assert "_remove_helper_after_transfer(device)" in efootball_run
+
+    efootball_start = efootball_activity.index('if ("POST".equals(method) && "/start".equals(path))')
+    efootball_progress = efootball_activity.index('if ("GET".equals(method) && "/progress".equals(path))')
+    efootball_picker = efootball_activity.index("private void chooseTree()")
+    efootball_receive = efootball_activity.index("private JSONObject receiveFile(")
+    assert efootball_picker < efootball_progress < efootball_start < efootball_receive
+    assert "showTransferUi();" in efootball_activity
+    assert "restoreTransferState();" in efootball_activity
+    assert "persistTransferState();" in efootball_activity
+    assert "RetryableTransferConnectionException" in efootball_activity
+    assert "connectionPaused = true;" in efootball_activity
+    assert "currentFileBytes = received;" in efootball_activity
+    assert "FLAG_KEEP_SCREEN_ON" in efootball_activity
+    assert 'showStatus("النسخ جارٍ عبر SAF:' not in efootball_activity
+    assert 'showStatus("Sync:' not in efootball_activity
+
+    assert "PowerManager.SCREEN_BRIGHT_WAKE_LOCK" in keep_alive
+    assert "manager.cancel(NOTIFICATION_ID)" in keep_alive
+    assert "stopForeground(true)" in keep_alive
 
     # The differential update must reconstruct the exact FLASH version already installed.
     assert "cn-playhub-pubg-flash-app-update-6756c857fc7f-52406918533" in app_only_workflow
@@ -132,6 +180,10 @@ def main():
     print("PASS: direct ADB and Shizuku transfers can display progress on the phone.")
     print("PASS: app-only and full-installer sources expect helper v1.9.2.")
     print("PASS: app-only update reconstructs the exact installed c1eba9 FLASH base.")
+    print("PASS: eFootball opens storage selection before phone progress starts.")
+    print("PASS: eFootball progress counts bytes acknowledged by the phone, not buffered PC writes.")
+    print("PASS: eFootball waits for ADB reconnect and resumes the interrupted file.")
+    print("PASS: eFootball keeps the display bright, removes the helper, then launches the game.")
 
 
 if __name__ == "__main__":
