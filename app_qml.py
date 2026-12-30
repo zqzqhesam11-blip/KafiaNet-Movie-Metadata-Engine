@@ -5714,7 +5714,7 @@ class AppController(QObject):
                 timeout=45,
             )
             launch_output = output_text(launch_result)
-            status_ok = bool(re.search(r"(?im)^\\s*Status:\\s*ok\\s*$", launch_output))
+            status_ok = bool(re.search(r"(?im)^\s*Status:\s*ok\s*$", launch_output))
             if launch_result.returncode != 0 or not status_ok:
                 raise RuntimeError(launch_output or "لم يؤكد Android فتح اللعبة.")
             self.messageChanged.emit("اكتمل النقل وتم فتح eFootball.")
