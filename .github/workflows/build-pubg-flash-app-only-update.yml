@@ -121,6 +121,13 @@ jobs:
           $expectedInstalledExeHash = 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'
           $expectedInstalledRuntimeHash = 'd54a2e056d774df34e073774f76d9804d0e2f11e2bf40a2eda28265430316eba'
           $expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'
+          $latestInstalledPriorUpdateTag = 'cn-playhub-pubg-flash-app-update-ec928eed7ef9-52518196362'
+          $latestInstalledPriorUpdateCommit = 'ec928eed7ef9991e3384da870efa0824d3b1061e'
+          $expectedLatestInstalledPriorZipHash = 'f9d7d31fc967512fa102f4e7022a5c2a857836bfb7513fbe8972ed4e889efefa'
+          $expectedLatestInstalledPriorChecksumHash = '63a3d90860343d83605f863dff0fb28fbfeee406472b5aecffdf122b51a5a661'
+          $expectedLatestInstalledExeHash = 'cfa60db3f38e84616e45bd3afba187ed5b690d7411d68ae4e590ce9c2879f728'
+          $expectedLatestInstalledRuntimeHash = '2d4c380930e890a0d21b58591a42049f2b88140f887ecc6b3f0f691e3c8a7321'
+          $expectedLatestInstalledHelperHash = '2ff368b0b548795c1a0717194ac1645413da798b5c435afdd9691533050298cd'
           $expectedBaseDexHash = 'f8647fc1f0db3cb3eeb59a5eee90191b31af93ba3a67ecd4dddb275217ab387b'
           $expectedBaseAdbHash = 'bae5ce98846b19caa74a34900850caa8b21d01976932b2ad83baeb5de5651aee'
 
@@ -151,10 +158,12 @@ jobs:
           $workRoot = Join-Path $env:RUNNER_TEMP ('cn-playhub-flash-rebase-' + [Guid]::NewGuid().ToString('N'))
           $downloadRoot = Join-Path $workRoot 'download'
           $installedPriorDownloadRoot = Join-Path $workRoot 'download-installed-prior'
+          $latestPriorDownloadRoot = Join-Path $workRoot 'download-latest-prior'
           $baseBundleDir = Join-Path $workRoot 'base-bundle'
           $priorPackageDir = Join-Path $workRoot 'prior-flash-update'
           $installedPriorPackageDir = Join-Path $workRoot 'installed-prior-flash-update'
-          New-Item -ItemType Directory -Force -Path $downloadRoot, $installedPriorDownloadRoot, $baseBundleDir, $priorPackageDir, $installedPriorPackageDir | Out-Null
+          $latestPriorPackageDir = Join-Path $workRoot 'latest-prior-flash-update'
+          New-Item -ItemType Directory -Force -Path $downloadRoot, $installedPriorDownloadRoot, $latestPriorDownloadRoot, $baseBundleDir, $priorPackageDir, $installedPriorPackageDir, $latestPriorPackageDir | Out-Null
           "CN_PLAYHUB_FLASH_WORK_ROOT=$workRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CN_PLAYHUB_FLASH_BASE_DIR=$baseBundleDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -332,6 +341,101 @@ jobs:
             throw 'The second prior FLASH update unexpectedly altered the Android DEX or bundled ADB base.'
           }
 
+          # Apply the exact third app-only update currently installed on the user's PC.
+          $latestPriorReleaseRaw = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$latestInstalledPriorUpdateTag"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read latest installed-base update: $latestInstalledPriorUpdateTag" }
+          $latestPriorRelease = $latestPriorReleaseRaw | ConvertFrom-Json
+          if ([bool]$latestPriorRelease.draft -or -not [bool]$latestPriorRelease.prerelease -or
+              [string]$latestPriorRelease.target_commitish -ne $latestInstalledPriorUpdateCommit) {
+            throw 'The latest installed-base update is not the expected published release.'
+          }
+          $latestPriorAssets = @($latestPriorRelease.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update.zip' })
+          $latestPriorChecksumAssets = @($latestPriorRelease.assets | Where-Object { $_.name -eq 'CN_PLAYHUB_Update_SHA256.txt' })
+          if ($latestPriorAssets.Count -ne 1 -or $latestPriorChecksumAssets.Count -ne 1) {
+            throw 'The latest installed-base update is missing its ZIP or checksum sidecar.'
+          }
+          if ([string]$latestPriorAssets[0].digest -ne "sha256:$expectedLatestInstalledPriorZipHash" -or
+              [string]$latestPriorChecksumAssets[0].digest -ne "sha256:$expectedLatestInstalledPriorChecksumHash") {
+            throw 'The latest installed-base release digests do not match pinned values.'
+          }
+          gh release download $latestInstalledPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $latestPriorDownloadRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the latest installed-base app-only update.' }
+
+          $latestPriorZip = Join-Path $latestPriorDownloadRoot 'CN_PLAYHUB_Update.zip'
+          $latestPriorChecksum = Join-Path $latestPriorDownloadRoot 'CN_PLAYHUB_Update_SHA256.txt'
+          if (-not (Test-Path -LiteralPath $latestPriorZip -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $latestPriorChecksum -PathType Leaf)) {
+            throw 'The latest installed-base ZIP or checksum sidecar is missing.'
+          }
+          if ((Get-Item -LiteralPath $latestPriorZip).Length -ne [int64]$latestPriorAssets[0].size) {
+            throw 'The latest installed-base ZIP size differs from release metadata.'
+          }
+          $latestPriorZipHash = (Get-FileHash -LiteralPath $latestPriorZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($latestPriorZipHash -ne $expectedLatestInstalledPriorZipHash) {
+            throw 'The latest installed-base ZIP failed its pinned SHA256 check.'
+          }
+          $latestPriorSidecar = Get-Content -LiteralPath $latestPriorChecksum -Raw
+          if ($latestPriorSidecar -notmatch '(?i)\b([0-9a-f]{64})\b' -or
+              $Matches[1].ToLowerInvariant() -ne $latestPriorZipHash) {
+            throw 'The latest installed-base checksum sidecar does not match.'
+          }
+
+          Expand-Archive -LiteralPath $latestPriorZip -DestinationPath $latestPriorPackageDir -Force
+          $latestPriorManifestPath = Join-Path $latestPriorPackageDir 'manifest.json'
+          $latestPriorPayloadRoot = Join-Path $latestPriorPackageDir 'payload'
+          if (-not (Test-Path -LiteralPath $latestPriorManifestPath -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $latestPriorPayloadRoot -PathType Container)) {
+            throw 'The latest installed-base update is not a complete differential package.'
+          }
+          $latestPriorManifest = Get-Content -LiteralPath $latestPriorManifestPath -Raw | ConvertFrom-Json
+          if ([int]$latestPriorManifest.schema_version -ne 1 -or
+              [string]$latestPriorManifest.product -ne 'CN PlayHub' -or
+              [string]$latestPriorManifest.base_release_tag -ne $installedPriorUpdateTag -or
+              [string]$latestPriorManifest.base_exe_sha256 -ne $expectedInstalledExeHash -or
+              [string]$latestPriorManifest.target_exe_sha256 -ne $expectedLatestInstalledExeHash -or
+              [int]$latestPriorManifest.changed_file_count -ne 3 -or
+              @($latestPriorManifest.files).Count -ne 3) {
+            throw 'The latest installed-base manifest does not describe the exact c1eba9-to-cfa60 update chain.'
+          }
+          $latestPriorExpectedPaths = @(
+            'CN_PLAYHUB.exe',
+            '_internal/base_library.zip',
+            '_internal/android_support/CNPlayHubShizukuBridge.apk'
+          )
+          $latestPriorActualPaths = @($latestPriorManifest.files | ForEach-Object { [string]$_.path })
+          foreach ($relative in $latestPriorExpectedPaths) {
+            if ($latestPriorActualPaths -notcontains $relative) { throw "Latest installed-base update is missing: $relative" }
+          }
+          foreach ($relative in $latestPriorActualPaths) {
+            if ($latestPriorExpectedPaths -notcontains $relative) { throw "Unexpected latest installed-base payload path: $relative" }
+          }
+          foreach ($latestFile in @($latestPriorManifest.files)) {
+            $relative = [string]$latestFile.path
+            $source = Join-Path $latestPriorPayloadRoot ($relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Latest installed-base payload is missing: $relative" }
+            $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($sourceHash -ne ([string]$latestFile.sha256).ToLowerInvariant() -or
+                (Get-Item -LiteralPath $source).Length -ne [int64]$latestFile.length) {
+              throw "Latest installed-base payload integrity check failed: $relative"
+            }
+            $destination = Join-Path $baseBundleDir ($relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            Copy-Item -LiteralPath $source -Destination $destination -Force
+          }
+
+          $installedExeHash = (Get-FileHash -LiteralPath $baseExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $installedRuntimeHash = (Get-FileHash -LiteralPath $baseRuntime -Algorithm SHA256).Hash.ToLowerInvariant()
+          $installedHelperPath = Join-Path $baseBundleDir '_internal\android_support\CNPlayHubShizukuBridge.apk'
+          $installedHelperHash = (Get-FileHash -LiteralPath $installedHelperPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($installedExeHash -ne $expectedLatestInstalledExeHash -or
+              $installedRuntimeHash -ne $expectedLatestInstalledRuntimeHash -or
+              $installedHelperHash -ne $expectedLatestInstalledHelperHash) {
+            throw "Reconstructed PC base does not match latest installed release. EXE=$installedExeHash Runtime=$installedRuntimeHash Helper=$installedHelperHash"
+          }
+          if ((Get-FileHash -LiteralPath $baseDex -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedBaseDexHash -or
+              (Get-FileHash -LiteralPath $baseAdb -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedBaseAdbHash) {
+            throw 'The latest installed update unexpectedly altered the Android DEX or bundled ADB base.'
+          }
+
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $rebasedBaseZip = Join-Path $workRoot 'CN_PLAYHUB_Installed_PC_Base.zip'
           [System.IO.Compression.ZipFile]::CreateFromDirectory($baseBundleDir, $rebasedBaseZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
@@ -344,10 +448,10 @@ jobs:
             $rebasedArchive.Dispose()
           }
           "CN_PLAYHUB_FLASH_BASE_ZIP=$rebasedBaseZip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CN_PLAYHUB_FLASH_BASE_TAG=$installedPriorUpdateTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CN_PLAYHUB_FLASH_BASE_TAG=$latestInstalledPriorUpdateTag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "RECONSTRUCTED INSTALLED EXE SHA256: $installedExeHash" -ForegroundColor Green
           Write-Host "RECONSTRUCTED INSTALLED RUNTIME SHA256: $installedRuntimeHash" -ForegroundColor Green
-          Write-Host "INSTALLED BASE RELEASE CHAIN: $baseTag + $priorUpdateTag + $installedPriorUpdateTag" -ForegroundColor Green
+          Write-Host "INSTALLED BASE RELEASE CHAIN: $baseTag + $priorUpdateTag + $installedPriorUpdateTag + $latestInstalledPriorUpdateTag" -ForegroundColor Green
           Write-Host 'EXACT PRIOR FLASH INSTALLED BASE: PASS' -ForegroundColor Green
 
       - name: Build and verify KafiaNet phone helper APK v1.9.3
