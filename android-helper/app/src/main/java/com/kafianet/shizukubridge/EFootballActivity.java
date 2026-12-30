@@ -84,9 +84,7 @@ public final class EFootballActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         readSession(intent);
-        if (treeUri != null && probePassed) {
-            showStatus("تم ربط KAFIA NET CONTROL PRO. مساحة eFootball جاهزة للنسخ.");
-        }
+        showStatus("اختر التخزين للمتابعة.");
     }
 
     private void readSession(Intent intent) {
