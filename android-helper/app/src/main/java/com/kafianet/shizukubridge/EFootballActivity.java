@@ -11,8 +11,10 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -39,6 +41,7 @@ public final class EFootballActivity extends Activity {
     private static final int SERVER_PORT = 18766;
     private static final String PREFS = "efootball_saf";
     private static final String PREF_TREE_URI = "tree_uri";
+    private static final String JOB_PREFS = "efootball_saf_transfer";
     private static final String EXPECTED_PROVIDER_AUTHORITY = "com.ziru.official.MTDataFilesProvider";
 
     private final ExecutorService workers = Executors.newCachedThreadPool();
@@ -52,11 +55,19 @@ public final class EFootballActivity extends Activity {
     private volatile int copiedFiles = 0;
     private volatile int skippedFiles = 0;
     private volatile long copiedBytes = 0L;
+    private volatile long totalBytesExpected = 0L;
+    private volatile long currentFileBytes = 0L;
+    private volatile String currentFileName = "";
     private volatile String jobError = "";
     private volatile boolean syncEnabled = false;
+    private volatile boolean connectionPaused = false;
 
     private TextView statusView;
     private TextView tokenView;
+    private TextView instructionsView;
+    private TextView progressTextView;
+    private TextView progressDetailView;
+    private ProgressBar progressBar;
     private Button chooseButton;
 
     @Override
@@ -66,6 +77,7 @@ public final class EFootballActivity extends Activity {
         sessionToken = UUID.randomUUID().toString().replace("-", "");
         readSession(getIntent());
         buildUi();
+        restoreTransferState();
         startHttpServer();
         restoreTreeSelection();
     }
@@ -103,17 +115,12 @@ public final class EFootballActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         layout.addView(title);
 
-        TextView instructions = new TextView(this);
-        instructions.setText(
-                "اربط مساحة ملفات نسخة eFootball Ziru_27 مرة واحدة.\n\n"
-                + "اضغط اختيار المجلد، ثم افتح eFootball من القائمة الجانبية "
-                + "واختر مجلد data نفسه، وليس files.\n"
-                + "سيختبر التطبيق صلاحية الإنشاء والكتابة وإعادة التسمية والحذف "
-                + "قبل السماح للكمبيوتر بالنسخ المباشر عبر SAF."
-        );
-        instructions.setTextSize(16);
-        instructions.setPadding(0, 24, 0, 24);
-        layout.addView(instructions);
+        instructionsView = new TextView(this);
+        instructionsView.setText("اختر eFootball ثم مجلد data داخل مساحة Ziru_27.");
+        instructionsView.setTextSize(17);
+        instructionsView.setPadding(0, 24, 0, 24);
+        instructionsView.setGravity(Gravity.CENTER);
+        layout.addView(instructionsView);
 
         chooseButton = new Button(this);
         chooseButton.setText("اختيار مجلد data داخل مساحة eFootball");
@@ -121,38 +128,157 @@ public final class EFootballActivity extends Activity {
         layout.addView(chooseButton);
 
         tokenView = new TextView(this);
-        tokenView.setTextIsSelectable(true);
-        tokenView.setTextSize(14);
-        tokenView.setPadding(0, 24, 0, 12);
+        tokenView.setVisibility(View.GONE);
         layout.addView(tokenView);
 
         statusView = new TextView(this);
-        statusView.setTextSize(16);
-        statusView.setTextIsSelectable(true);
+        statusView.setTextSize(14);
         statusView.setPadding(0, 16, 0, 12);
         layout.addView(statusView);
 
-        TextView note = new TextView(this);
-        note.setText(
-                "يستخدم الكمبيوتر ADB forward محليًا للاتصال بهذا المساعد.\n"
-                + "لا يتم نقل الملفات إلى مجلد وسيط في الهاتف. "
-                + "تُستبدل الملفات المتطابقة فقط بعد استقبال الملف المؤقت كاملًا، "
-                + "وتبقى الملفات الأخرى كما هي."
+        progressBar = new ProgressBar(
+                this, null, android.R.attr.progressBarStyleHorizontal
         );
-        note.setTextSize(13);
-        note.setPadding(0, 20, 0, 0);
-        layout.addView(note);
+        progressBar.setMax(100);
+        progressBar.setProgress(0);
+        progressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 18
+        );
+        progressParams.topMargin = 30;
+        layout.addView(progressBar, progressParams);
+
+        progressTextView = new TextView(this);
+        progressTextView.setTextSize(24);
+        progressTextView.setGravity(Gravity.CENTER);
+        progressTextView.setVisibility(View.GONE);
+        layout.addView(progressTextView);
+
+        progressDetailView = new TextView(this);
+        progressDetailView.setTextSize(14);
+        progressDetailView.setGravity(Gravity.CENTER);
+        progressDetailView.setVisibility(View.GONE);
+        layout.addView(progressDetailView);
 
         scroll.addView(layout);
         setContentView(scroll);
-        tokenView.setText("اتصال الكمبيوتر: يتم تمرير رمز جلسة آمن تلقائيًا عند بدء النقل.");
-        showStatus("بانتظار اختيار مجلد data من مساحة eFootball.");
+        tokenView.setText("");
+        showStatus("اختر مجلد data على الهاتف.");
     }
 
     private void showStatus(String message) {
         runOnUiThread(() -> {
-            if (statusView != null) statusView.setText(message);
+            if (statusView != null && statusView.getVisibility() == View.VISIBLE) {
+                statusView.setText(message);
+            }
         });
+    }
+
+    private void showTransferUi() {
+        runOnUiThread(() -> {
+            if (instructionsView != null) instructionsView.setVisibility(View.GONE);
+            if (chooseButton != null) chooseButton.setVisibility(View.GONE);
+            if (tokenView != null) tokenView.setVisibility(View.GONE);
+            if (statusView != null) statusView.setVisibility(View.GONE);
+            if (progressBar != null) progressBar.setVisibility(View.VISIBLE);
+            if (progressTextView != null) progressTextView.setVisibility(View.VISIBLE);
+            if (progressDetailView != null) progressDetailView.setVisibility(View.VISIBLE);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            updateProgressUi();
+        });
+    }
+
+    private String formatBytes(long value) {
+        double amount = Math.max(0L, value);
+        if (amount >= 1024.0 * 1024.0 * 1024.0) {
+            return String.format(Locale.ROOT, "%.1f GB", amount / (1024.0 * 1024.0 * 1024.0));
+        }
+        if (amount >= 1024.0 * 1024.0) {
+            return String.format(Locale.ROOT, "%.1f MB", amount / (1024.0 * 1024.0));
+        }
+        return String.format(Locale.ROOT, "%.0f KB", amount / 1024.0);
+    }
+
+    private JSONObject progressSnapshot() throws Exception {
+        long total = Math.max(0L, totalBytesExpected);
+        long received = Math.min(total, Math.max(0L, copiedBytes + currentFileBytes));
+        int percent = total > 0 ? (int) Math.min(100L, received * 100L / total)
+                : (expectedFiles > 0 ? copiedFiles * 100 / expectedFiles : 0);
+        return new JSONObject()
+                .put("jobId", activeJob)
+                .put("copiedFiles", copiedFiles)
+                .put("expectedFiles", expectedFiles)
+                .put("committedBytes", copiedBytes)
+                .put("currentFileBytes", currentFileBytes)
+                .put("completedBytes", received)
+                .put("totalBytes", total)
+                .put("currentFile", currentFileName)
+                .put("connectionPaused", connectionPaused)
+                .put("percent", percent)
+                .put("jobError", jobError);
+    }
+
+    private void updateProgressUi() {
+        final long total = Math.max(0L, totalBytesExpected);
+        final long received = Math.min(total, Math.max(0L, copiedBytes + currentFileBytes));
+        final int percent = total > 0
+                ? (int) Math.min(100L, received * 100L / total)
+                : (expectedFiles > 0 ? Math.min(100, copiedFiles * 100 / expectedFiles) : 0);
+        final int filesDone = copiedFiles;
+        final int filesTotal = expectedFiles;
+        final String detail = connectionPaused
+                ? "بانتظار عودة اتصال الهاتف"
+                : (filesDone + " / " + filesTotal + " ملف  •  "
+                    + formatBytes(received) + " / " + formatBytes(total));
+        runOnUiThread(() -> {
+            if (progressBar != null) progressBar.setProgress(percent);
+            if (progressTextView != null) {
+                progressTextView.setText(percent + "%");
+            }
+            if (progressDetailView != null) {
+                progressDetailView.setText(detail);
+            }
+        });
+    }
+
+    private void restoreTransferState() {
+        SharedPreferences prefs = getSharedPreferences(JOB_PREFS, MODE_PRIVATE);
+        activeJob = prefs.getString("active_job", "");
+        expectedFiles = prefs.getInt("expected_files", 0);
+        copiedFiles = prefs.getInt("copied_files", 0);
+        skippedFiles = prefs.getInt("skipped_files", 0);
+        copiedBytes = prefs.getLong("copied_bytes", 0L);
+        totalBytesExpected = prefs.getLong("total_bytes", 0L);
+        syncEnabled = prefs.getBoolean("sync_enabled", false);
+        jobError = prefs.getString("job_error", "");
+        currentFileBytes = 0L;
+        currentFileName = "";
+        connectionPaused = false;
+        if (!activeJob.isEmpty()) {
+            BridgeKeepAliveService.transferStarted(this, activeJob);
+            showTransferUi();
+        }
+    }
+
+    private void persistTransferState() {
+        getSharedPreferences(JOB_PREFS, MODE_PRIVATE).edit()
+                .putString("active_job", activeJob)
+                .putInt("expected_files", expectedFiles)
+                .putInt("copied_files", copiedFiles)
+                .putInt("skipped_files", skippedFiles)
+                .putLong("copied_bytes", copiedBytes)
+                .putLong("total_bytes", totalBytesExpected)
+                .putBoolean("sync_enabled", syncEnabled)
+                .putString("job_error", jobError)
+                .apply();
+    }
+
+    private void clearTransferState() {
+        getSharedPreferences(JOB_PREFS, MODE_PRIVATE).edit().clear().apply();
+        currentFileBytes = 0L;
+        currentFileName = "";
+        connectionPaused = false;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     private void chooseTree() {
@@ -320,12 +446,7 @@ public final class EFootballActivity extends Activity {
                 }
                 probe = null;
                 probePassed = true;
-                showStatus(
-                        "جاهز للاختبار. المجلد: eFootball / data\n"
-                        + "المزوّد: " + treeUri.getAuthority() + "\n"
-                        + "تم اختبار الإنشاء والكتابة وإعادة التسمية والحذف بنجاح.\n"
-                        + "المنفذ المحلي: " + SERVER_PORT
-                );
+                showStatus("تم اختيار مساحة eFootball/data بنجاح.");
             } catch (Throwable failure) {
                 probePassed = false;
                 showStatus("فشل اختبار صلاحية الكتابة في مساحة eFootball: " + failure);
@@ -405,6 +526,11 @@ public final class EFootballActivity extends Activity {
                 return;
             }
 
+            if ("GET".equals(method) && "/progress".equals(path)) {
+                writeResponse(client, 200, progressSnapshot());
+                return;
+            }
+
             if ("POST".equals(method) && "/start".equals(path)) {
                 JSONObject body = readJson(input, contentLength);
                 if (treeUri == null || !probePassed
@@ -413,19 +539,44 @@ public final class EFootballActivity extends Activity {
                     writeResponse(client, 400, new JSONObject().put("error", "eFootball data folder is not selected or writable"));
                     return;
                 }
-                activeJob = body.optString("jobId", "");
-                expectedFiles = body.optInt("fileCount", 0);
-                copiedFiles = 0;
-                skippedFiles = 0;
-                copiedBytes = 0L;
-                syncEnabled = body.optBoolean("syncEnabled", false);
-                jobError = "";
-                if (activeJob.isEmpty() || expectedFiles < 1) {
+                String requestedJob = body.optString("jobId", "");
+                int requestedFiles = body.optInt("fileCount", 0);
+                long requestedBytes = body.optLong("totalBytes", 0L);
+                if (requestedJob.isEmpty() || requestedFiles < 1 || requestedBytes < 0L) {
                     writeResponse(client, 400, new JSONObject().put("error", "invalid job metadata"));
                     return;
                 }
+
+                boolean resume = requestedJob.equals(activeJob) && !activeJob.isEmpty();
+                if (resume) {
+                    if (expectedFiles != requestedFiles || totalBytesExpected != requestedBytes) {
+                        writeResponse(client, 400, new JSONObject().put("error", "resume metadata mismatch"));
+                        return;
+                    }
+                    currentFileBytes = 0L;
+                    currentFileName = "";
+                    connectionPaused = false;
+                } else {
+                    activeJob = requestedJob;
+                    expectedFiles = requestedFiles;
+                    totalBytesExpected = requestedBytes;
+                    copiedFiles = 0;
+                    skippedFiles = 0;
+                    copiedBytes = 0L;
+                    currentFileBytes = 0L;
+                    currentFileName = "";
+                    syncEnabled = body.optBoolean("syncEnabled", false);
+                    jobError = "";
+                    connectionPaused = false;
+                }
+                persistTransferState();
                 BridgeKeepAliveService.transferStarted(this, activeJob);
-                writeResponse(client, 200, new JSONObject().put("accepted", true).put("state", "running"));
+                showTransferUi();
+                updateProgressUi();
+                writeResponse(client, 200, new JSONObject()
+                        .put("accepted", true)
+                        .put("state", "running")
+                        .put("resumed", resume));
                 return;
             }
 
@@ -444,7 +595,9 @@ public final class EFootballActivity extends Activity {
                     copiedFiles++;
                     skippedFiles++;
                     copiedBytes += Math.max(0L, sourceSize);
-                    showStatus("Sync: تم تخطي ملف موجود وحديث — " + relativePath);
+                    currentFileBytes = 0L;
+                    persistTransferState();
+                    updateProgressUi();
                 }
                 writeResponse(client, 200, new JSONObject()
                         .put("accepted", true)
@@ -460,6 +613,9 @@ public final class EFootballActivity extends Activity {
                     writeResponse(client, 400, new JSONObject().put("error", "no matching active job"));
                     return;
                 }
+                currentFileName = relativePath;
+                connectionPaused = false;
+                updateProgressUi();
                 JSONObject result = receiveFile(input, relativePath, contentLength);
                 writeResponse(client, result.optBoolean("accepted", false) ? 200 : 400, result);
                 return;
@@ -485,8 +641,16 @@ public final class EFootballActivity extends Activity {
                         .put("copiedBytes", copiedBytes)
                         .put("error", finishError);
                 activeJob = "";
+                clearTransferState();
+                if (complete && progressBar != null) {
+                    runOnUiThread(() -> {
+                        if (progressBar != null) progressBar.setProgress(100);
+                        if (progressTextView != null) progressTextView.setText("100%");
+                    });
+                }
                 writeResponse(client, 200, result);
                 BridgeKeepAliveService.transferFinished(this, jobId);
+                BridgeKeepAliveService.stopSession(this);
                 return;
             }
 
@@ -563,17 +727,30 @@ public final class EFootballActivity extends Activity {
 
             long remaining = contentLength;
             long received = 0L;
+            currentFileBytes = 0L;
+            connectionPaused = false;
             byte[] buffer = new byte[1024 * 1024];
             try (OutputStream output = getContentResolver().openOutputStream(temporary, "w")) {
                 if (output == null) throw new IllegalStateException("SAF provider returned no output stream");
                 while (remaining > 0) {
                     int requested = (int) Math.min((long) buffer.length, remaining);
-                    int count = input.read(buffer, 0, requested);
-                    if (count < 0) throw new EOFException("network stream ended before the file was received");
+                    int count;
+                    try {
+                        count = input.read(buffer, 0, requested);
+                    } catch (EOFException | java.net.SocketException | java.net.SocketTimeoutException disconnected) {
+                        throw new RetryableTransferConnectionException(disconnected);
+                    }
+                    if (count < 0) {
+                        throw new RetryableTransferConnectionException(
+                                new EOFException("network stream ended before the file was received")
+                        );
+                    }
                     if (count == 0) continue;
                     output.write(buffer, 0, count);
                     received += count;
                     remaining -= count;
+                    currentFileBytes = received;
+                    updateProgressUi();
                 }
                 output.flush();
             }
@@ -608,14 +785,23 @@ public final class EFootballActivity extends Activity {
 
             copiedFiles++;
             copiedBytes += received;
-            showStatus("النسخ جارٍ عبر SAF: " + copiedFiles + " / " + expectedFiles
-                    + " ملف — " + relativePath);
+            currentFileBytes = 0L;
+            currentFileName = "";
+            connectionPaused = false;
+            persistTransferState();
+            updateProgressUi();
             return new JSONObject()
                     .put("accepted", true)
                     .put("relativePath", relativePath)
                     .put("receivedBytes", received);
         } catch (Throwable failure) {
-            jobError = failure.toString();
+            boolean retryable = failure instanceof RetryableTransferConnectionException;
+            currentFileBytes = 0L;
+            if (retryable) {
+                connectionPaused = true;
+            } else {
+                jobError = failure.toString();
+            }
             if (temporary != null) {
                 try { DocumentsContract.deleteDocument(getContentResolver(), temporary); }
                 catch (Throwable ignored) { }
@@ -627,11 +813,20 @@ public final class EFootballActivity extends Activity {
                 } catch (Throwable ignored) {
                 }
             }
+            persistTransferState();
+            updateProgressUi();
             android.util.Log.e("KafiaNetEFootballSaf", "SAF file write failed: " + relativePath, failure);
             return new JSONObject()
                     .put("accepted", false)
+                    .put("retryable", retryable)
                     .put("relativePath", relativePath)
                     .put("error", failure.toString());
+        }
+    }
+
+    private static final class RetryableTransferConnectionException extends Exception {
+        RetryableTransferConnectionException(Throwable cause) {
+            super("بانتظار إعادة اتصال الهاتف لإكمال الملف.", cause);
         }
     }
 
@@ -753,13 +948,14 @@ public final class EFootballActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
-        String unfinishedJob = activeJob;
-        activeJob = "";
-        if (!unfinishedJob.isEmpty()) {
-            BridgeKeepAliveService.transferFinished(this, unfinishedJob);
+        // Keep the transfer session registered while the activity is recreated
+        // after an ADB reconnect. The desktop sends the same job ID on resume.
+        if (!activeJob.isEmpty()) {
+            persistTransferState();
+        } else {
+            BridgeKeepAliveService.stopSession(this);
         }
-        BridgeKeepAliveService.stopSession(this);
+        super.onDestroy();
         try { if (serverSocket != null) serverSocket.close(); } catch (Throwable ignored) { }
         workers.shutdownNow();
     }
