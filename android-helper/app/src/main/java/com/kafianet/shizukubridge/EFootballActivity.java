@@ -330,6 +330,19 @@ public final class EFootballActivity extends Activity {
                     output.write(marker);
                     output.flush();
                 }
+                try (OutputStream output = getContentResolver().openOutputStream(probe, "wa")) {
+                    if (output == null) throw new IllegalStateException("مزوّد الملفات لا يدعم استكمال كتابة الملفات.");
+                    output.write(0x2d);
+                    output.flush();
+                }
+                try (Cursor cursor = getContentResolver().query(
+                        probe, new String[]{Document.COLUMN_SIZE}, null, null, null
+                )) {
+                    if (cursor == null || !cursor.moveToFirst()
+                            || cursor.isNull(0) || cursor.getLong(0) != marker.length + 1L) {
+                        throw new IllegalStateException("مزوّد التخزين لا يحافظ على الإضافة المتتابعة للملف.");
+                    }
+                }
 
                 Uri renamed = DocumentsContract.renameDocument(
                         getContentResolver(), probe, ".kafianet-saf-probe-" + suffix + ".renamed"
@@ -419,6 +432,10 @@ public final class EFootballActivity extends Activity {
                         .put("rootName", rootDisplayName)
                         .put("authority", treeUri == null ? "" : treeUri.getAuthority())
                         .put("writeProbe", probePassed)
+                        .put("activeJob", activeJob)
+                        .put("lastFinishedJobId", lastFinishedJobId)
+                        .put("lastFinishResult", lastFinishResult)
+                        .put("progress", progressPercent)
                         .put("port", SERVER_PORT);
                 writeResponse(client, 200, health);
                 return;
@@ -454,11 +471,13 @@ public final class EFootballActivity extends Activity {
                     jobError = "";
                     lastFinishedJobId = "";
                     lastFinishResult = null;
+                    progressPercent = 0;
                     pendingUploads.clear();
                     completedUploads.clear();
                 }
                 BridgeKeepAliveService.transferStarted(this, activeJob);
                 showTransferProgress(progressPercent);
+                BridgeKeepAliveService.updateTransferProgress(this, activeJob, progressPercent);
                 writeResponse(client, 200, new JSONObject().put("accepted", true).put("state", "running"));
                 return;
             }
@@ -575,18 +594,34 @@ public final class EFootballActivity extends Activity {
                 if (complete) {
                     lastFinishedJobId = jobId;
                     lastFinishResult = new JSONObject(result.toString());
-                    activeJob = "";
+                    progressPercent = 100;
                     totalBytes = 0L;
-                    updateTransferProgress(100);
+                    showTransferProgress(100);
+                    BridgeKeepAliveService.updateTransferProgress(this, jobId, 100);
+                    activeJob = "";
                 }
                 writeResponse(client, 200, result);
                 if (complete) {
                     BridgeKeepAliveService.transferFinished(this, jobId);
                     runOnUiThread(() -> {
-                        showTransferProgress(100);
                         if (chooseButton != null) chooseButton.setVisibility(View.GONE);
                     });
                 }
+                return;
+            }
+
+            if ("POST".equals(method) && "/cancel".equals(path)) {
+                JSONObject body = readJson(input, contentLength);
+                String jobId = body.optString("jobId", "");
+                if (activeJob.equals(jobId) && !activeJob.isEmpty()) {
+                    for (Map.Entry<String, UploadSession> entry : pendingUploads.entrySet()) {
+                        discardUpload(entry.getKey(), entry.getValue());
+                    }
+                    pendingUploads.clear();
+                    activeJob = "";
+                    BridgeKeepAliveService.transferFinished(this, jobId);
+                }
+                writeResponse(client, 200, new JSONObject().put("accepted", true));
                 return;
             }
 
@@ -760,6 +795,7 @@ public final class EFootballActivity extends Activity {
                 try { DocumentsContract.renameDocument(getContentResolver(), backup, fileName); }
                 catch (Throwable ignored) { }
             }
+            jobError = failure.toString();
             throw failure;
         }
     }
@@ -900,8 +936,6 @@ public final class EFootballActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        // Do not report an active transfer as finished when the Activity is
-        // being recreated. The foreground transfer service owns its lifecycle.
         BridgeKeepAliveService.stopSession(this);
         try { if (serverSocket != null) serverSocket.close(); } catch (Throwable ignored) { }
         workers.shutdownNow();
