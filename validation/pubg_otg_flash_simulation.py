@@ -111,16 +111,18 @@ def main():
     assert '"/monitor/update"' in activity
     assert "monitorWorkflow" in activity
     assert "updateProgressView" in activity
-    assert "versionCode 26" in gradle
-    assert "versionName '1.9.2'" in gradle
-    assert installer.count("versionCode='26' versionName='1.9.2'") == 2
+    assert "versionCode 27" in gradle
+    assert "versionName '1.9.3'" in gradle
+    assert installer.count("versionCode='27' versionName='1.9.3'") == 2
 
     # The differential update must reconstruct the exact FLASH version already installed.
     assert "cn-playhub-pubg-flash-app-update-6756c857fc7f-52406918533" in app_only_workflow
     assert "$expectedInstalledExeHash = 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+    assert "$expectedLatestInstalledExeHash = 'cfa60db3f38e84616e45bd3afba187ed5b690d7411d68ae4e590ce9c2879f728'" in app_only_workflow
     assert "$expectedInstalledRuntimeHash = 'd54a2e056d774df34e073774f76d9804d0e2f11e2bf40a2eda28265430316eba'" in app_only_workflow
     assert "$expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'" in app_only_workflow
-    assert "$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+    assert "$manifest.base_exe_sha256 -ne 'cfa60db3f38e84616e45bd3afba187ed5b690d7411d68ae4e590ce9c2879f728'" in app_only_workflow
+    assert "$latestInstalledPriorUpdateTag = 'cn-playhub-pubg-flash-app-update-ec928eed7ef9-52518196362'" in app_only_workflow
     assert "$installedPriorDownloadRoot = Join-Path $workRoot 'download-installed-prior'" in app_only_workflow
     assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
 
