@@ -180,7 +180,7 @@ class EFootballSAFEngine(QObject):
     def _create_forward(self, device):
         result = self._run_adb(device, "forward", "tcp:0", f"tcp:{SERVER_PORT}", timeout=20)
         output = self._result_text(result)
-        matches = re.findall(r"(?<!\\d)(\\d{4,5})(?!\\d)", output)
+        matches = re.findall(r"(?<!\d)(\d{4,5})(?!\d)", output)
         if result.returncode != 0 or not matches:
             raise RuntimeError(output or "ADB forwarding is not ready")
         port = int(matches[-1])
@@ -484,6 +484,7 @@ class EFootballSAFEngine(QObject):
                             )
                             if recovered["finished"]:
                                 raise RuntimeError("الهاتف أنهى العملية قبل إكمال قائمة المصدر.")
+                            continue
                     if existing.get("accepted") is not True:
                         raise RuntimeError(str(existing.get("error") or "تعذر التحقق من الملف الموجود."))
                     if existing.get("skip"):
