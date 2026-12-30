@@ -23,6 +23,7 @@ HELPER_APK_NAME = "CNPlayHubShizukuBridge.apk"
 SERVER_PORT = 18766
 EXPECTED_PROVIDER_AUTHORITY = "com.ziru.official.MTDataFilesProvider"
 CHUNK_SIZE = 1024 * 1024
+PROGRESS_POLL_BYTES = 8 * CHUNK_SIZE
 READY_TIMEOUT_SECONDS = 15 * 60
 RECONNECT_POLL_SECONDS = 2
 
@@ -329,6 +330,7 @@ class EFootballSAFEngine(QObject):
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         self._set_connection(connection)
         sent = 0
+        last_progress_poll_bytes = 0
         try:
             try:
                 connection.putrequest("POST", "/file")
@@ -357,26 +359,31 @@ class EFootballSAFEngine(QObject):
                         ) from exc
                     sent += len(block)
 
-                    # The desktop counter follows bytes confirmed by the phone,
-                    # not bytes merely accepted by the local ADB socket buffer.
-                    status = self._api_json(port, token, "/progress", timeout=12)
-                    if str(status.get("jobError") or "").strip():
-                        raise RuntimeError(str(status["jobError"]))
-                    acknowledged = max(0, int(status.get("completedBytes") or 0))
-                    percent = self._progress_percent(
-                        acknowledged, total_bytes, index, total_files
-                    )
-                    elapsed = max(0.001, time.monotonic() - started_at)
-                    speed_bytes = acknowledged / elapsed
-                    if total_bytes > 0 and speed_bytes > 0:
-                        eta = self._format_eta(
-                            max(0, total_bytes - acknowledged) / speed_bytes
+                    # Poll only after a small acknowledged window to avoid thousands
+                    # of extra local HTTP requests during multi-gigabyte transfers.
+                    if (
+                        sent - last_progress_poll_bytes >= PROGRESS_POLL_BYTES
+                        or sent == content_length
+                    ):
+                        status = self._api_json(port, token, "/progress", timeout=12)
+                        last_progress_poll_bytes = sent
+                        if str(status.get("jobError") or "").strip():
+                            raise RuntimeError(str(status["jobError"]))
+                        acknowledged = max(0, int(status.get("completedBytes") or 0))
+                        percent = self._progress_percent(
+                            acknowledged, total_bytes, index, total_files
                         )
-                    else:
-                        eta = "--"
-                    self.progressChanged.emit(
-                        percent, self._format_speed(speed_bytes), eta
-                    )
+                        elapsed = max(0.001, time.monotonic() - started_at)
+                        speed_bytes = acknowledged / elapsed
+                        if total_bytes > 0 and speed_bytes > 0:
+                            eta = self._format_eta(
+                                max(0, total_bytes - acknowledged) / speed_bytes
+                            )
+                        else:
+                            eta = "--"
+                        self.progressChanged.emit(
+                            percent, self._format_speed(speed_bytes), eta
+                        )
 
             try:
                 response = connection.getresponse()
