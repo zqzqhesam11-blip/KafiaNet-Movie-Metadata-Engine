@@ -429,21 +429,36 @@ public final class EFootballActivity extends Activity {
                 if (treeUri == null || !probePassed
                         || !"data".equalsIgnoreCase(rootDisplayName)
                         || !EXPECTED_PROVIDER_AUTHORITY.equals(treeUri.getAuthority())) {
-                    writeResponse(client, 400, new JSONObject().put("error", "eFootball data folder is not selected or writable"));
+                    writeResponse(client, 400, new JSONObject().put("error", "storage_not_ready"));
                     return;
                 }
-                activeJob = body.optString("jobId", "");
-                expectedFiles = body.optInt("fileCount", 0);
-                copiedFiles = 0;
-                skippedFiles = 0;
-                copiedBytes = 0L;
-                syncEnabled = body.optBoolean("syncEnabled", false);
-                jobError = "";
-                if (activeJob.isEmpty() || expectedFiles < 1) {
-                    writeResponse(client, 400, new JSONObject().put("error", "invalid job metadata"));
+                String requestedJob = body.optString("jobId", "");
+                int fileCount = body.optInt("fileCount", 0);
+                long bytes = body.optLong("totalBytes", 0L);
+                if (requestedJob.isEmpty() || fileCount < 1 || bytes < 0) {
+                    writeResponse(client, 400, new JSONObject().put("error", "invalid_job"));
                     return;
+                }
+                if (!activeJob.isEmpty() && !activeJob.equals(requestedJob)) {
+                    writeResponse(client, 409, new JSONObject().put("error", "another_job_active"));
+                    return;
+                }
+                if (!requestedJob.equals(activeJob)) {
+                    activeJob = requestedJob;
+                    expectedFiles = fileCount;
+                    copiedFiles = 0;
+                    skippedFiles = 0;
+                    copiedBytes = 0L;
+                    totalBytes = bytes;
+                    syncEnabled = body.optBoolean("syncEnabled", false);
+                    jobError = "";
+                    lastFinishedJobId = "";
+                    lastFinishResult = null;
+                    pendingUploads.clear();
+                    completedUploads.clear();
                 }
                 BridgeKeepAliveService.transferStarted(this, activeJob);
+                showTransferProgress(progressPercent);
                 writeResponse(client, 200, new JSONObject().put("accepted", true).put("state", "running"));
                 return;
             }
@@ -452,18 +467,19 @@ public final class EFootballActivity extends Activity {
                 JSONObject body = readJson(input, contentLength);
                 String jobId = body.optString("jobId", "");
                 if (!syncEnabled || !activeJob.equals(jobId) || activeJob.isEmpty()) {
-                    writeResponse(client, 400, new JSONObject().put("error", "no matching sync job"));
+                    writeResponse(client, 400, new JSONObject().put("error", "no_matching_job"));
                     return;
                 }
                 String relativePath = body.optString("relativePath", "");
                 long sourceSize = body.optLong("size", -1L);
                 long sourceModified = body.optLong("modifiedTimeMs", -1L);
                 boolean skip = isFileCurrentEnough(relativePath, sourceSize, sourceModified);
-                if (skip) {
+                if (skip && !completedUploads.containsKey(relativePath)) {
                     copiedFiles++;
                     skippedFiles++;
                     copiedBytes += Math.max(0L, sourceSize);
-                    showStatus("Sync: تم تخطي ملف موجود وحديث — " + relativePath);
+                    completedUploads.put(relativePath, sourceSize);
+                    updateTransferProgress();
                 }
                 writeResponse(client, 200, new JSONObject()
                         .put("accepted", true)
@@ -471,16 +487,65 @@ public final class EFootballActivity extends Activity {
                 return;
             }
 
-            if ("POST".equals(method) && "/file".equals(path)) {
+            if ("POST".equals(method) && "/file/begin".equals(path)) {
+                JSONObject body = readJson(input, contentLength);
+                String jobId = body.optString("jobId", "");
+                String relativePath = body.optString("relativePath", "");
+                long fileSize = body.optLong("size", -1L);
+                if (!activeJob.equals(jobId) || activeJob.isEmpty() || fileSize < 0) {
+                    writeResponse(client, 400, new JSONObject().put("error", "no_matching_job"));
+                    return;
+                }
+                JSONObject state = beginUpload(relativePath, fileSize);
+                writeResponse(client, 200, state);
+                return;
+            }
+
+            if ("POST".equals(method) && "/file/state".equals(path)) {
+                JSONObject body = readJson(input, contentLength);
+                String jobId = body.optString("jobId", "");
+                String relativePath = body.optString("relativePath", "");
+                if (!activeJob.equals(jobId) || activeJob.isEmpty()) {
+                    if (!jobId.isEmpty() && jobId.equals(lastFinishedJobId) && lastFinishResult != null) {
+                        writeResponse(client, 200, new JSONObject()
+                                .put("complete", true)
+                                .put("finished", true));
+                    } else {
+                        writeResponse(client, 400, new JSONObject().put("error", "no_matching_job"));
+                    }
+                    return;
+                }
+                writeResponse(client, 200, getUploadState(relativePath));
+                return;
+            }
+
+            if ("POST".equals(method) && "/file/chunk".equals(path)) {
                 String jobId = headers.getOrDefault("x-kafia-job", "");
                 String encodedPath = headers.getOrDefault("x-kafia-relative", "");
                 String relativePath = URLDecoder.decode(encodedPath, "UTF-8");
-                if (!activeJob.equals(jobId) || activeJob.isEmpty()) {
-                    writeResponse(client, 400, new JSONObject().put("error", "no matching active job"));
+                long offset = parseLong(headers.get("x-kafia-offset"), -1L);
+                if (!activeJob.equals(jobId) || activeJob.isEmpty() || offset < 0
+                        || contentLength > 8L * 1024L * 1024L) {
+                    writeResponse(client, 400, new JSONObject().put("error", "invalid_chunk_request"));
                     return;
                 }
-                JSONObject result = receiveFile(input, relativePath, contentLength);
-                writeResponse(client, result.optBoolean("accepted", false) ? 200 : 400, result);
+                byte[] chunk = readExactly(input, (int) contentLength);
+                writeResponse(client, 200, appendUploadChunk(relativePath, offset, chunk));
+                return;
+            }
+
+            if ("POST".equals(method) && "/file/commit".equals(path)) {
+                JSONObject body = readJson(input, contentLength);
+                String jobId = body.optString("jobId", "");
+                String relativePath = body.optString("relativePath", "");
+                if (!activeJob.equals(jobId) || activeJob.isEmpty()) {
+                    JSONObject done = completedUploads.containsKey(relativePath)
+                            ? new JSONObject().put("accepted", true).put("complete", true)
+                            : new JSONObject().put("accepted", false).put("error", "no_matching_job");
+                    writeResponse(client, done.optBoolean("accepted") ? 200 : 400, done);
+                    return;
+                }
+                writeResponse(client, 200, commitUpload(relativePath));
                 return;
             }
 
@@ -488,14 +553,18 @@ public final class EFootballActivity extends Activity {
                 JSONObject body = readJson(input, contentLength);
                 String jobId = body.optString("jobId", "");
                 if (!activeJob.equals(jobId) || activeJob.isEmpty()) {
-                    writeResponse(client, 400, new JSONObject().put("error", "no matching active job"));
+                    if (jobId.equals(lastFinishedJobId) && lastFinishResult != null) {
+                        writeResponse(client, 200, new JSONObject(lastFinishResult.toString()));
+                    } else {
+                        writeResponse(client, 400, new JSONObject().put("error", "no_matching_job"));
+                    }
                     return;
                 }
-                boolean complete = jobError.isEmpty() && copiedFiles == expectedFiles;
+                boolean incomplete = !pendingUploads.isEmpty();
+                boolean complete = jobError.isEmpty() && !incomplete && copiedFiles == expectedFiles;
                 String finishError = jobError;
-                if (finishError.isEmpty() && copiedFiles != expectedFiles) {
-                    finishError = "File count mismatch: " + copiedFiles + "/" + expectedFiles;
-                }
+                if (finishError.isEmpty() && incomplete) finishError = "incomplete_files";
+                if (finishError.isEmpty() && copiedFiles != expectedFiles) finishError = "file_count_mismatch";
                 JSONObject result = new JSONObject()
                         .put("success", complete)
                         .put("copiedFiles", copiedFiles)
@@ -503,9 +572,21 @@ public final class EFootballActivity extends Activity {
                         .put("skippedFiles", skippedFiles)
                         .put("copiedBytes", copiedBytes)
                         .put("error", finishError);
-                activeJob = "";
+                if (complete) {
+                    lastFinishedJobId = jobId;
+                    lastFinishResult = new JSONObject(result.toString());
+                    activeJob = "";
+                    totalBytes = 0L;
+                    updateTransferProgress(100);
+                }
                 writeResponse(client, 200, result);
-                BridgeKeepAliveService.transferFinished(this, jobId);
+                if (complete) {
+                    BridgeKeepAliveService.transferFinished(this, jobId);
+                    runOnUiThread(() -> {
+                        showTransferProgress(100);
+                        if (chooseButton != null) chooseButton.setVisibility(View.GONE);
+                    });
+                }
                 return;
             }
 
@@ -555,103 +636,149 @@ public final class EFootballActivity extends Activity {
         }
     }
 
-    private JSONObject receiveFile(InputStream input, String relativePath, long contentLength) throws Exception {
-        Uri temporary = null;
+    private static final class UploadSession {
+        final Uri temporary;
+        final long expectedSize;
+        volatile long received;
+
+        UploadSession(Uri temporary, long expectedSize) {
+            this.temporary = temporary;
+            this.expectedSize = expectedSize;
+            this.received = 0L;
+        }
+    }
+
+    private JSONObject beginUpload(String relativePath, long expectedSize) throws Exception {
+        String[] segments = validateRelativePath(relativePath);
+        Long completedSize = completedUploads.get(relativePath);
+        if (completedSize != null && completedSize == expectedSize) {
+            return new JSONObject().put("accepted", true).put("complete", true)
+                    .put("nextOffset", expectedSize);
+        }
+        UploadSession current = pendingUploads.get(relativePath);
+        if (current != null && current.expectedSize == expectedSize) {
+            return new JSONObject().put("accepted", true).put("complete", false)
+                    .put("nextOffset", current.received);
+        }
+        if (current != null) discardUpload(relativePath, current);
+
+        Uri parent = getRootDocumentUri();
+        for (int i = 0; i < segments.length - 1; i++) parent = ensureDirectory(parent, segments[i]);
+        Uri temporary = DocumentsContract.createDocument(
+                getContentResolver(), parent, "application/octet-stream",
+                ".kafianet-" + UUID.randomUUID().toString().replace("-", "") + ".part"
+        );
+        if (temporary == null) throw new IllegalStateException("could_not_create_temporary_file");
+        UploadSession created = new UploadSession(temporary, expectedSize);
+        pendingUploads.put(relativePath, created);
+        return new JSONObject().put("accepted", true).put("complete", false).put("nextOffset", 0L);
+    }
+
+    private JSONObject getUploadState(String relativePath) throws Exception {
+        Long completedSize = completedUploads.get(relativePath);
+        if (completedSize != null) {
+            return new JSONObject().put("accepted", true).put("complete", true)
+                    .put("nextOffset", completedSize);
+        }
+        UploadSession session = pendingUploads.get(relativePath);
+        if (session == null) {
+            return new JSONObject().put("accepted", true).put("complete", false)
+                    .put("missing", true).put("nextOffset", 0L);
+        }
+        return new JSONObject().put("accepted", true).put("complete", false)
+                .put("nextOffset", session.received);
+    }
+
+    private JSONObject appendUploadChunk(String relativePath, long offset, byte[] chunk) throws Exception {
+        UploadSession session = pendingUploads.get(relativePath);
+        if (session == null) {
+            return new JSONObject().put("accepted", false).put("error", "upload_not_started");
+        }
+        if (offset != session.received || offset + chunk.length > session.expectedSize) {
+            return new JSONObject().put("accepted", false).put("error", "offset_mismatch")
+                    .put("nextOffset", session.received);
+        }
+        try (OutputStream output = getContentResolver().openOutputStream(session.temporary, "wa")) {
+            if (output == null) throw new IllegalStateException("storage_append_unavailable");
+            output.write(chunk);
+            output.flush();
+        } catch (Throwable failure) {
+            // Keep the committed offset unchanged. The desktop will query state
+            // after reconnect and restart this file if the provider's stream failed.
+            throw failure;
+        }
+        session.received += chunk.length;
+        updateTransferProgress();
+        return new JSONObject().put("accepted", true).put("nextOffset", session.received);
+    }
+
+    private JSONObject commitUpload(String relativePath) throws Exception {
+        Long completedSize = completedUploads.get(relativePath);
+        if (completedSize != null) {
+            return new JSONObject().put("accepted", true).put("complete", true)
+                    .put("receivedBytes", completedSize);
+        }
+        UploadSession session = pendingUploads.get(relativePath);
+        if (session == null || session.received != session.expectedSize) {
+            return new JSONObject().put("accepted", false).put("error", "file_not_complete")
+                    .put("nextOffset", session == null ? 0L : session.received);
+        }
+
+        String[] segments = validateRelativePath(relativePath);
+        Uri parent = getRootDocumentUri();
+        for (int i = 0; i < segments.length - 1; i++) parent = ensureDirectory(parent, segments[i]);
+        String fileName = segments[segments.length - 1];
+        Uri existing = findChild(parent, fileName);
+        if (existing != null && isDirectory(existing)) {
+            throw new IllegalStateException("a_directory_uses_target_file_name");
+        }
+
         Uri backup = null;
         try {
-            if (contentLength < 0 || contentLength > (1L << 40)) {
-                throw new IllegalArgumentException("invalid file content length");
-            }
-            String[] segments = validateRelativePath(relativePath);
-            Uri parent = getRootDocumentUri();
-            for (int i = 0; i < segments.length - 1; i++) {
-                parent = ensureDirectory(parent, segments[i]);
-            }
-            String fileName = segments[segments.length - 1];
-            Uri existing = findChild(parent, fileName);
-            if (existing != null && isDirectory(existing)) {
-                throw new IllegalStateException("a directory already uses the target file name");
-            }
-
-            String suffix = UUID.randomUUID().toString().replace("-", "");
-            temporary = DocumentsContract.createDocument(
-                    getContentResolver(), parent, "application/octet-stream",
-                    ".kafianet-" + suffix + ".part"
-            );
-            if (temporary == null) throw new IllegalStateException("could not create temporary SAF document");
-
-            long remaining = contentLength;
-            long received = 0L;
-            byte[] buffer = new byte[1024 * 1024];
-            try (OutputStream output = getContentResolver().openOutputStream(temporary, "w")) {
-                if (output == null) throw new IllegalStateException("SAF provider returned no output stream");
-                while (remaining > 0) {
-                    int requested = (int) Math.min((long) buffer.length, remaining);
-                    int count = input.read(buffer, 0, requested);
-                    if (count < 0) throw new EOFException("network stream ended before the file was received");
-                    if (count == 0) continue;
-                    output.write(buffer, 0, count);
-                    received += count;
-                    remaining -= count;
-                }
-                output.flush();
-            }
-
             if (existing != null) {
                 backup = DocumentsContract.renameDocument(
-                        getContentResolver(), existing, ".kafianet-backup-" + suffix
+                        getContentResolver(), existing,
+                        ".kafianet-backup-" + UUID.randomUUID().toString().replace("-", "")
                 );
-                if (backup == null) {
-                    throw new IllegalStateException("provider cannot safely stage the existing file for replacement");
-                }
+                if (backup == null) throw new IllegalStateException("cannot_stage_existing_file");
             }
-
-            Uri completed = DocumentsContract.renameDocument(
-                    getContentResolver(), temporary, fileName
-            );
-            if (completed == null) {
-                if (backup != null) {
-                    Uri restored = DocumentsContract.renameDocument(
-                            getContentResolver(), backup, fileName
-                    );
-                    backup = null;
-                }
-                throw new IllegalStateException("provider could not commit the completed temporary file");
-            }
-            temporary = null;
-
+            Uri committed = DocumentsContract.renameDocument(getContentResolver(), session.temporary, fileName);
+            if (committed == null) throw new IllegalStateException("cannot_commit_completed_file");
             if (backup != null) {
                 DocumentsContract.deleteDocument(getContentResolver(), backup);
                 backup = null;
             }
-
+            pendingUploads.remove(relativePath, session);
+            completedUploads.put(relativePath, session.expectedSize);
             copiedFiles++;
-            copiedBytes += received;
-            showStatus("النسخ جارٍ عبر SAF: " + copiedFiles + " / " + expectedFiles
-                    + " ملف — " + relativePath);
-            return new JSONObject()
-                    .put("accepted", true)
-                    .put("relativePath", relativePath)
-                    .put("receivedBytes", received);
+            copiedBytes += session.expectedSize;
+            updateTransferProgress();
+            return new JSONObject().put("accepted", true).put("complete", true)
+                    .put("receivedBytes", session.expectedSize);
         } catch (Throwable failure) {
-            jobError = failure.toString();
-            if (temporary != null) {
-                try { DocumentsContract.deleteDocument(getContentResolver(), temporary); }
+            if (backup != null) {
+                try { DocumentsContract.renameDocument(getContentResolver(), backup, fileName); }
                 catch (Throwable ignored) { }
             }
-            if (backup != null) {
-                try {
-                    String originalName = relativePath.substring(relativePath.lastIndexOf('/') + 1);
-                    DocumentsContract.renameDocument(getContentResolver(), backup, originalName);
-                } catch (Throwable ignored) {
-                }
-            }
-            android.util.Log.e("KafiaNetEFootballSaf", "SAF file write failed: " + relativePath, failure);
-            return new JSONObject()
-                    .put("accepted", false)
-                    .put("relativePath", relativePath)
-                    .put("error", failure.toString());
+            throw failure;
         }
+    }
+
+    private void discardUpload(String relativePath, UploadSession session) {
+        pendingUploads.remove(relativePath, session);
+        try { DocumentsContract.deleteDocument(getContentResolver(), session.temporary); }
+        catch (Throwable ignored) { }
+    }
+
+    private void updateTransferProgress() {
+        long current = copiedBytes;
+        for (UploadSession session : pendingUploads.values()) current += Math.max(0L, session.received);
+        long total = Math.max(0L, totalBytes);
+        int percent = total <= 0L ? 0 : (int) Math.min(99L, current * 100L / total);
+        if (copiedFiles >= expectedFiles && pendingUploads.isEmpty() && expectedFiles > 0) percent = 99;
+        progressPercent = percent;
+        showTransferProgress(percent);
+        BridgeKeepAliveService.updateTransferProgress(this, activeJob, percent);
     }
 
     private String[] validateRelativePath(String relativePath) {
@@ -773,11 +900,8 @@ public final class EFootballActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        String unfinishedJob = activeJob;
-        activeJob = "";
-        if (!unfinishedJob.isEmpty()) {
-            BridgeKeepAliveService.transferFinished(this, unfinishedJob);
-        }
+        // Do not report an active transfer as finished when the Activity is
+        // being recreated. The foreground transfer service owns its lifecycle.
         BridgeKeepAliveService.stopSession(this);
         try { if (serverSocket != null) serverSocket.close(); } catch (Throwable ignored) { }
         workers.shutdownNow();
