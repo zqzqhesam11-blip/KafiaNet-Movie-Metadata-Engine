@@ -4631,7 +4631,7 @@ class AppController(QObject):
             self._engine_finished_for_device(s, success, message)
         )
 
-        if operation.get("kind") == "copy" and not is_usb_target and operation.get("transfer_backend") != "pubg_flash":
+        if operation.get("kind") == "copy" and not is_usb_target and operation.get("transfer_backend") not in ("pubg_flash", "efootball_saf"):
             monitor_engine = ADBEngine()
             operation["monitor_engine"] = monitor_engine
             monitor_engine.start_transfer_monitor(
@@ -4671,7 +4671,7 @@ class AppController(QObject):
                 else "جاري نسخ الملفات من الهاتف" if is_pull
                 else "جاري النسخ إلى الفلاشة" if is_usb_target
                 else "جاري نسخ الفيلم أو الحلقة إلى كافية نت" if is_break_copy
-                else "جاري النسخ المباشر إلى الهاتف" if is_efootball_saf
+                else "بانتظار اختيار مساحة eFootball" if is_efootball_saf
                 else "جاري النسخ المباشر عبر ADB"
             ),
             operation_text=(
@@ -4689,7 +4689,7 @@ class AppController(QObject):
                 if is_usb_target
                 else "نسخ فيلم أو حلقة إلى /sdcard/كافية نت/" + str(operation.get("game") or "")
                 if is_break_copy
-                else "نسخ ملفات اللعبة إلى الهاتف"
+                else "اختر مجلد data لبدء النقل"
                 if is_efootball_saf
                 else "محاولة النسخ مباشرة إلى مجلد اللعبة"
             ),
@@ -5664,6 +5664,65 @@ class AppController(QObject):
         # transport failures must never offer the independent-root fallback.
         return "kafianet_shizuku_destination_write_denied:" in str(raw_message or "").lower()
 
+    def _launch_efootball_after_transfer(self, serial):
+        """Open the installed Ziru_27 game only after SAF transfer and helper removal succeed."""
+        package_id = ADB_PACKAGE_IDS["eFootball"]
+        engine = ADBEngine()
+
+        def output_text(result):
+            return "\n".join(
+                str(getattr(result, key, "") or "").strip()
+                for key in ("stdout", "stderr")
+                if str(getattr(result, key, "") or "").strip()
+            ).strip()
+
+        try:
+            package_result = engine._run(
+                ["-s", str(serial), "shell", "pm", "path", package_id],
+                timeout=20,
+            )
+            package_output = output_text(package_result)
+            if package_result.returncode != 0 or "package:" not in package_output:
+                raise RuntimeError("لعبة eFootball غير مثبتة على الهاتف.")
+
+            resolve_result = engine._run(
+                [
+                    "-s", str(serial), "shell", "cmd", "package",
+                    "resolve-activity", "--brief",
+                    "-a", "android.intent.action.MAIN",
+                    "-c", "android.intent.category.LAUNCHER",
+                    "-p", package_id,
+                ],
+                timeout=20,
+            )
+            component = ""
+            for line in output_text(resolve_result).splitlines():
+                candidate = line.strip()
+                if candidate.startswith(package_id + "/") and "/" in candidate:
+                    component = candidate
+                    break
+            if resolve_result.returncode != 0 or not component:
+                raise RuntimeError("لم يجد Android شاشة تشغيل eFootball.")
+
+            launch_result = engine._run(
+                [
+                    "-s", str(serial), "shell", "am", "start", "-W",
+                    "-a", "android.intent.action.MAIN",
+                    "-c", "android.intent.category.LAUNCHER",
+                    "-n", component,
+                ],
+                timeout=45,
+            )
+            launch_output = output_text(launch_result)
+            status_ok = bool(re.search(r"(?im)^\\s*Status:\\s*ok\\s*$", launch_output))
+            if launch_result.returncode != 0 or not status_ok:
+                raise RuntimeError(launch_output or "لم يؤكد Android فتح اللعبة.")
+            self.messageChanged.emit("اكتمل النقل وتم فتح eFootball.")
+        except Exception as exc:
+            self.messageChanged.emit(
+                "اكتمل نقل الملفات، لكن تعذر فتح eFootball تلقائيًا: " + str(exc)
+            )
+
     def _finished_for_device(self, serial, success, message):
         print("FINISHED:", serial, success, message)
         operation = self._active_operations.get(serial)
@@ -5807,6 +5866,20 @@ class AppController(QObject):
         self.messageChanged.emit(message)
         if operation.get("engine") is not None:
             operation["engine"] = None
+        if (
+            success
+            and operation.get("kind") == "copy"
+            and operation.get("game") == "eFootball"
+            and operation.get("transfer_backend") == "efootball_saf"
+            and not operation.get("cancelled", False)
+            and not operation.get("launch_after_transfer_started", False)
+        ):
+            operation["launch_after_transfer_started"] = True
+            QTimer.singleShot(
+                700,
+                lambda selected_serial=str(serial):
+                self._launch_efootball_after_transfer(selected_serial),
+            )
 
     @Slot(result="QVariantMap")
     def getIPhoneTransferState(self):
