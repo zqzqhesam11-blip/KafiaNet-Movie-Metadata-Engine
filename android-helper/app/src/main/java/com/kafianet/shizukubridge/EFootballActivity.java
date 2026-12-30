@@ -253,7 +253,7 @@ public final class EFootballActivity extends Activity {
         jobError = prefs.getString("job_error", "");
         currentFileBytes = 0L;
         currentFileName = "";
-        connectionPaused = false;
+        connectionPaused = !activeJob.isEmpty();
         if (!activeJob.isEmpty()) {
             BridgeKeepAliveService.transferStarted(this, activeJob);
             showTransferUi();
