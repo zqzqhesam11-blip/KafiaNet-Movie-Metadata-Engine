@@ -95,8 +95,26 @@ try {
     # Match the exact executable build; stale folders must never create an ambiguous target.
     $baseExeHash = ([string]$manifest.base_exe_sha256).ToLowerInvariant()
     $targetExeHash = ([string]$manifest.target_exe_sha256).ToLowerInvariant()
-    if ($baseExeHash -notmatch '^[a-f0-9]{64}
+    if ($baseExeHash -notmatch '^[a-f0-9]{64}$' -or $targetExeHash -notmatch '^[a-f0-9]{64}$') {
+        throw 'Update manifest contains an invalid base or target executable SHA256.'
+    }
 
+    # A package may explicitly pin a small set of compatible preceding app-only builds.
+    # Every accepted hash is validated; no wildcard or version-range matching is allowed.
+    $acceptedBaseExeHashes = [System.Collections.Generic.List[string]]::new()
+    $acceptedBaseExeHashes.Add($baseExeHash)
+    $compatibleBaseProperty = $manifest.PSObject.Properties['compatible_base_exe_sha256']
+    if ($compatibleBaseProperty) {
+        foreach ($compatibleHashValue in @($compatibleBaseProperty.Value)) {
+            $compatibleHash = ([string]$compatibleHashValue).ToLowerInvariant()
+            if ($compatibleHash -notmatch '^[a-f0-9]{64}$' -or
+                $compatibleHash -eq $targetExeHash -or
+                $acceptedBaseExeHashes.Contains($compatibleHash)) {
+                throw "Update manifest contains an invalid or duplicate compatible base executable SHA256: $compatibleHash"
+            }
+            $acceptedBaseExeHashes.Add($compatibleHash)
+        }
+    }
     $candidateRoots = [System.Collections.Generic.List[string]]::new()
     $registeredRoots = [System.Collections.Generic.List[string]]::new()
     $uninstallRoots = @(
