@@ -478,27 +478,39 @@ class EFootballSAFEngine(QObject):
         for _attempt in range(3):
             self._check_cancelled()
             try:
+                state = self._run_adb(device, "get-state", timeout=15)
+                state_text = self._result_text(state).strip().casefold()
+                if state.returncode != 0 or state_text != "device":
+                    device = self._wait_for_device_reconnect(device)
+                    continue
+
                 self._run_adb(
                     device, "shell", "am", "force-stop", HELPER_PACKAGE, timeout=15
                 )
                 result = self._run_adb(
                     device, "uninstall", HELPER_PACKAGE, timeout=120
                 )
-                text = self._result_text(result).casefold()
-                if result.returncode != 0 and "success" not in text:
-                    check = self._run_adb(
-                        device, "shell", "pm", "path", HELPER_PACKAGE, timeout=15
-                    )
-                    if check.returncode != 0 or "package:" not in self._result_text(check):
-                        return
-                    last_error = self._result_text(result) or "adb uninstall failed"
-                else:
-                    check = self._run_adb(
-                        device, "shell", "pm", "path", HELPER_PACKAGE, timeout=15
-                    )
-                    if check.returncode != 0 or "package:" not in self._result_text(check):
-                        return
+                result_text = self._result_text(result).casefold()
+                check = self._run_adb(
+                    device, "shell", "pm", "path", HELPER_PACKAGE, timeout=15
+                )
+                check_text = self._result_text(check).casefold()
+                if check.returncode == 0 and "package:" not in check_text:
+                    return
+                if any(marker in check_text for marker in (
+                    "device offline", "device not found", "no devices/emulators found",
+                    "cannot connect", "connection refused",
+                )):
+                    device = self._wait_for_device_reconnect(device)
+                    continue
+                if result.returncode == 0 and "success" in result_text:
                     last_error = "Android still reports the helper package as installed."
+                else:
+                    last_error = (
+                        self._result_text(result)
+                        or self._result_text(check)
+                        or "adb uninstall failed"
+                    )
             except (OSError, subprocess.SubprocessError, TransferConnectionLost) as exc:
                 last_error = str(exc)
                 device = self._wait_for_device_reconnect(device)
@@ -506,7 +518,6 @@ class EFootballSAFEngine(QObject):
             "اكتمل نقل eFootball لكن تعذرت إزالة تطبيق المساعد من الهاتف: "
             + (last_error or "uninstall failed")
         )
-
     def _run_transfer(self, device, source_value, destination, sync_enabled=False):
         job_started = False
         job_id = ""
