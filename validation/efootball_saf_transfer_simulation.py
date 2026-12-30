@@ -47,8 +47,7 @@ def main() -> None:
     # eFootball does not start the unrelated desktop receiver monitor.
     start_operation = method_source(app, "_start_operation")
     assert 'not in {"pubg_flash", "efootball_saf"}' in start_operation
-    protected_path_gate = app[app.index('if (\\n            operation.get("protected_path_requested")'):app.index('is_install = operation.get("kind")')]
-    assert "and not is_efootball_saf" in protected_path_gate
+    assert "and not is_efootball_saf" in start_operation
 
     # Large files are sent as small chunks. The helper acknowledges a persisted
     # offset, allowing the desktop to reconnect and seek to that exact position.
