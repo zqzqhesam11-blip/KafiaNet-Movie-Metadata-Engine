@@ -154,6 +154,7 @@ def main():
     assert efootball_picker < efootball_progress < efootball_start < efootball_receive
     assert "showTransferUi();" in efootball_activity
     assert "restoreTransferState();" in efootball_activity
+    assert "connectionPaused = !activeJob.isEmpty();" in efootball_activity
     assert "persistTransferState();" in efootball_activity
     assert "RetryableTransferConnectionException" in efootball_activity
     assert "connectionPaused = true;" in efootball_activity
