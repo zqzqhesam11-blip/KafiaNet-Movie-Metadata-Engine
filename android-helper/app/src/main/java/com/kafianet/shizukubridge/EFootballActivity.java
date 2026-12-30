@@ -278,7 +278,9 @@ public final class EFootballActivity extends Activity {
         currentFileBytes = 0L;
         currentFileName = "";
         connectionPaused = false;
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        runOnUiThread(() ->
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        );
     }
 
     private void chooseTree() {
