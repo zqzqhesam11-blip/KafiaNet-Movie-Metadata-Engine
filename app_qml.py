@@ -4691,6 +4691,7 @@ class AppController(QObject):
             operation.get("protected_path_requested")
             and not self._is_gta_iv_install(operation)
             and not self._is_fifa_fc27_install(operation)
+            and not is_efootball_saf
         ):
             operation["phase"] = "final"
             self._finished_for_device(
