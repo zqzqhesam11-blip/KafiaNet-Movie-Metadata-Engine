@@ -174,6 +174,88 @@ def main():
     assert "compatible_base_exe_sha256" in create_update
     assert "compatible_base_exe_sha256" in apply_update
     assert "$acceptedBaseExeHashes.Contains($currentExeHash)" in apply_update
+    assert "if ($baseExeHash -notmatch '^[a-f0-9]{64}
+    assert "$expectedInstalledExeHash = 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+    assert "$expectedInstalledRuntimeHash = 'd54a2e056d774df34e073774f76d9804d0e2f11e2bf40a2eda28265430316eba'" in app_only_workflow
+    assert "$expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'" in app_only_workflow
+    assert "$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+    assert "$installedPriorDownloadRoot = Join-Path $workRoot 'download-installed-prior'" in app_only_workflow
+    assert "versionCode='27'.*versionName='1.9.3'" in app_only_workflow
+    assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
+    assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
+
+    print("PASS: FLASH selection does not start transfer; PUBG Copy starts it.")
+    print("PASS: selected FLASH turns green.")
+    print("PASS: FLASH HTTP polling and workflow-tagged Shizuku handoff are connected.")
+    print("PASS: the idle foreground notification and wake locks are released.")
+    print("PASS: OTG source/disconnect errors do not trigger Shizuku fallback.")
+    print("PASS: direct ADB and Shizuku transfers can display progress on the phone.")
+    print("PASS: app-only and full-installer sources expect helper v1.9.3.")
+    print("PASS: app-only update reconstructs the exact installed c1eba9 FLASH base.")
+    print("PASS: eFootball opens storage selection before phone progress starts.")
+    print("PASS: eFootball progress counts bytes acknowledged by the phone, not buffered PC writes.")
+    print("PASS: eFootball waits for ADB reconnect and resumes the interrupted file.")
+    print("PASS: eFootball keeps the display bright, removes the helper, then launches the game.")
+
+
+if __name__ == "__main__":
+    main()
+ -or $targetExeHash -notmatch '^[a-f0-9]{64}
+    assert "$expectedInstalledExeHash = 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+    assert "$expectedInstalledRuntimeHash = 'd54a2e056d774df34e073774f76d9804d0e2f11e2bf40a2eda28265430316eba'" in app_only_workflow
+    assert "$expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'" in app_only_workflow
+    assert "$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+    assert "$installedPriorDownloadRoot = Join-Path $workRoot 'download-installed-prior'" in app_only_workflow
+    assert "versionCode='27'.*versionName='1.9.3'" in app_only_workflow
+    assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
+    assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
+
+    print("PASS: FLASH selection does not start transfer; PUBG Copy starts it.")
+    print("PASS: selected FLASH turns green.")
+    print("PASS: FLASH HTTP polling and workflow-tagged Shizuku handoff are connected.")
+    print("PASS: the idle foreground notification and wake locks are released.")
+    print("PASS: OTG source/disconnect errors do not trigger Shizuku fallback.")
+    print("PASS: direct ADB and Shizuku transfers can display progress on the phone.")
+    print("PASS: app-only and full-installer sources expect helper v1.9.3.")
+    print("PASS: app-only update reconstructs the exact installed c1eba9 FLASH base.")
+    print("PASS: eFootball opens storage selection before phone progress starts.")
+    print("PASS: eFootball progress counts bytes acknowledged by the phone, not buffered PC writes.")
+    print("PASS: eFootball waits for ADB reconnect and resumes the interrupted file.")
+    print("PASS: eFootball keeps the display bright, removes the helper, then launches the game.")
+
+
+if __name__ == "__main__":
+    main()
+)" in apply_update
+    assert "$compatibleHash -notmatch '^[a-f0-9]{64}
+    assert "$expectedInstalledExeHash = 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+    assert "$expectedInstalledRuntimeHash = 'd54a2e056d774df34e073774f76d9804d0e2f11e2bf40a2eda28265430316eba'" in app_only_workflow
+    assert "$expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'" in app_only_workflow
+    assert "$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
+    assert "$installedPriorDownloadRoot = Join-Path $workRoot 'download-installed-prior'" in app_only_workflow
+    assert "versionCode='27'.*versionName='1.9.3'" in app_only_workflow
+    assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
+    assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
+
+    print("PASS: FLASH selection does not start transfer; PUBG Copy starts it.")
+    print("PASS: selected FLASH turns green.")
+    print("PASS: FLASH HTTP polling and workflow-tagged Shizuku handoff are connected.")
+    print("PASS: the idle foreground notification and wake locks are released.")
+    print("PASS: OTG source/disconnect errors do not trigger Shizuku fallback.")
+    print("PASS: direct ADB and Shizuku transfers can display progress on the phone.")
+    print("PASS: app-only and full-installer sources expect helper v1.9.3.")
+    print("PASS: app-only update reconstructs the exact installed c1eba9 FLASH base.")
+    print("PASS: eFootball opens storage selection before phone progress starts.")
+    print("PASS: eFootball progress counts bytes acknowledged by the phone, not buffered PC writes.")
+    print("PASS: eFootball waits for ADB reconnect and resumes the interrupted file.")
+    print("PASS: eFootball keeps the display bright, removes the helper, then launches the game.")
+
+
+if __name__ == "__main__":
+    main()
+" in create_update
+    assert "if (state.returncode != 0 or state_text != \"device\")" in remove_helper
+    assert "if check.returncode == 0 and \"package:\" not in check_text:" in remove_helper
     assert "$expectedInstalledExeHash = 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
     assert "$expectedInstalledRuntimeHash = 'd54a2e056d774df34e073774f76d9804d0e2f11e2bf40a2eda28265430316eba'" in app_only_workflow
     assert "$expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'" in app_only_workflow
