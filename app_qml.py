@@ -4290,6 +4290,11 @@ class AppController(QObject):
                 "retryable": bool(operation.get("retryable", False)),
             }
             for operation in list(self._active_operations.values()) + list(self._wifi_receiver_operations.values())
+            if not (
+                operation.get("defer_progress_until_storage_ready")
+                and not operation.get("progress_ui_started")
+                and not operation.get("completed", False)
+            )
         ]
 
     def _update_operation(
@@ -4339,8 +4344,16 @@ class AppController(QObject):
         self._set_operation_state("ACTIVE" if active else "IDLE")
 
     def _operation_status_changed(self, serial, message):
-        self._update_operation(serial, status=message, operation_text=message)
         operation = self._active_operations.get(serial, {})
+        if operation.get("transfer_backend") == "efootball_saf":
+            if not operation.get("progress_ui_started"):
+                operation["status"] = "بانتظار اختيار التخزين"
+                return
+            display = "بانتظار الهاتف..." if "انتظار" in str(message or "") else "جاري النقل"
+            self._update_operation(serial, status=display, operation_text=display)
+            return
+
+        self._update_operation(serial, status=message, operation_text=message)
         monitor_engine = operation.get("monitor_engine")
         if monitor_engine is not None:
             monitor_engine.update_transfer_monitor(
@@ -4348,6 +4361,33 @@ class AppController(QObject):
                 str(operation.get("eta") or "--"), str(message or ""), str(message or ""),
             )
         self.messageChanged.emit(message)
+
+    def _activate_efootball_transfer_ui(self, serial):
+        operation = self._active_operations.get(serial)
+        if operation is None or operation.get("completed"):
+            return
+        if operation.get("transfer_backend") != "efootball_saf":
+            return
+        if operation.get("progress_ui_started"):
+            return
+        operation["progress_ui_started"] = True
+        operation["phase"] = "efootball_saf"
+        operation["status"] = "جاري النقل"
+        operation["operation"] = "جاري نقل eFootball"
+        operation["percent"] = 0
+        operation["speed"] = "0 B/s"
+        operation["eta"] = "--"
+        operation["error"] = ""
+        self._emit_operation_state()
+        self._update_operation(
+            serial,
+            percent=0,
+            status="جاري النقل",
+            operation_text="جاري نقل eFootball",
+            speed="0 B/s",
+            eta="--",
+            error="",
+        )
 
 
 
@@ -4590,6 +4630,10 @@ class AppController(QObject):
                 serial in self._protected_path_devices,
             )
         is_efootball_saf = operation.get("transfer_backend") == "efootball_saf"
+        if is_efootball_saf:
+            operation["defer_progress_until_storage_ready"] = True
+            operation["progress_ui_started"] = False
+            operation["phase"] = "efootball_saf_picker"
         engine = (
             TransferEngine()
             if is_usb_target
@@ -4630,8 +4674,12 @@ class AppController(QObject):
             lambda success, message, s=serial:
             self._engine_finished_for_device(s, success, message)
         )
+        if is_efootball_saf:
+            engine.storageReady.connect(
+                lambda s=serial: self._activate_efootball_transfer_ui(s)
+            )
 
-        if operation.get("kind") == "copy" and not is_usb_target and operation.get("transfer_backend") != "pubg_flash":
+        if operation.get("kind") == "copy" and not is_usb_target and operation.get("transfer_backend") not in {"pubg_flash", "efootball_saf"}:
             monitor_engine = ADBEngine()
             operation["monitor_engine"] = monitor_engine
             monitor_engine.start_transfer_monitor(
@@ -4658,10 +4706,11 @@ class AppController(QObject):
         is_uninstall = operation.get("kind") == "uninstall"
         is_pull = operation.get("kind") == "pull"
         is_break_copy = operation.get("kind") == "break_copy"
-        self._emit_operation_state()
-        self._update_operation(
-            serial,
-            status=(
+        if not is_efootball_saf:
+            self._emit_operation_state()
+            self._update_operation(
+                serial,
+                status=(
                 "جاري تثبيت الألعاب المختارة عشوائيًا"
                 if is_batch_install and operation.get("install_amount") is not None
                 else "جاري تثبيت كل الألعاب والتطبيقات"
@@ -4694,8 +4743,8 @@ class AppController(QObject):
                 else "محاولة النسخ مباشرة إلى مجلد اللعبة"
             ),
             speed="--" if is_install or is_uninstall or is_pull else "0 B/s",
-            eta="--"
-        )
+                eta="--"
+            )
 
 
         if operation.get("transfer_backend") == "pubg_flash":
@@ -5082,8 +5131,11 @@ class AppController(QObject):
             self._finished_for_device(serial, success, message)
             return
 
-        if phase == "efootball_saf":
+        if phase in ("efootball_saf", "efootball_saf_picker"):
             operation["phase"] = "final"
+            if not operation.get("progress_ui_started") and success:
+                success = False
+                message = "لم يبدأ النقل لأن اختيار التخزين لم يكتمل."
             self._finished_for_device(serial, success, message)
             return
 
