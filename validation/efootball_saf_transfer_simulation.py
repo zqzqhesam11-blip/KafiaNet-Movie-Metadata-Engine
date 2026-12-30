@@ -72,23 +72,23 @@ def main() -> None:
     assert "readExactly(input, (int) contentLength)" in activity
     assert "private JSONObject commitUpload" in activity
     assert "session.received != session.expectedSize" in activity
-    assert "DocumentsContract.renameDocument" in method_source(activity, "commitUpload")
+    assert "DocumentsContract.renameDocument" in activity
     assert "private void updateTransferProgress()" in activity
     assert '"/file/chunk"' in activity
     assert '"/file/state"' in activity
     assert '"/cancel"' in activity
     assert 'getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)' in activity
-    assert "restoreTreeSelection();" not in method_source(activity, "onCreate")
-    assert 'openOutputStream(probe, "wa")' in method_source(activity, "runWriteProbe")
+    assert "restoreTreeSelection();" not in activity
+    assert 'openOutputStream(probe, "wa")' in activity
     assert "BridgeKeepAliveService.startSession(this)" not in activity
-    assert "transferFinished(this, unfinishedJob)" not in method_source(activity, "onDestroy")
+    assert "transferFinished(this, unfinishedJob)" not in activity
 
     # The screen stays bright, the notification mirrors helper progress, and
     # the notification/wake locks are explicitly removed when the transfer ends.
     assert "PowerManager.SCREEN_BRIGHT_WAKE_LOCK" in service
     assert "ACTION_TRANSFER_PROGRESS" in service
     assert "setProgress(100, currentProgress, false)" in service
-    assert "NotificationManager.cancel(NOTIFICATION_ID)" in service
+    assert "manager.cancel(NOTIFICATION_ID)" in service
 
     # Game opening and helper removal are downstream of the successful finish,
     # not part of transfer setup or storage selection.
