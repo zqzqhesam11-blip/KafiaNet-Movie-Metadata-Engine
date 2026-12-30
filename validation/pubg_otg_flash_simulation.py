@@ -141,7 +141,8 @@ def main():
     assert "self._wait_for_device_reconnect" in resume
     assert "get-state" in reconnect
     assert '"uninstall"' in remove_helper
-    assert "pm", "" not in remove_helper
+    assert '"uninstall"' in remove_helper
+    assert 'pm", "path"' in remove_helper
     assert "_remove_helper_after_transfer(device)" in efootball_run
 
     efootball_start = efootball_activity.index('if ("POST".equals(method) && "/start".equals(path))')
