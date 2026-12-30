@@ -227,7 +227,7 @@ public final class BridgeKeepAliveService extends Service {
 
             if (screenWakeLock == null || !screenWakeLock.isHeld()) {
                 screenWakeLock = power.newWakeLock(
-                        PowerManager.SCREEN_DIM_WAKE_LOCK,
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
                         "KafiaNetAssistant:BridgeTransferScreen"
                 );
                 screenWakeLock.setReferenceCounted(false);
@@ -270,6 +270,9 @@ public final class BridgeKeepAliveService extends Service {
             stopForeground(true);
             foregroundStarted = false;
         }
+        NotificationManager manager =
+                (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) manager.cancel(NOTIFICATION_ID);
         stopSelf();
     }
 
@@ -277,6 +280,9 @@ public final class BridgeKeepAliveService extends Service {
     public void onDestroy() {
         releaseTransferWakeLocks();
         activeTransfers.clear();
+        NotificationManager manager =
+                (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) manager.cancel(NOTIFICATION_ID);
         if (instance == this) instance = null;
         super.onDestroy();
     }
