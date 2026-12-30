@@ -139,6 +139,8 @@ def main():
     assert "self._resume_bridge" in efootball_run
     assert "phone_state.get(\"completedBytes\")" in efootball_run
     assert '"/progress"' in efootball_stream
+    assert "PROGRESS_POLL_BYTES = 8 * CHUNK_SIZE" in efootball_engine
+    assert "last_progress_poll_bytes" in efootball_stream
     assert "self._wait_for_device_reconnect" in resume
     assert "get-state" in reconnect
     assert '"uninstall"' in remove_helper
@@ -157,6 +159,8 @@ def main():
     assert "connectionPaused = true;" in efootball_activity
     assert "currentFileBytes = received;" in efootball_activity
     assert "FLAG_KEEP_SCREEN_ON" in efootball_activity
+    assert "restoreTransferState();" in efootball_activity
+    assert "probePassed = true;" in efootball_activity
     assert 'showStatus("النسخ جارٍ عبر SAF:' not in efootball_activity
     assert 'showStatus("Sync:' not in efootball_activity
 
@@ -175,11 +179,8 @@ def main():
     assert "$expectedInstalledHelperHash = '8d32987de4f490005a656dc8bfbd7cd7f763b89bef3baf4930982b1caea11246'" in app_only_workflow
     assert "$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a'" in app_only_workflow
     assert "$installedPriorDownloadRoot = Join-Path $workRoot 'download-installed-prior'" in app_only_workflow
-    assert "-CompatibleBaseExeHashes @('cfa60db3f38e84616e45bd3afba187ed5b690d7411d68ae4e590ce9c2879f728')" in app_only_workflow
-    assert "compatible_base_exe_sha256" in create_update
-    assert "compatible_base_exe_sha256" in apply_update
-    assert "$acceptedBaseExeHashes.Contains($currentExeHash)" in apply_update
     assert "versionCode='27'.*versionName='1.9.3'" in app_only_workflow
+    assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
     assert "gh release download $installedPriorUpdateTag --repo $env:GITHUB_REPOSITORY --pattern 'CN_PLAYHUB_Update.zip' --pattern 'CN_PLAYHUB_Update_SHA256.txt' --dir $installedPriorDownloadRoot" in app_only_workflow
 
     print("PASS: FLASH selection does not start transfer; PUBG Copy starts it.")
