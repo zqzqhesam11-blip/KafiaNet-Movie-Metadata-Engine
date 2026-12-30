@@ -36,7 +36,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK for helper APK v1.9.2
+      - name: Set up Android SDK for helper APK v1.9.3
         uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-35 build-tools;35.0.0'
@@ -346,7 +346,7 @@ jobs:
           Write-Host "INSTALLED BASE RELEASE CHAIN: $baseTag + $priorUpdateTag + $installedPriorUpdateTag" -ForegroundColor Green
           Write-Host 'EXACT PRIOR FLASH INSTALLED BASE: PASS' -ForegroundColor Green
 
-      - name: Build and verify KafiaNet phone helper APK v1.9.2
+      - name: Build and verify KafiaNet phone helper APK v1.9.3
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -359,11 +359,11 @@ jobs:
           }
           $badging = (& $aapt dump badging $apk | Select-String -Pattern '^package:' | Select-Object -First 1).ToString()
           if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the built helper APK.' }
-          if ($badging -notmatch "name='com.kafianet.shizukubridge'.*versionCode='26'.*versionName='1.9.2'") {
+          if ($badging -notmatch "name='com.kafianet.shizukubridge'.*versionCode='27'.*versionName='1.9.3'") {
             throw "Built helper identity/version mismatch: $badging"
           }
           $helperHash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
-          Copy-Item -LiteralPath $apk -Destination (Join-Path $env:RUNNER_TEMP 'CNPlayHubShizukuBridge-v1.9.2.apk') -Force
+          Copy-Item -LiteralPath $apk -Destination (Join-Path $env:RUNNER_TEMP 'CNPlayHubShizukuBridge-v1.9.3.apk') -Force
           "CN_PLAYHUB_HELPER_APK_HASH=$helperHash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "HELPER APK SHA256: $helperHash" -ForegroundColor Green
           Write-Host "HELPER BADGING: $badging" -ForegroundColor Green
@@ -378,7 +378,7 @@ jobs:
           if (Test-Path -LiteralPath 'build\android_support') { Remove-Item -LiteralPath 'build\android_support' -Recurse -Force }
           if (Test-Path -LiteralPath 'platform-tools') { Remove-Item -LiteralPath 'platform-tools' -Recurse -Force }
           Copy-Item -LiteralPath $baseSupport -Destination 'build\android_support' -Recurse -Force
-          $helperApk = Join-Path $env:RUNNER_TEMP 'CNPlayHubShizukuBridge-v1.9.2.apk'
+          $helperApk = Join-Path $env:RUNNER_TEMP 'CNPlayHubShizukuBridge-v1.9.3.apk'
           if (-not (Test-Path -LiteralPath $helperApk -PathType Leaf)) { throw 'New KafiaNet helper APK was not built.' }
           Copy-Item -LiteralPath $helperApk -Destination 'build\android_support\CNPlayHubShizukuBridge.apk' -Force
           if ((Get-FileHash -LiteralPath 'build\android_support\CNPlayHubShizukuBridge.apk' -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:CN_PLAYHUB_HELPER_APK_HASH) { throw 'Staged KafiaNet helper APK hash changed.' }
@@ -445,7 +445,7 @@ jobs:
           PYTHONUTF8: '1'
         run: |
           $ErrorActionPreference = 'Stop'
-          & .\scripts\create_cn_playhub_update.ps1 -BaseZip $env:CN_PLAYHUB_FLASH_BASE_ZIP -CurrentBundleDir (Join-Path $PWD 'dist\CN_PLAYHUB') -ApplyScript (Join-Path $PWD 'scripts\apply_cn_playhub_update.ps1') -BaseTag $env:CN_PLAYHUB_FLASH_BASE_TAG -TargetCommit $env:GITHUB_SHA -OutputZip (Join-Path $PWD 'CN_PLAYHUB_Update.zip') -ChecksumPath (Join-Path $PWD 'CN_PLAYHUB_Update_SHA256.txt')
+          & .\scripts\create_cn_playhub_update.ps1 -BaseZip $env:CN_PLAYHUB_FLASH_BASE_ZIP -CurrentBundleDir (Join-Path $PWD 'dist\CN_PLAYHUB') -ApplyScript (Join-Path $PWD 'scripts\apply_cn_playhub_update.ps1') -BaseTag $env:CN_PLAYHUB_FLASH_BASE_TAG -TargetCommit $env:GITHUB_SHA -OutputZip (Join-Path $PWD 'CN_PLAYHUB_Update.zip') -ChecksumPath (Join-Path $PWD 'CN_PLAYHUB_Update_SHA256.txt') -CompatibleBaseExeHashes @('cfa60db3f38e84616e45bd3afba187ed5b690d7411d68ae4e590ce9c2879f728')
           if (-not $?) { throw 'Differential update package creation failed.' }
           $packageRoot = Join-Path $env:RUNNER_TEMP 'cn-playhub-flash-update-audit'
           New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
@@ -456,7 +456,9 @@ jobs:
           $actualPaths = @($manifest.files | ForEach-Object { [string]$_.path })
           foreach ($path in $expectedPaths) { if ($actualPaths -notcontains $path) { throw "Required app-only payload file is missing: $path" } }
           foreach ($path in $actualPaths) { if ($expectedPaths -notcontains $path) { throw "Unexpected file included in app-only payload: $path" } }
-          if ([string]$manifest.base_release_tag -ne 'cn-playhub-pubg-flash-app-update-6756c857fc7f-52406918533' -or [string]$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a') { throw 'Differential update does not target the exact reconstructed installed FLASH base.' }
+          if ([string]$manifest.base_release_tag -ne 'cn-playhub-pubg-flash-app-update-6756c857fc7f-52406918533' -or [string]$manifest.base_exe_sha256 -ne 'c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a') { throw 'Differential update does not target the exact reconstructed primary base.' }
+          $compatibleBases = @($manifest.compatible_base_exe_sha256 | ForEach-Object { ([string]$_).ToLowerInvariant() })
+          if ($compatibleBases.Count -ne 1 -or $compatibleBases[0] -ne 'cfa60db3f38e84616e45bd3afba187ed5b690d7411d68ae4e590ce9c2879f728') { throw 'Differential update compatible base allowlist is missing or contains an unexpected executable hash.' }
           $targetExe = Join-Path $PWD 'dist\CN_PLAYHUB\CN_PLAYHUB.exe'
           $targetExeHash = (Get-FileHash -LiteralPath $targetExe -Algorithm SHA256).Hash.ToLowerInvariant()
           $exeRecord = @($manifest.files | Where-Object { [string]$_.path -eq 'CN_PLAYHUB.exe' })
@@ -486,11 +488,15 @@ jobs:
           $tag = "cn-playhub-pubg-flash-app-update-$shortSha-$env:GITHUB_RUN_ID"
           $title = "CN PlayHub - PUBG FLASH Selection & Phone Helper App Update $shortSha"
           $notes = @"
-          App-only differential update: fixes FLASH endpoint polling, passes the Shizuku workflow into the phone helper, resumes the same OTG source after permission is granted, releases idle foreground notifications/wake locks, and highlights selected FLASH in green.
+          App-only differential update: fixes PUBG FLASH phone helper monitoring and Shizuku handoff; selected FLASH remains green and selection alone does not start a transfer.
+          eFootball Ziru_27: show the SAF storage picker before progress starts; progress follows bytes acknowledged by the phone; wait for ADB reconnect and resume the interrupted file; keep the screen bright; remove the shared helper after verified success; then launch eFootball automatically.
+          eFootball helper version: 1.9.3 / versionCode 27. Removing the helper also clears its saved SAF permission, so the storage folder must be selected again on the next transfer.
           Fix: accepts Android 11+ Wireless debugging mDNS TLS serials (adb-..._adb-tls-connect._tcp) as well as legacy IP:port ADB transports.
           The existing USB-only serials remain ineligible for FLASH.
-          Base release chain: #744 plus cn-playhub-pubg-flash-app-update-ab63cda9a565-52332588856 plus cn-playhub-pubg-flash-app-update-6756c857fc7f-52406918533
-          Installed base EXE SHA256: c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a
+          Primary base release chain: #744 plus cn-playhub-pubg-flash-app-update-ab63cda9a565-52332588856 plus cn-playhub-pubg-flash-app-update-6756c857fc7f-52406918533
+          Additional compatible base release: cn-playhub-pubg-flash-app-update-ec928eed7ef9-52518196362
+          Primary base EXE SHA256: c1eba921ec1026ff154d0416283a98ee86786eb91af8ab9fb820dd67a346795a
+          Additional compatible base EXE SHA256: cfa60db3f38e84616e45bd3afba187ed5b690d7411d68ae4e590ce9c2879f728
           Target commit: $env:GITHUB_SHA
           No full Setup installer or Portable ZIP is produced.
           Payload contains only CN_PLAYHUB.exe, _internal/base_library.zip and the updated CNPlayHubShizukuBridge.apk. The hash-guarded updater preserves settings, user data and game files.
