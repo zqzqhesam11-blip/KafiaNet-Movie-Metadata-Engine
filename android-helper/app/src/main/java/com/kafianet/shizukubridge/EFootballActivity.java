@@ -360,6 +360,13 @@ public final class EFootballActivity extends Activity {
                 }
             }
             if (persisted && "data".equalsIgnoreCase(rootDisplayName)) {
+                if (!activeJob.isEmpty()) {
+                    // The transfer job was restored after a reconnect. Its saved SAF grant
+                    // was already validated before the transfer began; do not interrupt it
+                    // with another write-probe file while resuming the current file.
+                    probePassed = true;
+                    return;
+                }
                 runWriteProbe();
             } else {
                 treeUri = null;
