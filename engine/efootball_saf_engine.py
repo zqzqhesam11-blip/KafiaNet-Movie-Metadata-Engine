@@ -22,8 +22,9 @@ HELPER_ACTIVITY = HELPER_PACKAGE + "/.EFootballActivity"
 HELPER_APK_NAME = "CNPlayHubShizukuBridge.apk"
 SERVER_PORT = 18766
 EXPECTED_PROVIDER_AUTHORITY = "com.ziru.official.MTDataFilesProvider"
-CHUNK_SIZE = 1024 * 1024
+CHUNK_SIZE = 4 * 1024 * 1024
 READY_TIMEOUT_SECONDS = 15 * 60
+RECONNECT_TIMEOUT_SECONDS = 12 * 60 * 60
 
 
 class EFootballSAFEngine(QObject):
@@ -33,6 +34,7 @@ class EFootballSAFEngine(QObject):
     statusChanged = Signal(str)
     finished = Signal(bool, str)
     logChanged = Signal(str)
+    storageReady = Signal()
 
     def __init__(self):
         super().__init__()
@@ -46,6 +48,7 @@ class EFootballSAFEngine(QObject):
         self._connection_lock = threading.Lock()
         self._active_connection = None
         self._forwarded_port = None
+        self._forwarded_ports = set()
 
     @staticmethod
     def _hidden_creation_flags():
@@ -112,7 +115,7 @@ class EFootballSAFEngine(QObject):
             version_text = self._result_text(version)
             match = re.search(r"\bversionCode=(\d+)", version_text)
             installed_code = int(match.group(1)) if match else 0
-            if installed_code >= 23:
+            if installed_code >= 27:
                 return
 
         apk = BASE_DIR / "android_support" / HELPER_APK_NAME
@@ -175,20 +178,16 @@ class EFootballSAFEngine(QObject):
             )
 
     def _create_forward(self, device):
-        result = self._run_adb(
-            device, "forward", "tcp:0", f"tcp:{SERVER_PORT}", timeout=20
-        )
+        result = self._run_adb(device, "forward", "tcp:0", f"tcp:{SERVER_PORT}", timeout=20)
         output = self._result_text(result)
-        matches = re.findall(r"(?<!\d)(\d{4,5})(?!\d)", output)
+        matches = re.findall(r"(?<!\\d)(\\d{4,5})(?!\\d)", output)
         if result.returncode != 0 or not matches:
-            raise RuntimeError(
-                "تعذر إنشاء نفق ADB المحلي إلى مساعد eFootball: "
-                + (output or "adb forward did not return a local port")
-            )
+            raise RuntimeError(output or "ADB forwarding is not ready")
         port = int(matches[-1])
         if not 1024 <= port <= 65535:
-            raise RuntimeError("أعاد ADB رقم منفذ محليًا غير صالح: " + str(port))
+            raise RuntimeError("ADB returned an invalid forwarding port")
         self._forwarded_port = port
+        self._forwarded_ports.add(port)
         return port
 
     def _api_json(self, port, token, path, payload=None, timeout=10):
@@ -223,10 +222,44 @@ class EFootballSAFEngine(QObject):
             self._clear_connection(connection)
             connection.close()
 
-    def _wait_for_writable_tree(self, port, token):
-        self.statusChanged.emit(
-            "افتح مساعد KAFIA NET CONTROL PRO على الهاتف، واختر eFootball ثم مجلد data وامنح صلاحية الوصول..."
-        )
+    @staticmethod
+    def _is_transport_error(error):
+        return isinstance(error, (OSError, http.client.HTTPException, TimeoutError,
+                                  subprocess.TimeoutExpired, ConnectionError))
+
+    def _wait_for_phone(self, device, token, job_id, previous_port=None):
+        deadline = time.monotonic() + RECONNECT_TIMEOUT_SECONDS
+        last_status = 0.0
+        if previous_port is not None:
+            self._forwarded_ports.add(int(previous_port))
+        while time.monotonic() < deadline:
+            self._check_cancelled()
+            try:
+                state = self._run_adb(device, "get-state", timeout=8)
+                if state.returncode == 0 and state.stdout.strip().lower() == "device":
+                    try:
+                        port = self._create_forward(device)
+                        health = self._api_json(port, token, "/health", timeout=8)
+                        active_job = str(health.get("activeJob") or "")
+                        finished_job = str(health.get("lastFinishedJobId") or "")
+                        if job_id and finished_job == job_id:
+                            return port, health
+                        if job_id and active_job not in ("", job_id):
+                            raise RuntimeError("يوجد نقل آخر نشط على الهاتف.")
+                        return port, health
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            now = time.monotonic()
+            if now - last_status >= 15:
+                self.statusChanged.emit("بانتظار إعادة اتصال الهاتف...")
+                last_status = now
+            time.sleep(2.0)
+        raise TimeoutError("لم يعد الهاتف متصلًا؛ لم نعلن اكتمال النقل.")
+
+    def _wait_for_writable_tree(self, device, port, token):
+        self.statusChanged.emit("اختر مجلد data داخل مساحة eFootball على الهاتف.")
         deadline = time.monotonic() + READY_TIMEOUT_SECONDS
         last_status = 0.0
         while time.monotonic() < deadline:
@@ -236,40 +269,23 @@ class EFootballSAFEngine(QObject):
                 authority = str(health.get("authority") or "")
                 root_name = str(health.get("rootName") or "")
                 if authority and authority != EXPECTED_PROVIDER_AUTHORITY:
-                    raise RuntimeError(
-                        "تم اختيار مزوّد تخزين غير متوقع. المطلوب مساحة Ziru_27: "
-                        + EXPECTED_PROVIDER_AUTHORITY
-                    )
+                    raise RuntimeError("مساحة التخزين المحددة ليست مساحة eFootball المطلوبة.")
                 if bool(health.get("ready")):
-                    if root_name.casefold() != "data":
-                        raise RuntimeError(
-                            "تم منح صلاحية لمجلد غير data. أعد اختيار eFootball / data."
-                        )
-                    if authority != EXPECTED_PROVIDER_AUTHORITY:
-                        raise RuntimeError(
-                            "صلاحية SAF ليست من مزوّد مساحة Ziru_27 الصحيح."
-                        )
+                    if root_name.casefold() != "data" or authority != EXPECTED_PROVIDER_AUTHORITY:
+                        raise RuntimeError("يجب اختيار مجلد eFootball / data الصحيح.")
                     if health.get("writeProbe") is not True:
-                        raise RuntimeError(
-                            "لم ينجح اختبار الكتابة داخل مساحة eFootball؛ أوقفنا النقل."
-                        )
-                    self.statusChanged.emit(
-                        "تم التحقق من مساحة eFootball وصلاحية الكتابة؛ جاري بدء النسخ المباشر..."
-                    )
-                    return
-            except (OSError, http.client.HTTPException, json.JSONDecodeError):
-                pass
+                        raise RuntimeError("تعذر التحقق من صلاحية الكتابة في مجلد data.")
+                    return port
+            except Exception as exc:
+                if not self._is_transport_error(exc):
+                    raise
+                port, _ = self._wait_for_phone(device, token, "", previous_port=port)
             now = time.monotonic()
-            if now - last_status >= 8:
-                self.statusChanged.emit(
-                    "بانتظار اختيار eFootball / data ومنح صلاحية الكتابة على الهاتف..."
-                )
+            if now - last_status >= 20:
+                self.statusChanged.emit("بانتظار اختيار التخزين...")
                 last_status = now
             time.sleep(1.0)
-        raise TimeoutError(
-            "انتهت مهلة انتظار اختيار مساحة eFootball ومنح صلاحية الكتابة. "
-            "افتح المساعد على الهاتف وأعد المحاولة."
-        )
+        raise TimeoutError("لم يكتمل اختيار مساحة eFootball.")
 
     def _collect_source_files(self, source):
         if not source.is_dir():
@@ -320,225 +336,321 @@ class EFootballSAFEngine(QObject):
             return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
         return f"{minutes:02d}:{seconds:02d}"
 
-    def _stream_file(self, port, token, job_id, source_root, file_path,
-                     index, total_files, bytes_before, started_at, total_bytes=0,
-                     wire_bytes_before=None):
-        relative = file_path.relative_to(source_root).as_posix()
-        # Read source length once to frame the stream; never stat or re-read destination.
-        content_length = file_path.stat().st_size
-        if wire_bytes_before is None:
-            wire_bytes_before = bytes_before
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=None)
+    def _api_chunk(self, port, token, job_id, relative_path, offset, payload):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=45)
         self._set_connection(connection)
-        sent = 0
-        remaining = content_length
         try:
-            connection.putrequest("POST", "/file")
-            connection.putheader("X-Kafia-Token", token)
-            connection.putheader("X-Kafia-Job", job_id)
-            connection.putheader("X-Kafia-Relative", quote(relative, safe=""))
-            connection.putheader("Content-Type", "application/octet-stream")
-            connection.putheader("Content-Length", str(content_length))
-            connection.endheaders()
-
-            with file_path.open("rb") as source_file:
-                while remaining > 0:
-                    self._wait_while_paused()
-                    block = source_file.read(min(CHUNK_SIZE, remaining))
-                    if not block:
-                        raise EOFError(
-                            "تغير ملف المصدر أو انتهى قبل اكتمال إرساله: " + relative
-                        )
-                    connection.send(block)
-                    sent += len(block)
-                    remaining -= len(block)
-                    elapsed = max(0.001, time.monotonic() - started_at)
-                    transferred = max(0, bytes_before + sent)
-                    wire_transferred = max(0, wire_bytes_before + sent)
-                    speed_bytes = wire_transferred / elapsed
-                    speed = self._format_speed(speed_bytes)
-                    percent = self._progress_percent(
-                        transferred, total_bytes, index, total_files
-                    )
-                    if total_bytes > 0 and speed_bytes > 0:
-                        remaining_total_bytes = max(0, total_bytes - transferred)
-                        eta = self._format_eta(remaining_total_bytes / speed_bytes)
-                    else:
-                        eta = "00:00" if total_bytes <= 0 else "--"
-                    self.progressChanged.emit(percent, speed, eta)
-
+            connection.request(
+                "POST", "/file/chunk", body=payload,
+                headers={
+                    "X-Kafia-Token": token,
+                    "X-Kafia-Job": job_id,
+                    "X-Kafia-Relative": quote(relative_path, safe=""),
+                    "X-Kafia-Offset": str(int(offset)),
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(len(payload)),
+                },
+            )
             response = connection.getresponse()
             raw = response.read()
-            try:
-                result = json.loads(raw.decode("utf-8"))
-            except Exception as exc:
-                raise RuntimeError(
-                    f"استجابة SAF غير صالحة للملف {relative}: {raw[:250]!r}"
-                ) from exc
-            if response.status != 200 or not result.get("accepted"):
-                raise RuntimeError(
-                    str(result.get("error") or f"فشل حفظ الملف داخل eFootball: {relative}")
-                )
-            received = result.get("receivedBytes")
-            if received is not None and int(received) != sent:
-                raise RuntimeError(
-                    f"لم يستقبل مساعد SAF كل بايتات التدفق للملف: {relative}"
-                )
-            return sent
+            data = json.loads(raw.decode("utf-8"))
+            if response.status not in (200, 400, 409):
+                raise RuntimeError(str(data.get("error") or "تعذر إرسال جزء الملف."))
+            return data
         finally:
             self._clear_connection(connection)
             connection.close()
 
+    def _reconnect_and_read_state(self, device, token, job_id, relative_path, port):
+        port, health = self._wait_for_phone(device, token, job_id, previous_port=port)
+        if str(health.get("lastFinishedJobId") or "") == job_id:
+            result = health.get("lastFinishResult")
+            return port, {"finished": True, "result": result if isinstance(result, dict) else {}}
+        state = self._api_json(port, token, "/file/state", {
+            "jobId": job_id, "relativePath": relative_path,
+        }, timeout=15)
+        return port, {"finished": False, "state": state}
+
+    def _progress_values(self, transferred, total, wire_bytes, started_at):
+        elapsed = max(0.001, time.monotonic() - started_at)
+        speed_bytes = wire_bytes / elapsed
+        percent = self._progress_percent(transferred, total, 0, 1)
+        eta = self._format_eta(max(0, total - transferred) / speed_bytes) if speed_bytes > 0 else "--"
+        return percent, self._format_speed(speed_bytes), eta
+
+    def _install_helper_cleanup_and_launch_game(self, device, token, job_id, port):
+        # Cleanup and launch are deliberately after the phone confirms /finish.
+        port, _ = self._wait_for_phone(device, token, job_id, previous_port=port)
+        self._run_adb(device, "shell", "am", "force-stop", HELPER_PACKAGE, timeout=25)
+        uninstall = self._run_adb(device, "uninstall", HELPER_PACKAGE, timeout=120)
+        uninstall_text = self._result_text(uninstall).casefold()
+        if uninstall.returncode != 0 and "success" not in uninstall_text and "unknown package" not in uninstall_text:
+            self.logChanged.emit("EFOOTBALL HELPER CLEANUP: " + (self._result_text(uninstall) or "uninstall failed"))
+        launch = self._run_adb(
+            device, "shell", "am", "start",
+            "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.LAUNCHER",
+            "-p", "com.ziru.official",
+            timeout=45,
+        )
+        if launch.returncode != 0:
+            self.logChanged.emit("EFOOTBALL GAME AUTO-LAUNCH: " + (self._result_text(launch) or "launch failed"))
+
     def _run_transfer(self, device, source_value, destination, sync_enabled=False):
         job_started = False
-        job_id = ""
+        job_succeeded = False
+        job_id = uuid.uuid4().hex
         token = secrets.token_hex(24)
         port = None
         try:
             source = Path(source_value).resolve()
             if str(destination) != "SAF://eFootball/data":
-                raise ValueError(
-                    "وجهة eFootball غير معروفة. تم إيقاف النقل لحماية ملفات اللعبة."
-                )
+                raise ValueError("وجهة eFootball غير معروفة؛ لم يبدأ النقل.")
             files = self._collect_source_files(source)
             if not files:
-                raise RuntimeError("مجلد data في مصدر eFootball لا يحتوي ملفات قابلة للنسخ.")
-            total_bytes = sum(max(0, int(file_path.stat().st_size)) for file_path in files)
+                raise RuntimeError("مجلد data لا يحتوي ملفات قابلة للنسخ.")
+            file_sizes = [max(0, int(path.stat().st_size)) for path in files]
+            total_bytes = sum(file_sizes)
 
-            self.statusChanged.emit("جاري تجهيز قناة SAF الخاصة بـ eFootball...")
             self._ensure_helper(device)
             self._launch_helper(device, token)
-            port = self._create_forward(device)
-            self._wait_for_writable_tree(port, token)
+            try:
+                port = self._create_forward(device)
+            except Exception:
+                port, _ = self._wait_for_phone(device, token, "")
+            port = self._wait_for_writable_tree(device, port, token)
             self._check_cancelled()
+            self.storageReady.emit()
 
-            job_id = uuid.uuid4().hex
-            started = self._api_json(
-                port, token, "/start",
-                {
-                    "jobId": job_id,
-                    "fileCount": len(files),
-                    "syncEnabled": bool(sync_enabled),
-                },
-                timeout=20,
-            )
+            start_payload = {
+                "jobId": job_id,
+                "fileCount": len(files),
+                "totalBytes": total_bytes,
+                "syncEnabled": bool(sync_enabled),
+            }
+            while True:
+                try:
+                    started = self._api_json(port, token, "/start", start_payload, timeout=20)
+                    break
+                except Exception as exc:
+                    if not self._is_transport_error(exc):
+                        raise
+                    port, health = self._wait_for_phone(device, token, job_id, previous_port=port)
+                    if str(health.get("lastFinishedJobId") or "") == job_id:
+                        started = {"accepted": True, "state": "finished"}
+                        break
             if not started.get("accepted"):
-                raise RuntimeError(
-                    str(started.get("error") or "رفض مساعد eFootball بدء النقل.")
-                )
+                raise RuntimeError(str(started.get("error") or "تعذر بدء نقل eFootball."))
+            if started.get("state") == "finished":
+                finished = health.get("lastFinishResult") or {}
+                if not finished.get("success"):
+                    raise RuntimeError(str(finished.get("error") or "الهاتف لم يؤكد اكتمال النقل."))
+                job_succeeded = True
+                self._install_helper_cleanup_and_launch_game(device, token, job_id, port)
+                self.progressChanged.emit(100, "0 B/s", "00:00")
+                self.finished.emit(True, "اكتمل نقل eFootball وفتح اللعبة.")
+                return
             job_started = True
 
-            self.statusChanged.emit(
-                "جاري مزامنة ملفات eFootball إلى الهاتف..."
-                if sync_enabled else "جاري استبدال ملفات eFootball بسرعة عبر SAF..."
-            )
             start_time = time.monotonic()
             completed_bytes = 0
             wire_bytes = 0
-            skipped_files = 0
+
             for index, file_path in enumerate(files):
                 self._wait_while_paused()
                 stat = file_path.stat()
                 relative_path = file_path.relative_to(source).as_posix()
                 file_size = max(0, int(stat.st_size))
-                skip = False
-                if sync_enabled:
-                    existing = self._api_json(
-                        port, token, "/exists",
-                        {
-                            "jobId": job_id,
-                            "relativePath": relative_path,
-                            "size": file_size,
-                            "modifiedTimeMs": int(stat.st_mtime_ns // 1_000_000),
-                        },
-                        timeout=30,
-                    )
-                    if existing.get("accepted") is not True:
-                        raise RuntimeError(
-                            str(existing.get("error") or "تعذر فحص ملف SAF قبل المزامنة: " + relative_path)
-                        )
-                    skip = bool(existing.get("skip"))
-                if skip:
-                    sent = 0
-                    skipped_files += 1
-                    self.statusChanged.emit("Sync: تم تخطي ملف حديث: " + relative_path)
-                else:
-                    sent = self._stream_file(
-                        port, token, job_id, source, file_path,
-                        index, len(files), completed_bytes, start_time, total_bytes,
-                        wire_bytes_before=wire_bytes,
-                    )
-                    wire_bytes += sent
-                completed_bytes += file_size
-                elapsed = max(0.001, time.monotonic() - start_time)
-                speed_bytes = wire_bytes / elapsed
-                percent = self._progress_percent(
-                    completed_bytes, total_bytes, index, len(files)
-                )
-                if total_bytes > 0 and speed_bytes > 0:
-                    eta = self._format_eta(
-                        max(0, total_bytes - completed_bytes) / speed_bytes
-                    )
-                elif completed_bytes >= total_bytes:
-                    eta = "00:00"
-                else:
-                    eta = "--"
-                self.progressChanged.emit(
-                    percent, self._format_speed(speed_bytes), eta
-                )
 
-            finished = self._api_json(
-                port, token, "/finish", {"jobId": job_id}, timeout=30
-            )
-            job_started = False
+                if sync_enabled:
+                    while True:
+                        try:
+                            existing = self._api_json(
+                                port, token, "/exists",
+                                {
+                                    "jobId": job_id,
+                                    "relativePath": relative_path,
+                                    "size": file_size,
+                                    "modifiedTimeMs": int(stat.st_mtime_ns // 1_000_000),
+                                },
+                                timeout=30,
+                            )
+                            break
+                        except Exception as exc:
+                            if not self._is_transport_error(exc):
+                                raise
+                            port, recovered = self._reconnect_and_read_state(
+                                device, token, job_id, relative_path, port
+                            )
+                            if recovered["finished"]:
+                                raise RuntimeError("الهاتف أنهى العملية قبل إكمال قائمة المصدر.")
+                    if existing.get("accepted") is not True:
+                        raise RuntimeError(str(existing.get("error") or "تعذر التحقق من الملف الموجود."))
+                    if existing.get("skip"):
+                        completed_bytes += file_size
+                        percent, speed, eta = self._progress_values(
+                            completed_bytes, total_bytes, wire_bytes, start_time
+                        )
+                        self.progressChanged.emit(percent, speed, eta)
+                        continue
+
+                while True:
+                    try:
+                        state = self._api_json(
+                            port, token, "/file/begin",
+                            {"jobId": job_id, "relativePath": relative_path, "size": file_size},
+                            timeout=20,
+                        )
+                        break
+                    except Exception as exc:
+                        if not self._is_transport_error(exc):
+                            raise
+                        port, recovered = self._reconnect_and_read_state(
+                            device, token, job_id, relative_path, port
+                        )
+                        if recovered["finished"]:
+                            raise RuntimeError("الهاتف أنهى النقل أثناء تجهيز الملف.")
+                        state = recovered["state"]
+                        if state.get("missing"):
+                            continue
+                        break
+
+                if not state.get("accepted"):
+                    raise RuntimeError(str(state.get("error") or "تعذر تجهيز الملف للكتابة."))
+                if state.get("complete"):
+                    completed_bytes += file_size
+                    percent, speed, eta = self._progress_values(
+                        completed_bytes, total_bytes, wire_bytes, start_time
+                    )
+                    self.progressChanged.emit(percent, speed, eta)
+                    continue
+
+                offset = max(0, int(state.get("nextOffset") or 0))
+                if offset > file_size:
+                    raise RuntimeError("موضع استكمال الملف تجاوز حجمه.")
+
+                with file_path.open("rb") as source_file:
+                    while offset < file_size:
+                        self._wait_while_paused()
+                        source_file.seek(offset)
+                        block = source_file.read(min(CHUNK_SIZE, file_size - offset))
+                        if not block:
+                            raise EOFError("تعذر قراءة ملف المصدر كاملًا.")
+                        try:
+                            ack = self._api_chunk(port, token, job_id, relative_path, offset, block)
+                        except Exception as exc:
+                            if not self._is_transport_error(exc):
+                                raise
+                            port, recovered = self._reconnect_and_read_state(
+                                device, token, job_id, relative_path, port
+                            )
+                            if recovered["finished"]:
+                                raise RuntimeError("الهاتف أنهى النقل أثناء استكمال الملف.")
+                            remote_state = recovered["state"]
+                            if remote_state.get("complete"):
+                                offset = file_size
+                            else:
+                                offset = int(remote_state.get("nextOffset") or 0)
+                                if offset < 0 or offset > file_size:
+                                    raise RuntimeError("موضع الاستكمال المعاد من الهاتف غير صالح.")
+                            percent, speed, eta = self._progress_values(
+                                completed_bytes + offset, total_bytes, wire_bytes, start_time
+                            )
+                            self.progressChanged.emit(percent, speed, eta)
+                            continue
+
+                        if not ack.get("accepted"):
+                            if ack.get("nextOffset") is None:
+                                raise RuntimeError(str(ack.get("error") or "رفض الهاتف جزء الملف."))
+                            offset = int(ack.get("nextOffset") or 0)
+                            continue
+                        next_offset = int(ack.get("nextOffset") or (offset + len(block)))
+                        if next_offset <= offset or next_offset > file_size:
+                            raise RuntimeError("موضع الاستكمال الذي أعاده الهاتف غير صالح.")
+                        wire_bytes += next_offset - offset
+                        offset = next_offset
+                        percent, speed, eta = self._progress_values(
+                            completed_bytes + offset, total_bytes, wire_bytes, start_time
+                        )
+                        self.progressChanged.emit(percent, speed, eta)
+
+                while True:
+                    try:
+                        committed = self._api_json(
+                            port, token, "/file/commit",
+                            {"jobId": job_id, "relativePath": relative_path},
+                            timeout=30,
+                        )
+                        if committed.get("accepted") and committed.get("complete"):
+                            break
+                        if not committed.get("accepted"):
+                            raise RuntimeError(str(committed.get("error") or "تعذر تثبيت الملف المكتمل."))
+                        break
+                    except Exception as exc:
+                        if not self._is_transport_error(exc):
+                            raise
+                        port, recovered = self._reconnect_and_read_state(
+                            device, token, job_id, relative_path, port
+                        )
+                        if recovered["finished"]:
+                            raise RuntimeError("الهاتف أنهى العملية قبل تأكيد الملف.")
+                        state = recovered["state"]
+                        if state.get("complete"):
+                            break
+                        if int(state.get("nextOffset") or 0) != file_size:
+                            raise RuntimeError("لم يصل الملف إلى حجمه الكامل بعد إعادة الاتصال.")
+                completed_bytes += file_size
+                percent, speed, eta = self._progress_values(
+                    completed_bytes, total_bytes, wire_bytes, start_time
+                )
+                self.progressChanged.emit(percent, speed, eta)
+
+            while True:
+                try:
+                    finished = self._api_json(
+                        port, token, "/finish", {"jobId": job_id}, timeout=30
+                    )
+                    break
+                except Exception as exc:
+                    if not self._is_transport_error(exc):
+                        raise
+                    port, health = self._wait_for_phone(device, token, job_id, previous_port=port)
+                    if str(health.get("lastFinishedJobId") or "") == job_id:
+                        finished = health.get("lastFinishResult") or {}
+                        break
             if not finished.get("success"):
-                raise RuntimeError(
-                    str(finished.get("error") or "أبلغ مساعد SAF عن نقل غير مكتمل.")
-                )
-            copied = int(finished.get("copiedFiles") or 0)
-            skipped_files = int(finished.get("skippedFiles") or skipped_files)
-            if copied != len(files):
-                raise RuntimeError(
-                    f"عدد الملفات المستلمة غير مكتمل: {copied}/{len(files)}"
-                )
-            elapsed = max(0.001, time.monotonic() - start_time)
-            self.progressChanged.emit(100, self._format_speed(wire_bytes / elapsed), "00:00")
-            self.statusChanged.emit(
-                "اكتملت مزامنة eFootball إلى مساحة Ziru_27 عبر SAF."
-                if sync_enabled else "اكتمل استبدال ملفات eFootball عبر SAF."
+                raise RuntimeError(str(finished.get("error") or "الهاتف لم يؤكد اكتمال جميع الملفات."))
+            if int(finished.get("copiedFiles") or 0) != len(files):
+                raise RuntimeError("عدد الملفات المكتملة لا يطابق المصدر.")
+
+            job_started = False
+            job_succeeded = True
+            self.progressChanged.emit(
+                100,
+                self._format_speed(wire_bytes / max(0.001, time.monotonic() - start_time)),
+                "00:00",
             )
-            self.finished.emit(
-                True,
-                f"اكتمل نسخ eFootball عبر SAF: {copied} ملف، "
-                f"{wire_bytes:,} بايت مرسلة، {skipped_files} ملف متخطى. "
-                "لم تُنقل أو تُحذف ملفات المصدر."
-            )
+            self._install_helper_cleanup_and_launch_game(device, token, job_id, port)
+            self.finished.emit(True, "اكتمل نقل eFootball وفتح اللعبة.")
+
         except InterruptedError as exc:
             self.finished.emit(False, str(exc))
         except Exception as exc:
             self.logChanged.emit("EFOOTBALL SAF TRANSFER ERROR: " + repr(exc))
-            self.finished.emit(False, "فشل نسخ eFootball عبر SAF: " + str(exc))
+            self.finished.emit(False, "تعذر إكمال نقل eFootball: " + str(exc))
         finally:
-            if job_started and job_id and port is not None:
+            if job_started and not job_succeeded and port is not None:
                 try:
-                    self._api_json(port, token, "/finish", {"jobId": job_id}, timeout=10)
+                    self._api_json(port, token, "/cancel", {"jobId": job_id}, timeout=10)
                 except Exception:
                     pass
-            with self._connection_lock:
-                connection = self._active_connection
-                self._active_connection = None
-            if connection is not None:
+            for forwarded in list(self._forwarded_ports):
                 try:
-                    connection.close()
+                    self._run_adb(device, "forward", "--remove", f"tcp:{forwarded}", timeout=10)
                 except Exception:
                     pass
-            if port is not None:
-                try:
-                    self._run_adb(
-                        device, "forward", "--remove", f"tcp:{port}", timeout=15
-                    )
-                except Exception as exc:
-                    self.logChanged.emit("EFOOTBALL SAF FORWARD CLEANUP WARNING: " + str(exc))
+            self._forwarded_ports.clear()
+            self._forwarded_port = None
 
     @Slot(str, str, str, bool)
     def push(self, device, source, destination, sync_enabled=False):
