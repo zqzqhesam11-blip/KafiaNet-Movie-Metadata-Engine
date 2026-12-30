@@ -11,8 +11,10 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -52,22 +54,29 @@ public final class EFootballActivity extends Activity {
     private volatile int copiedFiles = 0;
     private volatile int skippedFiles = 0;
     private volatile long copiedBytes = 0L;
+    private volatile long totalBytes = 0L;
     private volatile String jobError = "";
     private volatile boolean syncEnabled = false;
+    private volatile String lastFinishedJobId = "";
+    private volatile JSONObject lastFinishResult;
+    private volatile int progressPercent = 0;
+    private final Map<String, UploadSession> pendingUploads = new ConcurrentHashMap<>();
+    private final Map<String, Long> completedUploads = new ConcurrentHashMap<>();
 
     private TextView statusView;
-    private TextView tokenView;
+    private TextView instructionsView;
+    private TextView progressText;
+    private ProgressBar progressBar;
     private Button chooseButton;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        BridgeKeepAliveService.startSession(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         sessionToken = UUID.randomUUID().toString().replace("-", "");
         readSession(getIntent());
         buildUi();
         startHttpServer();
-        restoreTreeSelection();
     }
 
     @Override
@@ -84,9 +93,14 @@ public final class EFootballActivity extends Activity {
         if (intent == null) return;
         String supplied = intent.getStringExtra("token");
         if (supplied == null || !supplied.matches("[A-Za-z0-9_-]{32,128}")) return;
-        sessionToken = supplied;
-        if (tokenView != null) {
-            tokenView.setText("اتصال الكمبيوتر: تم إنشاء جلسة آمنة لهذا النقل.");
+        if (!supplied.equals(sessionToken)) {
+            sessionToken = supplied;
+            treeUri = null;
+            rootDisplayName = "";
+            probePassed = false;
+            getPreferences(MODE_PRIVATE).edit().remove(PREF_TREE_URI).apply();
+            pendingUploads.clear();
+            completedUploads.clear();
         }
     }
 
@@ -98,55 +112,49 @@ public final class EFootballActivity extends Activity {
         layout.setGravity(Gravity.CENTER_HORIZONTAL);
 
         TextView title = new TextView(this);
-        title.setText("KafiaNet Assistant — مساحة eFootball");
+        title.setText("KafiaNet Assistant");
         title.setTextSize(22);
         title.setGravity(Gravity.CENTER);
         layout.addView(title);
 
-        TextView instructions = new TextView(this);
-        instructions.setText(
-                "اربط مساحة ملفات نسخة eFootball Ziru_27 مرة واحدة.\n\n"
-                + "اضغط اختيار المجلد، ثم افتح eFootball من القائمة الجانبية "
-                + "واختر مجلد data نفسه، وليس files.\n"
-                + "سيختبر التطبيق صلاحية الإنشاء والكتابة وإعادة التسمية والحذف "
-                + "قبل السماح للكمبيوتر بالنسخ المباشر عبر SAF."
-        );
-        instructions.setTextSize(16);
-        instructions.setPadding(0, 24, 0, 24);
-        layout.addView(instructions);
+        instructionsView = new TextView(this);
+        instructionsView.setText("اختر مجلد data داخل مساحة eFootball على الهاتف.");
+        instructionsView.setTextSize(16);
+        instructionsView.setPadding(0, 24, 0, 24);
+        layout.addView(instructionsView);
 
         chooseButton = new Button(this);
-        chooseButton.setText("اختيار مجلد data داخل مساحة eFootball");
+        chooseButton.setText("اختيار التخزين");
         chooseButton.setOnClickListener(v -> chooseTree());
         layout.addView(chooseButton);
 
-        tokenView = new TextView(this);
-        tokenView.setTextIsSelectable(true);
-        tokenView.setTextSize(14);
-        tokenView.setPadding(0, 24, 0, 12);
-        layout.addView(tokenView);
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setProgress(0);
+        progressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        progressParams.topMargin = 28;
+        layout.addView(progressBar, progressParams);
+
+        progressText = new TextView(this);
+        progressText.setText("0%");
+        progressText.setTextSize(24);
+        progressText.setGravity(Gravity.CENTER);
+        progressText.setVisibility(View.GONE);
+        layout.addView(progressText);
 
         statusView = new TextView(this);
         statusView.setTextSize(16);
-        statusView.setTextIsSelectable(true);
-        statusView.setPadding(0, 16, 0, 12);
+        statusView.setGravity(Gravity.CENTER);
+        statusView.setPadding(0, 20, 0, 12);
         layout.addView(statusView);
-
-        TextView note = new TextView(this);
-        note.setText(
-                "يستخدم الكمبيوتر ADB forward محليًا للاتصال بهذا المساعد.\n"
-                + "لا يتم نقل الملفات إلى مجلد وسيط في الهاتف. "
-                + "تُستبدل الملفات المتطابقة فقط بعد استقبال الملف المؤقت كاملًا، "
-                + "وتبقى الملفات الأخرى كما هي."
-        );
-        note.setTextSize(13);
-        note.setPadding(0, 20, 0, 0);
-        layout.addView(note);
 
         scroll.addView(layout);
         setContentView(scroll);
-        tokenView.setText("اتصال الكمبيوتر: يتم تمرير رمز جلسة آمن تلقائيًا عند بدء النقل.");
-        showStatus("بانتظار اختيار مجلد data من مساحة eFootball.");
+        showStatus("اختر التخزين للمتابعة.");
     }
 
     private void showStatus(String message) {
@@ -155,6 +163,25 @@ public final class EFootballActivity extends Activity {
         });
     }
 
+    private void showTransferProgress(int percent) {
+        int safe = Math.max(0, Math.min(100, percent));
+        progressPercent = safe;
+        runOnUiThread(() -> {
+            if (instructionsView != null) instructionsView.setVisibility(View.GONE);
+            if (chooseButton != null) chooseButton.setVisibility(View.GONE);
+            if (progressBar != null) {
+                progressBar.setVisibility(View.VISIBLE);
+                progressBar.setProgress(safe);
+            }
+            if (progressText != null) {
+                progressText.setVisibility(View.VISIBLE);
+                progressText.setText(safe + "%");
+            }
+            if (statusView != null) {
+                statusView.setText(safe >= 100 ? "اكتمل النقل" : "جاري نقل eFootball");
+            }
+        });
+    }
     private void chooseTree() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(
@@ -182,7 +209,7 @@ public final class EFootballActivity extends Activity {
             rootDisplayName = "";
             probePassed = false;
             getPreferences(MODE_PRIVATE).edit().remove(PREF_TREE_URI).apply();
-            showStatus("المزوّد المختار ليس مساحة eFootball الخاصة بـ Ziru_27. اختر eFootball من القائمة الجانبية.");
+            showStatus("اختر مجلد data الخاص بـ eFootball.");
             return;
         }
 
@@ -191,7 +218,7 @@ public final class EFootballActivity extends Activity {
         try {
             getContentResolver().takePersistableUriPermission(selected, granted);
         } catch (Throwable failure) {
-            showStatus("تعذر حفظ صلاحية SAF بشكل دائم: " + failure);
+            showStatus("تعذر حفظ صلاحية التخزين. أعد الاختيار.");
             return;
         }
 
@@ -202,10 +229,7 @@ public final class EFootballActivity extends Activity {
             rootDisplayName = "";
             probePassed = false;
             getPreferences(MODE_PRIVATE).edit().remove(PREF_TREE_URI).apply();
-            showStatus(
-                    "المجلد المختار اسمه: " + queryDisplayName(selected) + ". "
-                    + "ارجع إلى مساحة eFootball واختر المجلد data نفسه، وليس files."
-            );
+            showStatus("اختر مجلد data نفسه، وليس مجلد files.");
             return;
         }
 
@@ -221,7 +245,7 @@ public final class EFootballActivity extends Activity {
             if (!EXPECTED_PROVIDER_AUTHORITY.equals(treeUri.getAuthority())) {
                 treeUri = null;
                 getPreferences(MODE_PRIVATE).edit().remove(PREF_TREE_URI).apply();
-                showStatus("صلاحية التخزين المحفوظة لا تخص مزوّد Ziru_27؛ أعد اختيار مساحة eFootball.");
+                showStatus("اختر مساحة eFootball مرة أخرى.");
                 return;
             }
             rootDisplayName = queryDisplayName(getRootDocumentUri());
@@ -238,11 +262,11 @@ public final class EFootballActivity extends Activity {
             } else {
                 treeUri = null;
                 rootDisplayName = "";
-                showStatus("صلاحية المجلد السابقة غير متاحة. أعد اختيار مجلد data.");
+                showStatus("اختر مجلد data للمتابعة.");
             }
         } catch (Throwable failure) {
             treeUri = null;
-            showStatus("تعذر استعادة صلاحية المجلد: " + failure);
+            showStatus("تعذر استعادة التخزين. أعد الاختيار.");
         }
     }
 
@@ -283,7 +307,7 @@ public final class EFootballActivity extends Activity {
 
     private void runWriteProbe() {
         probePassed = false;
-        showStatus("تم اختيار data. يجري اختبار إنشاء وكتابة وإعادة تسمية ملف مؤقت...");
+        showStatus("جارٍ التحقق من التخزين.");
         workers.execute(() -> {
             Uri probe = null;
             try {
@@ -320,15 +344,10 @@ public final class EFootballActivity extends Activity {
                 }
                 probe = null;
                 probePassed = true;
-                showStatus(
-                        "جاهز للاختبار. المجلد: eFootball / data\n"
-                        + "المزوّد: " + treeUri.getAuthority() + "\n"
-                        + "تم اختبار الإنشاء والكتابة وإعادة التسمية والحذف بنجاح.\n"
-                        + "المنفذ المحلي: " + SERVER_PORT
-                );
+                showStatus("التخزين جاهز.");
             } catch (Throwable failure) {
                 probePassed = false;
-                showStatus("فشل اختبار صلاحية الكتابة في مساحة eFootball: " + failure);
+                showStatus("تعذر الكتابة إلى التخزين المحدد. اختر مجلد data الصحيح.");
             } finally {
                 if (probe != null) {
                     try { DocumentsContract.deleteDocument(getContentResolver(), probe); }
