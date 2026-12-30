@@ -26,9 +26,12 @@ public final class BridgeKeepAliveService extends Service {
             "com.kafianet.shizukubridge.action.TRANSFER_STARTED";
     private static final String ACTION_TRANSFER_FINISHED =
             "com.kafianet.shizukubridge.action.TRANSFER_FINISHED";
+    private static final String ACTION_TRANSFER_PROGRESS =
+            "com.kafianet.shizukubridge.action.TRANSFER_PROGRESS";
     private static final String ACTION_SESSION_STOP =
             "com.kafianet.shizukubridge.action.SESSION_STOP";
     private static final String EXTRA_JOB_ID = "job_id";
+    private static final String EXTRA_PROGRESS = "progress";
 
     private static final String CHANNEL_ID = "kafianet_bridge_session";
     private static final int NOTIFICATION_ID = 73031;
@@ -41,6 +44,7 @@ public final class BridgeKeepAliveService extends Service {
     private PowerManager.WakeLock screenWakeLock;
     private volatile boolean foregroundStarted;
     private boolean stopWhenIdle;
+    private volatile int currentProgress;
 
     /**
      * Legacy compatibility only. A foreground notification is created when a
@@ -70,6 +74,26 @@ public final class BridgeKeepAliveService extends Service {
             // Preserve ordering when a very fast transfer ends before onCreate()
             // has assigned the service instance.
             dispatch(context, ACTION_TRANSFER_FINISHED, jobId);
+        }
+    }
+
+    public static void updateTransferProgress(Context context, String jobId, int percent) {
+        if (jobId == null || jobId.trim().isEmpty()) return;
+        BridgeKeepAliveService current = instance;
+        if (current != null) {
+            current.updateProgress(jobId, percent);
+        } else {
+            Context app = context.getApplicationContext();
+            Intent intent = new Intent(app, BridgeKeepAliveService.class);
+            intent.setAction(ACTION_TRANSFER_PROGRESS);
+            intent.putExtra(EXTRA_JOB_ID, jobId);
+            intent.putExtra(EXTRA_PROGRESS, Math.max(0, Math.min(100, percent)));
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(intent);
+                else app.startService(intent);
+            } catch (Throwable failure) {
+                android.util.Log.e("KafiaNetBridge", "Could not update transfer progress", failure);
+            }
         }
     }
 
@@ -112,6 +136,8 @@ public final class BridgeKeepAliveService extends Service {
             beginTransfer(intent.getStringExtra(EXTRA_JOB_ID));
         } else if (ACTION_TRANSFER_FINISHED.equals(action)) {
             finishTransfer(intent.getStringExtra(EXTRA_JOB_ID));
+        } else if (ACTION_TRANSFER_PROGRESS.equals(action)) {
+            updateProgress(intent.getStringExtra(EXTRA_JOB_ID), intent.getIntExtra(EXTRA_PROGRESS, 0));
         } else {
             // SESSION_START is retained only for older callers. It must not
             // create a permanent notification when no transfer is active.
@@ -124,6 +150,7 @@ public final class BridgeKeepAliveService extends Service {
         if (jobId == null || jobId.trim().isEmpty()) return;
         stopWhenIdle = false;
         activeTransfers.add(jobId);
+        currentProgress = 0;
         enterForeground();
         acquireTransferWakeLocks();
         updateNotification();
@@ -137,6 +164,12 @@ public final class BridgeKeepAliveService extends Service {
             stopServiceNow();
             return;
         }
+        updateNotification();
+    }
+
+    private synchronized void updateProgress(String jobId, int percent) {
+        if (jobId == null || !activeTransfers.contains(jobId)) return;
+        currentProgress = Math.max(0, Math.min(100, percent));
         updateNotification();
     }
 
@@ -167,8 +200,8 @@ public final class BridgeKeepAliveService extends Service {
     private Notification buildNotification() {
         boolean transferring = !activeTransfers.isEmpty();
         String message = transferring
-                ? "النقل جارٍ — سيستمر عند الضغط على Home"
-                : "المساعد نشط — يمكنك الرجوع إليه من الإشعار";
+                ? "نقل الملفات — " + currentProgress + "%"
+                : "نقل الملفات";
         Intent open = new Intent(this, HomeActivity.class);
         open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -187,6 +220,7 @@ public final class BridgeKeepAliveService extends Service {
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true);
+        if (transferring) builder.setProgress(100, currentProgress, false);
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             builder.setPriority(Notification.PRIORITY_LOW);
         }
@@ -227,7 +261,7 @@ public final class BridgeKeepAliveService extends Service {
 
             if (screenWakeLock == null || !screenWakeLock.isHeld()) {
                 screenWakeLock = power.newWakeLock(
-                        PowerManager.SCREEN_DIM_WAKE_LOCK,
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
                         "KafiaNetAssistant:BridgeTransferScreen"
                 );
                 screenWakeLock.setReferenceCounted(false);
@@ -270,6 +304,10 @@ public final class BridgeKeepAliveService extends Service {
             stopForeground(true);
             foregroundStarted = false;
         }
+        NotificationManager manager =
+                (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) manager.cancel(NOTIFICATION_ID);
+        currentProgress = 0;
         stopSelf();
     }
 
