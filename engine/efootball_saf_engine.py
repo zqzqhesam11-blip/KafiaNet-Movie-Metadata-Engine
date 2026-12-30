@@ -24,6 +24,11 @@ SERVER_PORT = 18766
 EXPECTED_PROVIDER_AUTHORITY = "com.ziru.official.MTDataFilesProvider"
 CHUNK_SIZE = 1024 * 1024
 READY_TIMEOUT_SECONDS = 15 * 60
+RECONNECT_POLL_SECONDS = 2
+
+
+class TransferConnectionLost(ConnectionError):
+    """The device-side SAF stream was interrupted and can be resumed."""
 
 
 class EFootballSAFEngine(QObject):
@@ -43,8 +48,8 @@ class EFootballSAFEngine(QObject):
         self._cancel_event = threading.Event()
         self._pause_event = threading.Event()
         self._pause_event.set()
-        self._connection_lock = threading.Lock()
-        self._active_connection = None
+        self._connection_lock = threading.RLock()
+        self._active_connections = set()
         self._forwarded_port = None
 
     @staticmethod
@@ -83,12 +88,11 @@ class EFootballSAFEngine(QObject):
 
     def _set_connection(self, connection):
         with self._connection_lock:
-            self._active_connection = connection
+            self._active_connections.add(connection)
 
     def _clear_connection(self, connection):
         with self._connection_lock:
-            if self._active_connection is connection:
-                self._active_connection = None
+            self._active_connections.discard(connection)
 
     def _ensure_helper(self, device):
         state = self._run_adb(device, "get-state", timeout=12)
@@ -112,7 +116,7 @@ class EFootballSAFEngine(QObject):
             version_text = self._result_text(version)
             match = re.search(r"\bversionCode=(\d+)", version_text)
             installed_code = int(match.group(1)) if match else 0
-            if installed_code >= 23:
+            if installed_code >= 27:
                 return
 
         apk = BASE_DIR / "android_support" / HELPER_APK_NAME
@@ -204,9 +208,12 @@ class EFootballSAFEngine(QObject):
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
         self._set_connection(connection)
         try:
-            connection.request(method, path, body=body, headers=headers)
-            response = connection.getresponse()
-            raw = response.read()
+            try:
+                connection.request(method, path, body=body, headers=headers)
+                response = connection.getresponse()
+                raw = response.read()
+            except (OSError, http.client.HTTPException, TimeoutError) as exc:
+                raise TransferConnectionLost(str(exc) or "SAF connection lost") from exc
             try:
                 data = json.loads(raw.decode("utf-8"))
             except Exception as exc:
@@ -215,6 +222,10 @@ class EFootballSAFEngine(QObject):
                     + repr(raw[:250])
                 ) from exc
             if response.status != 200:
+                if data.get("retryable") is True:
+                    raise TransferConnectionLost(
+                        str(data.get("error") or "تم قطع تدفق الملف؛ سيعاد استئنافه.")
+                    )
                 raise RuntimeError(
                     str(data.get("error") or f"SAF helper HTTP {response.status}")
                 )
@@ -224,9 +235,7 @@ class EFootballSAFEngine(QObject):
             connection.close()
 
     def _wait_for_writable_tree(self, port, token):
-        self.statusChanged.emit(
-            "افتح مساعد KAFIA NET CONTROL PRO على الهاتف، واختر eFootball ثم مجلد data وامنح صلاحية الوصول..."
-        )
+        self.statusChanged.emit("اختر مساحة eFootball ثم مجلد data على الهاتف.")
         deadline = time.monotonic() + READY_TIMEOUT_SECONDS
         last_status = 0.0
         while time.monotonic() < deadline:
@@ -259,16 +268,9 @@ class EFootballSAFEngine(QObject):
                     return
             except (OSError, http.client.HTTPException, json.JSONDecodeError):
                 pass
-            now = time.monotonic()
-            if now - last_status >= 8:
-                self.statusChanged.emit(
-                    "بانتظار اختيار eFootball / data ومنح صلاحية الكتابة على الهاتف..."
-                )
-                last_status = now
             time.sleep(1.0)
         raise TimeoutError(
-            "انتهت مهلة انتظار اختيار مساحة eFootball ومنح صلاحية الكتابة. "
-            "افتح المساعد على الهاتف وأعد المحاولة."
+            "لم يتم اختيار مجلد eFootball/data قبل انتهاء مهلة الانتظار."
         )
 
     def _collect_source_files(self, source):
@@ -321,73 +323,182 @@ class EFootballSAFEngine(QObject):
         return f"{minutes:02d}:{seconds:02d}"
 
     def _stream_file(self, port, token, job_id, source_root, file_path,
-                     index, total_files, bytes_before, started_at, total_bytes=0,
-                     wire_bytes_before=None):
+                     index, total_files, started_at, total_bytes=0):
         relative = file_path.relative_to(source_root).as_posix()
-        # Read source length once to frame the stream; never stat or re-read destination.
         content_length = file_path.stat().st_size
-        if wire_bytes_before is None:
-            wire_bytes_before = bytes_before
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=None)
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         self._set_connection(connection)
         sent = 0
-        remaining = content_length
         try:
-            connection.putrequest("POST", "/file")
-            connection.putheader("X-Kafia-Token", token)
-            connection.putheader("X-Kafia-Job", job_id)
-            connection.putheader("X-Kafia-Relative", quote(relative, safe=""))
-            connection.putheader("Content-Type", "application/octet-stream")
-            connection.putheader("Content-Length", str(content_length))
-            connection.endheaders()
+            try:
+                connection.putrequest("POST", "/file")
+                connection.putheader("X-Kafia-Token", token)
+                connection.putheader("X-Kafia-Job", job_id)
+                connection.putheader("X-Kafia-Relative", quote(relative, safe=""))
+                connection.putheader("Content-Type", "application/octet-stream")
+                connection.putheader("Content-Length", str(content_length))
+                connection.endheaders()
+            except (OSError, http.client.HTTPException, TimeoutError) as exc:
+                raise TransferConnectionLost(str(exc) or "SAF stream could not start") from exc
 
             with file_path.open("rb") as source_file:
-                while remaining > 0:
+                while sent < content_length:
                     self._wait_while_paused()
-                    block = source_file.read(min(CHUNK_SIZE, remaining))
+                    block = source_file.read(min(CHUNK_SIZE, content_length - sent))
                     if not block:
                         raise EOFError(
                             "تغير ملف المصدر أو انتهى قبل اكتمال إرساله: " + relative
                         )
-                    connection.send(block)
+                    try:
+                        connection.send(block)
+                    except (OSError, http.client.HTTPException, TimeoutError) as exc:
+                        raise TransferConnectionLost(
+                            str(exc) or "اتصال الهاتف انقطع أثناء إرسال الملف."
+                        ) from exc
                     sent += len(block)
-                    remaining -= len(block)
-                    elapsed = max(0.001, time.monotonic() - started_at)
-                    transferred = max(0, bytes_before + sent)
-                    wire_transferred = max(0, wire_bytes_before + sent)
-                    speed_bytes = wire_transferred / elapsed
-                    speed = self._format_speed(speed_bytes)
-                    percent = self._progress_percent(
-                        transferred, total_bytes, index, total_files
-                    )
-                    if total_bytes > 0 and speed_bytes > 0:
-                        remaining_total_bytes = max(0, total_bytes - transferred)
-                        eta = self._format_eta(remaining_total_bytes / speed_bytes)
-                    else:
-                        eta = "00:00" if total_bytes <= 0 else "--"
-                    self.progressChanged.emit(percent, speed, eta)
 
-            response = connection.getresponse()
-            raw = response.read()
+                    # The desktop counter follows bytes confirmed by the phone,
+                    # not bytes merely accepted by the local ADB socket buffer.
+                    status = self._api_json(port, token, "/progress", timeout=12)
+                    if str(status.get("jobError") or "").strip():
+                        raise RuntimeError(str(status["jobError"]))
+                    acknowledged = max(0, int(status.get("completedBytes") or 0))
+                    percent = self._progress_percent(
+                        acknowledged, total_bytes, index, total_files
+                    )
+                    elapsed = max(0.001, time.monotonic() - started_at)
+                    speed_bytes = acknowledged / elapsed
+                    if total_bytes > 0 and speed_bytes > 0:
+                        eta = self._format_eta(
+                            max(0, total_bytes - acknowledged) / speed_bytes
+                        )
+                    else:
+                        eta = "--"
+                    self.progressChanged.emit(
+                        percent, self._format_speed(speed_bytes), eta
+                    )
+
+            try:
+                response = connection.getresponse()
+                raw = response.read()
+            except (OSError, http.client.HTTPException, TimeoutError) as exc:
+                raise TransferConnectionLost(
+                    str(exc) or "انقطع اتصال الهاتف قبل تأكيد حفظ الملف."
+                ) from exc
             try:
                 result = json.loads(raw.decode("utf-8"))
             except Exception as exc:
-                raise RuntimeError(
-                    f"استجابة SAF غير صالحة للملف {relative}: {raw[:250]!r}"
+                raise TransferConnectionLost(
+                    "انقطع اتصال الهاتف قبل استلام تأكيد حفظ الملف."
                 ) from exc
             if response.status != 200 or not result.get("accepted"):
+                if result.get("retryable") is True:
+                    raise TransferConnectionLost(
+                        str(result.get("error") or "سيُعاد إرسال الملف بعد عودة الاتصال.")
+                    )
                 raise RuntimeError(
-                    str(result.get("error") or f"فشل حفظ الملف داخل eFootball: {relative}")
+                    str(result.get("error") or f"فشل حفظ ملف eFootball: {relative}")
                 )
             received = result.get("receivedBytes")
             if received is not None and int(received) != sent:
                 raise RuntimeError(
-                    f"لم يستقبل مساعد SAF كل بايتات التدفق للملف: {relative}"
+                    f"لم يستقبل مساعد SAF كل بايتات الملف: {relative}"
                 )
             return sent
         finally:
             self._clear_connection(connection)
-            connection.close()
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+    def _wait_for_device_reconnect(self, device):
+        self.statusChanged.emit("انقطع اتصال الهاتف؛ ينتظر CN PlayHub عودة الاتصال للمتابعة.")
+        last_notice = 0.0
+        while not self._cancel_event.is_set():
+            try:
+                state = self._run_adb(device, "get-state", timeout=6)
+                if (
+                    state.returncode == 0
+                    and str(state.stdout or "").strip().casefold() == "device"
+                ):
+                    return str(device)
+            except Exception:
+                pass
+            now = time.monotonic()
+            if now - last_notice >= 20:
+                self.statusChanged.emit("الهاتف غير متصل. أعد توصيله وسيستمر النقل من الملف الحالي.")
+                last_notice = now
+            self._cancel_event.wait(RECONNECT_POLL_SECONDS)
+        self._check_cancelled()
+        return str(device)
+
+    def _resume_bridge(self, device, old_port, token, job_id,
+                       total_files, total_bytes, sync_enabled):
+        try:
+            if old_port is not None:
+                self._run_adb(
+                    device, "forward", "--remove", f"tcp:{old_port}", timeout=10
+                )
+        except Exception:
+            pass
+
+        device = self._wait_for_device_reconnect(device)
+        self.statusChanged.emit("عاد اتصال الهاتف؛ يجري استئناف النقل.")
+        self._ensure_helper(device)
+        self._launch_helper(device, token)
+        port = self._create_forward(device)
+        self._wait_for_writable_tree(port, token)
+        resumed = self._api_json(
+            port, token, "/start",
+            {
+                "jobId": job_id,
+                "fileCount": total_files,
+                "totalBytes": total_bytes,
+                "syncEnabled": bool(sync_enabled),
+            },
+            timeout=30,
+        )
+        if not resumed.get("accepted"):
+            raise RuntimeError(
+                str(resumed.get("error") or "تعذر استئناف جلسة eFootball بعد عودة الهاتف.")
+            )
+        return device, port
+
+    def _remove_helper_after_transfer(self, device):
+        self.statusChanged.emit("اكتمل النقل؛ يجري إغلاق المساعد وإزالته من الهاتف.")
+        last_error = ""
+        for _attempt in range(3):
+            self._check_cancelled()
+            try:
+                self._run_adb(
+                    device, "shell", "am", "force-stop", HELPER_PACKAGE, timeout=15
+                )
+                result = self._run_adb(
+                    device, "uninstall", HELPER_PACKAGE, timeout=120
+                )
+                text = self._result_text(result).casefold()
+                if result.returncode != 0 and "success" not in text:
+                    check = self._run_adb(
+                        device, "shell", "pm", "path", HELPER_PACKAGE, timeout=15
+                    )
+                    if check.returncode != 0 or "package:" not in self._result_text(check):
+                        return
+                    last_error = self._result_text(result) or "adb uninstall failed"
+                else:
+                    check = self._run_adb(
+                        device, "shell", "pm", "path", HELPER_PACKAGE, timeout=15
+                    )
+                    if check.returncode != 0 or "package:" not in self._result_text(check):
+                        return
+                    last_error = "Android still reports the helper package as installed."
+            except (OSError, subprocess.SubprocessError, TransferConnectionLost) as exc:
+                last_error = str(exc)
+                device = self._wait_for_device_reconnect(device)
+        raise RuntimeError(
+            "اكتمل نقل eFootball لكن تعذرت إزالة تطبيق المساعد من الهاتف: "
+            + (last_error or "uninstall failed")
+        )
 
     def _run_transfer(self, device, source_value, destination, sync_enabled=False):
         job_started = False
@@ -405,7 +516,7 @@ class EFootballSAFEngine(QObject):
                 raise RuntimeError("مجلد data في مصدر eFootball لا يحتوي ملفات قابلة للنسخ.")
             total_bytes = sum(max(0, int(file_path.stat().st_size)) for file_path in files)
 
-            self.statusChanged.emit("جاري تجهيز قناة SAF الخاصة بـ eFootball...")
+            self.statusChanged.emit("تهيئة قناة eFootball.")
             self._ensure_helper(device)
             self._launch_helper(device, token)
             port = self._create_forward(device)
@@ -418,58 +529,85 @@ class EFootballSAFEngine(QObject):
                 {
                     "jobId": job_id,
                     "fileCount": len(files),
+                    "totalBytes": total_bytes,
                     "syncEnabled": bool(sync_enabled),
                 },
-                timeout=20,
+                timeout=30,
             )
             if not started.get("accepted"):
                 raise RuntimeError(
                     str(started.get("error") or "رفض مساعد eFootball بدء النقل.")
                 )
             job_started = True
-
-            self.statusChanged.emit(
-                "جاري مزامنة ملفات eFootball إلى الهاتف..."
-                if sync_enabled else "جاري استبدال ملفات eFootball بسرعة عبر SAF..."
-            )
+            self.statusChanged.emit("جاري نقل eFootball.")
             start_time = time.monotonic()
-            completed_bytes = 0
             wire_bytes = 0
             skipped_files = 0
+
             for index, file_path in enumerate(files):
                 self._wait_while_paused()
                 stat = file_path.stat()
                 relative_path = file_path.relative_to(source).as_posix()
                 file_size = max(0, int(stat.st_size))
-                skip = False
-                if sync_enabled:
-                    existing = self._api_json(
-                        port, token, "/exists",
-                        {
-                            "jobId": job_id,
-                            "relativePath": relative_path,
-                            "size": file_size,
-                            "modifiedTimeMs": int(stat.st_mtime_ns // 1_000_000),
-                        },
-                        timeout=30,
-                    )
-                    if existing.get("accepted") is not True:
-                        raise RuntimeError(
-                            str(existing.get("error") or "تعذر فحص ملف SAF قبل المزامنة: " + relative_path)
+
+                while True:
+                    try:
+                        phone_state = self._api_json(
+                            port, token, "/progress", timeout=12
                         )
-                    skip = bool(existing.get("skip"))
-                if skip:
-                    sent = 0
-                    skipped_files += 1
-                    self.statusChanged.emit("Sync: تم تخطي ملف حديث: " + relative_path)
-                else:
-                    sent = self._stream_file(
-                        port, token, job_id, source, file_path,
-                        index, len(files), completed_bytes, start_time, total_bytes,
-                        wire_bytes_before=wire_bytes,
-                    )
-                    wire_bytes += sent
-                completed_bytes += file_size
+                        if str(phone_state.get("jobError") or "").strip():
+                            raise RuntimeError(str(phone_state["jobError"]))
+
+                        # If the phone committed the file before the transport
+                        # dropped, its persisted count prevents a duplicate copy.
+                        if int(phone_state.get("copiedFiles") or 0) > index:
+                            break
+
+                        skip = False
+                        if sync_enabled:
+                            existing = self._api_json(
+                                port, token, "/exists",
+                                {
+                                    "jobId": job_id,
+                                    "relativePath": relative_path,
+                                    "size": file_size,
+                                    "modifiedTimeMs": int(stat.st_mtime_ns // 1_000_000),
+                                },
+                                timeout=30,
+                            )
+                            if existing.get("accepted") is not True:
+                                raise RuntimeError(
+                                    str(existing.get("error") or "تعذر فحص ملف eFootball قبل المزامنة.")
+                                )
+                            skip = bool(existing.get("skip"))
+
+                        if not skip:
+                            wire_bytes += self._stream_file(
+                                port, token, job_id, source, file_path,
+                                index, len(files), start_time, total_bytes,
+                            )
+                        else:
+                            skipped_files += 1
+
+                        phone_state = self._api_json(
+                            port, token, "/progress", timeout=12
+                        )
+                        if int(phone_state.get("copiedFiles") or 0) <= index:
+                            raise RuntimeError(
+                                "الهاتف لم يؤكد اكتمال الملف بعد إرساله: " + relative_path
+                            )
+                        break
+                    except TransferConnectionLost:
+                        device, port = self._resume_bridge(
+                            device, port, token, job_id,
+                            len(files), total_bytes, sync_enabled,
+                        )
+                        # The next pass checks the phone's committed-file count.
+                        # An interrupted partial .part file is discarded on the phone.
+                        continue
+
+                phone_state = self._api_json(port, token, "/progress", timeout=12)
+                completed_bytes = max(0, int(phone_state.get("completedBytes") or 0))
                 elapsed = max(0.001, time.monotonic() - start_time)
                 speed_bytes = wire_bytes / elapsed
                 percent = self._progress_percent(
@@ -487,13 +625,22 @@ class EFootballSAFEngine(QObject):
                     percent, self._format_speed(speed_bytes), eta
                 )
 
-            finished = self._api_json(
-                port, token, "/finish", {"jobId": job_id}, timeout=30
-            )
+            while True:
+                try:
+                    finished = self._api_json(
+                        port, token, "/finish", {"jobId": job_id}, timeout=30
+                    )
+                    break
+                except TransferConnectionLost:
+                    device, port = self._resume_bridge(
+                        device, port, token, job_id,
+                        len(files), total_bytes, sync_enabled,
+                    )
+
             job_started = False
             if not finished.get("success"):
                 raise RuntimeError(
-                    str(finished.get("error") or "أبلغ مساعد SAF عن نقل غير مكتمل.")
+                    str(finished.get("error") or "أبلغ مساعد eFootball عن نقل غير مكتمل.")
                 )
             copied = int(finished.get("copiedFiles") or 0)
             skipped_files = int(finished.get("skippedFiles") or skipped_files)
@@ -501,23 +648,20 @@ class EFootballSAFEngine(QObject):
                 raise RuntimeError(
                     f"عدد الملفات المستلمة غير مكتمل: {copied}/{len(files)}"
                 )
+
             elapsed = max(0.001, time.monotonic() - start_time)
             self.progressChanged.emit(100, self._format_speed(wire_bytes / elapsed), "00:00")
-            self.statusChanged.emit(
-                "اكتملت مزامنة eFootball إلى مساحة Ziru_27 عبر SAF."
-                if sync_enabled else "اكتمل استبدال ملفات eFootball عبر SAF."
-            )
+            self._remove_helper_after_transfer(device)
+            self.statusChanged.emit("اكتمل نقل eFootball.")
             self.finished.emit(
                 True,
-                f"اكتمل نسخ eFootball عبر SAF: {copied} ملف، "
-                f"{wire_bytes:,} بايت مرسلة، {skipped_files} ملف متخطى. "
-                "لم تُنقل أو تُحذف ملفات المصدر."
+                f"اكتمل نقل eFootball بنجاح: {copied} ملف."
             )
         except InterruptedError as exc:
             self.finished.emit(False, str(exc))
         except Exception as exc:
             self.logChanged.emit("EFOOTBALL SAF TRANSFER ERROR: " + repr(exc))
-            self.finished.emit(False, "فشل نسخ eFootball عبر SAF: " + str(exc))
+            self.finished.emit(False, "فشل نقل eFootball: " + str(exc))
         finally:
             if job_started and job_id and port is not None:
                 try:
@@ -525,9 +669,9 @@ class EFootballSAFEngine(QObject):
                 except Exception:
                     pass
             with self._connection_lock:
-                connection = self._active_connection
-                self._active_connection = None
-            if connection is not None:
+                connections = list(self._active_connections)
+                self._active_connections.clear()
+            for connection in connections:
                 try:
                     connection.close()
                 except Exception:
@@ -576,8 +720,8 @@ class EFootballSAFEngine(QObject):
         self._cancel_event.set()
         self._pause_event.set()
         with self._connection_lock:
-            connection = self._active_connection
-        if connection is not None:
+            connections = list(self._active_connections)
+        for connection in connections:
             try:
                 connection.close()
             except Exception:
